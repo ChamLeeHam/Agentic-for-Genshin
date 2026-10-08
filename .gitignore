@@ -218,3 +218,33 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# 原神小助手：个人授权、运行配置与缓存
+/数据/
+/成员授权/
+/验证浏览器/
+/runtime.json
+*.bin
+.env
+.env.*
+!.env.example
+
+# WinUI / .NET build output and local tooling
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.pdb
+/build*/
+/dist*/
+/nuget-cache/
+/.dotnet-home/
+/.pyinstaller/
+/.pip-cache/
+/tmp/
+*.zip
+
+# These files are source build inputs, not generated output.
+!/assistant_service.spec
+!/native_ui/app.manifest

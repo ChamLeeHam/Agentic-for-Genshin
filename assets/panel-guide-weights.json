@@ -1,0 +1,53 @@
+{
+  "10000150": {
+    "weights": {
+      "hp": 0,
+      "atk": 75,
+      "def": 0,
+      "cpct": 100,
+      "cdmg": 100,
+      "mastery": 75,
+      "recharge": 35
+    },
+    "label": "养成参考（推定）",
+    "note": "参考冰系反应副C定位采用攻双暴精通模板。数值为小助手参考方案，并非视频作者或提瓦特小助手公布的精确百分比；命座与队伍差异可手动调整。",
+    "sources": [
+      "https://www.bilibili.com/video/BV1AAuv6hELX/",
+      "https://www.bilibili.com/video/BV1G5g56xEmm/"
+    ]
+  },
+  "10000143": {
+    "weights": {
+      "hp": 0,
+      "atk": 75,
+      "def": 0,
+      "cpct": 100,
+      "cdmg": 100,
+      "mastery": 75,
+      "recharge": 35
+    },
+    "label": "养成参考（推定）",
+    "note": "参考B站薇斯纳星扩散站场养成方向：双暴优先，兼顾攻击与精通，充能按武器及队伍调整。百分比为小助手推定，并非视频作者或提瓦特小助手公布值；不动态模拟暴击溢出及充能达标后的收益。",
+    "sources": [
+      "https://www.bilibili.com/video/BV1m7hB6PEW7/",
+      "https://www.bilibili.com/video/BV1mreU6MEi1/",
+      "https://wiki.biligame.com/ys/薇斯纳/攻略"
+    ]
+  },
+  "10000140": {
+    "weights": {
+      "hp": 100,
+      "atk": 0,
+      "def": 0,
+      "cpct": 0,
+      "cdmg": 0,
+      "mastery": 0,
+      "recharge": 0
+    },
+    "label": "养成参考（推定）",
+    "note": "参考生命值辅助、战技为主且大招可省略的养成建议，采用生命辅助模板。数值为小助手参考方案，并非提瓦特小助手精确百分比；需要释放大招的队伍可调整充能。",
+    "sources": [
+      "https://www.bilibili.com/video/BV1vzh46JEXj/"
+    ]
+  }
+}

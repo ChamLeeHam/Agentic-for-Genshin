@@ -1,0 +1,6 @@
+Character weight snapshot derived from SkeathyTomas/genshin_artifact_auxiliary (刻晴办公桌).
+Author: SkeathyTomas. License: Apache-2.0; see panel-keqing-LICENSE.txt.
+Source commit: 3638d1eb5b2d73a0a5afad2ae6d3ccd6244e4db8
+Source: https://raw.githubusercontent.com/SkeathyTomas/genshin_artifact_auxiliary/3638d1eb5b2d73a0a5afad2ae6d3ccd6244e4db8/src/character.json
+Changes: removed UI separators and generic presets; converted stat keys and ratios to percentages.
+The application scoring engine and picture template are independently implemented.

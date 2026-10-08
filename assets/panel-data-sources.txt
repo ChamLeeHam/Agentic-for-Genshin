@@ -1,0 +1,38 @@
+角色、中文名称、圣遗物强化属性ID：EnkaNetwork/API-docs 官方数据，2026-10-07 获取。
+https://github.com/EnkaNetwork/API-docs
+旧版角色词条权重：yoimiya-kokomi/miao-plugin resources/meta-gs/artifact/artis-mark.js，MIT；许可见 panel-miao-LICENSE.txt。v2不再用于计算。
+https://github.com/yoimiya-kokomi/miao-plugin
+历史最大档位10分算法已替换为提瓦特参考v2。
+参考文件 SHA256: 130d2e5489d1427f7227764d06265d184b2daf16e6e6818154fbf0b041f06804
+部件名称索引：同一 MIT 开源仓库 resources/meta-gs/artifact/data.json；许可见 panel-miao-LICENSE.txt。
+
+2026-10-08：提瓦特参考v2。
+角色收益权重、评分系数与平均档位：刻晴办公桌公开参考数据（Apache-2.0），许可及变更见 panel-keqing-LICENSE.txt / panel-keqing-NOTICE.txt。
+https://github.com/SkeathyTomas/genshin_artifact_auxiliary/tree/3638d1eb5b2d73a0a5afad2ae6d3ccd6244e4db8
+src/character.json SHA256 cd6385a145875f4435f56d060701817be07a24b9044f41c55c5ecb29c546a9c9
+doc.py：固定评分系数；score.py：平均档位。
+项目作者引用的提瓦特评分说明：https://mp.weixin.qq.com/s/DxyS8Rll3_eLSelvjiwKwQ （当前未能直接读取）。
+独立实现补充：固定属性有效词条0.3折算、五星满级且100%权重双暴头额外20分；由用户两张丝柯克截图验证，属于对参考图的推断，非官方完整规则。
+最新截图：238分，34.5条（攻击7.1、双暴27.4），单件49/52/42/38/57。
+此前截图：239分，34.6条（攻击7.4、双暴27.2），单件49/52/43/38/57。
+图片与评分引擎为小助手独立实现，未使用对方官方服务或复制小程序模板，未计算伤害评级。
+
+2026-10-08 新角色资料：panel-metadata.json。
+EnkaNetwork/API-docs master/store/characters.json、loc.json、gi/affixes.json。
+https://github.com/EnkaNetwork/API-docs
+补充角色、圣遗物和武器名称/编号、角色头像：yoimiya-kokomi/miao-plugin，MIT，许可见panel-miao-LICENSE.txt。
+此次补充快照commit b01d77483268eb2236876ad0995fab27052c09ad。
+resources/meta-gs/character/data.json、artifact/data.json、weapon/{sword,bow,polearm,claymore,catalyst}/data.json。
+resources/meta-gs/character/{奥黛塔,沃雅妮莎}/imgs/face.webp。
+以上喵喵资料仅用于名称、元素、天赋与图片；评分权重和JS代码不导入。后续固定公开JSON可联网更新。
+新角色养成参考：读取B站作者公开页面简介和定位，数值为小助手选取的参考模板，不是视频公布值，也非提瓦特小助手精确权重。未能获取视频字幕。
+https://www.bilibili.com/video/BV1AAuv6hELX/
+https://www.bilibili.com/video/BV1G5g56xEmm/
+https://www.bilibili.com/video/BV1vzh46JEXj/
+
+2026-10-08 薇斯纳养成参考：新增panel-guide-weights.json中的10000143。
+https://www.bilibili.com/video/BV1m7hB6PEW7/ （作者最初的公开简介：攻击/精通增益、2000攻击加成上限及产球；未取得字幕）
+https://www.bilibili.com/video/BV1mreU6MEi1/ （作者柴布Howii：手法、是否堆充能、配队与命座的专题；仅读取公开页面）
+https://wiki.biligame.com/ys/薇斯纳/攻略 （B站原神WIKI原创攻略的词条、武器与充能说明）
+原作者资料只用作养成方向参考，不转载视频/图文。双暴100%、攻击75%、精通75%、充能35%、生命防御0是小助手选取的静态参考模板，并非作者公布的百分比，也不是提瓦特小助手的精确权重；不模拟溢出或循环达标后的收益。
+薇斯纳内置头像：同一MIT喵喵公开仓库 resources/meta-gs/character/薇斯纳/imgs/face.webp，许可见panel-miao-LICENSE.txt。

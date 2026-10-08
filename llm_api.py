@@ -1,0 +1,246 @@
+"""Explicit OpenAI-compatible chat calls; no game credentials or passive group traffic."""
+from pathlib import Path
+from urllib.parse import urlsplit,urlunsplit
+import hashlib,json,re,threading,time,uuid
+import requests
+from secure_store import protected_bytes
+from ai_sessions import Conversations
+from llm_agent import AgentRunner,AgentError
+from llm_vision import capability,advertised_vision,image_blocks,messages_cost,MAX_IMAGES,MAX_HISTORY_IMAGE_CHARS
+
+class LLMError(ValueError):pass
+
+DEFAULT_OUTPUT_TOKENS=8192
+
+def output_tokens(value):
+    if type(value) is not int or not 256<=value<=32768:raise LLMError('输出上限请填写 256 到 32768 之间的整数。')
+    return value
+
+def model_name(value):
+    if not isinstance(value,str) or not value.strip() or len(value)>200 or re.search(r'[\x00-\x1f\x7f]',value):raise LLMError('请选择或填写服务商提供的准确 Model 名称。')
+    value=value.strip()
+    if value in ('服务商支持的模型名称','选择或输入模型','读取模型或填写准确ID','模型名称'):raise LLMError('这里是输入提示，请点击“读取模型”选择真实模型，或填写服务商给出的模型 ID。')
+    return value
+
+def base_url(value):
+    if not isinstance(value,str) or not value.strip() or len(value)>2000:
+        raise LLMError('请填写 Base URL，例如服务商提供的 https://.../v1。')
+    value=value.strip()
+    if re.search(r'\s|[\\\x00-\x1f\x7f]',value):raise LLMError('Base URL 不能包含空格或控制字符。')
+    try:
+        parts=urlsplit(value);host=parts.hostname;port=parts.port
+        if not host or parts.username is not None or parts.password is not None or parts.query or parts.fragment:raise ValueError()
+        if parts.scheme!='https' and not (parts.scheme=='http' and host.lower() in ('localhost','127.0.0.1','::1')):raise ValueError()
+        authority=('['+host+']' if ':' in host else host.encode('idna').decode('ascii').lower())+((':'+str(port)) if port else '')
+        path=parts.path.rstrip('/')
+        if path.endswith('/chat/completions'):path=path[:-len('/chat/completions')]
+        return urlunsplit((parts.scheme,authority,path,'',''))
+    except (ValueError,UnicodeError):raise LLMError('Base URL 请使用 HTTPS；本机接口可使用 http://localhost:端口/v1。不要填写密钥或查询参数。') from None
+
+class LLMClient:
+    def __init__(self,data,session_factory=requests.Session):
+        self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=threading.BoundedSemaphore(2)
+        self.session_factory=session_factory;self.restore_error='';self.epoch=0
+        self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True}
+        self.model_capabilities={};self.agent=AgentRunner()
+        self.sessions=Conversations(lambda messages:self.chat(messages,group=True))
+        if self.path.exists():
+            try:
+                value=json.loads(protected_bytes(self.path.read_bytes(),True))
+                self.config=self._validated(value,{})
+            except Exception:self.restore_error='保存的 API 配置无法读取，请重新填写并保存。'
+    @staticmethod
+    def _connection(p,previous):
+        endpoint=base_url(p.get('base_url',previous.get('base_url','')));key=p.get('api_key','')
+        if not isinstance(key,str) or len(key)>4096 or re.search(r'\s|[\x00-\x1f\x7f]',key):raise LLMError('API Key 格式无效，请核对后重新填写。')
+        if not key and endpoint==previous.get('base_url'):key=previous.get('api_key','')
+        local=urlsplit(endpoint).hostname in ('localhost','127.0.0.1','::1')
+        if not key and not local:raise LLMError('请填写 API Key；更换 Base URL 后需要重新输入密钥。')
+        return endpoint,key
+    @staticmethod
+    def _validated(p,previous):
+        model=model_name(p.get('model',''));endpoint,key=LLMClient._connection(p,previous)
+        vision=p.get('vision_mode',previous.get('vision_mode','auto'))
+        if vision not in ('auto','enabled','disabled'):raise LLMError('图片能力请选择自动判断、支持图片或仅文字。')
+        return {'base_url':endpoint,'model':model,'api_key':key,'group_enabled':p.get('group_enabled') is True,'remember':p.get('remember',True) is True,
+                'output_tokens':output_tokens(p.get('output_tokens',previous.get('output_tokens',DEFAULT_OUTPUT_TOKENS))),'vision_mode':vision,'web_enabled':p.get('web_enabled',previous.get('web_enabled',True)) is True}
+    @staticmethod
+    def _cap_key(endpoint,key,model):return (endpoint,hashlib.sha256(key.encode()).hexdigest(),model)
+    def _vision(self,c):return capability(c['model'],c['vision_mode'],self.model_capabilities.get(self._cap_key(c['base_url'],c['api_key'],c['model'])))
+    def snapshot(self):
+        with self.guard:
+            c=self.config
+            return {'base_url':c['base_url'],'model':c['model'],'has_key':bool(c['api_key']),
+                    'configured':bool(c['base_url'] and c['model']),'group_enabled':c['group_enabled'],
+                    'remember':c['remember'],'saved':self.path.exists(),'restore_error':self.restore_error,'output_tokens':c['output_tokens'],'vision_mode':c['vision_mode'],'web_enabled':c['web_enabled'],'agent_enabled':True,**self._vision(c)}
+    def configure(self,p):
+        with self.guard:
+            value=self._validated(p,self.config)
+            if value['remember']:
+                self.path.parent.mkdir(parents=True,exist_ok=True);temporary=self.path.with_name(self.path.name+'.'+uuid.uuid4().hex+'.tmp')
+                try:
+                    temporary.write_bytes(protected_bytes(json.dumps(value,ensure_ascii=False).encode('utf-8')));temporary.replace(self.path)
+                finally:temporary.unlink(missing_ok=True)
+            else:self.path.unlink(missing_ok=True)
+            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled')):self.epoch+=1;self.sessions.clear()
+            if any(value[k]!=self.config[k] for k in ('base_url','api_key')):
+                owner=self._cap_key(value['base_url'],value['api_key'],'')[:2]
+                self.model_capabilities={k:v for k,v in self.model_capabilities.items() if k[:2]==owner}
+            self.config=value;self.restore_error=''
+            return self.snapshot()
+    def forget(self):
+        with self.guard:
+            self.path.unlink(missing_ok=True)
+            self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True};self.restore_error='';self.model_capabilities.clear()
+            self.epoch+=1;self.sessions.clear()
+            return self.snapshot()
+    def redact(self,text):
+        with self.guard:key=self.config['api_key']
+        return str(text).replace(key,'[密钥已隐藏]') if key else str(text)
+    def models(self,p=None):
+        # This is a read-only discovery call. It must work before a Model is chosen, without saving drafts.
+        with self.guard:previous=dict(self.config)
+        endpoint,key=self._connection(p or {},previous)
+        if not self.slots.acquire(blocking=False):raise LLMError('AI 正在处理其他问题，请稍后再读取模型。')
+        headers={'Accept':'application/json'}
+        if key:headers['Authorization']='Bearer '+key
+        try:
+            with self.session_factory() as session:
+                with session.get(endpoint+'/models',headers=headers,timeout=(10,20),allow_redirects=False,stream=True) as response:
+                    code=response.status_code
+                    if not 200<=code<300:
+                        hints={401:'API Key 无效或已过期',403:'密钥没有读取模型的权限',404:'这个地址未提供模型列表，请按服务商说明手动填写 Model',429:'请求过多，请稍后再试'}
+                        raise LLMError('读取模型返回 HTTP '+str(code)+'：'+hints.get(code,'请求未完成，请核对服务商状态')+'。')
+                    raw=bytearray();started=time.monotonic()
+                    for chunk in response.iter_content(16384):
+                        raw.extend(chunk)
+                        if len(raw)>1024*1024 or time.monotonic()-started>30:raise LLMError('模型列表过大或响应过慢，请按服务商说明手动填写 Model。')
+            try:
+                body=json.loads(raw);data=body['data']
+                if not isinstance(data,list):raise ValueError()
+                ids=sorted({row['id'].strip() for row in data if isinstance(row,dict) and isinstance(row.get('id'),str)
+                            and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,199}',row['id']) and (not key or key not in row['id'])})
+                if not ids or len(ids)>2000:raise ValueError()
+            except (ValueError,KeyError,TypeError):raise LLMError('接口没有返回可用模型清单，请按服务商说明手动填写 Model。') from None
+            advertised={row['id'].strip():advertised_vision(row) for row in data if isinstance(row,dict) and row.get('id') in ids}
+            with self.guard:
+                # Ignore discovery that finished after credentials changed.
+                if self.config['base_url']==previous['base_url'] and self.config['api_key']==previous['api_key']:
+                    for name,state in advertised.items():
+                        if state is not None:self.model_capabilities[self._cap_key(endpoint,key,name)]=state
+            return {'models':ids,'base_url':endpoint,'model_capabilities':[{ 'id':name,**capability(name,advertised=advertised.get(name))} for name in ids]}
+        except requests.Timeout:raise LLMError('读取模型超时，请核对网络和 Base URL。') from None
+        except requests.RequestException:raise LLMError('无法读取模型，请核对网络、证书和 Base URL。') from None
+        finally:self.slots.release()
+    def chat(self,messages,group=False,expected_epoch=None,web=None):
+        # Only this member's conversation and explicitly requested image data. No QQ URLs/IDs or game authorization.
+        with self.guard:
+            if expected_epoch is not None and expected_epoch!=self.epoch:raise LLMError('AI 配置已改变，本次未发送问题，请重新提问。')
+            c=dict(self.config);epoch=self.epoch
+            vision=self._vision(c)
+        if group and not c['group_enabled']:raise LLMError('群 AI 尚未开启。请在软件“AI 助手”中启用并保存配置。')
+        if not c['base_url'] or not c['model']:raise LLMError('请先在“AI 助手”中填写并保存 API 配置。')
+        if not isinstance(messages,list) or not 1<=len(messages)<=12:raise LLMError('聊天记录过长，请开始新对话。')
+        clean=[];total=0
+        for item in messages:
+            if not isinstance(item,dict) or item.get('role') not in ('user','assistant'):raise LLMError('聊天内容格式无效。')
+            content=item.get('content');blocks=None
+            if isinstance(content,list) and item['role']=='user':
+                if not content or not isinstance(content[0],dict) or content[0].get('type')!='text' or not isinstance(content[0].get('text'),str):raise LLMError('图片问题格式无效。')
+                try:blocks=image_blocks(content[1:])
+                except ValueError as exc:raise LLMError(str(exc)) from None
+                text=content[0]['text'].strip()
+            elif isinstance(content,str):text=content.strip()
+            else:raise LLMError('聊天内容格式无效。')
+            total+=len(text)
+            if not text or len(text)>12000:raise LLMError('请填写问题，每条消息不超过 12000 字。')
+            clean.append({'role':item['role'],'content':[{'type':'text','text':text},*blocks] if blocks is not None else text})
+        if total>24000 or clean[-1]['role']!='user' or group and any(row['role']!=('user' if i%2==0 else 'assistant') for i,row in enumerate(clean)):raise LLMError('聊天内容过长或格式无效，请开始新对话。')
+        _,encoded,image_count=messages_cost(clean)
+        if image_count:
+            self._require_vision(vision)
+            if image_count>MAX_IMAGES or encoded>MAX_HISTORY_IMAGE_CHARS:raise LLMError('本次图片上下文过大，请开始新对话后再发。')
+        if not self.slots.acquire(blocking=False):raise LLMError('AI 正在处理其他问题，请稍后再试。')
+        started=time.monotonic()
+        def guard():
+            with self.guard:
+                if epoch!=self.epoch:raise LLMError('AI 配置已改变，本次未发送后续请求，请重新提问。')
+        def complete(rows,tools,deadline):
+            return self._agent_completion(rows,tools,deadline,c,image_count,guard)
+        try:
+            result=self.agent.invoke(c['model'],clean,complete,web_enabled=c['web_enabled'] if web is None else web,
+                                     secret=c['api_key'],guard=guard)
+            content=result['text'].strip()
+            if c['api_key']:content=content.replace(c['api_key'],'[密钥已隐藏]')
+            exhausted=result['finish_reason']=='length';limit=12000;clipped=len(content)>limit
+            suffix='\n（回复过长，已截断；可发送“继续”）' if clipped else '\n（模型已达到本次输出上限，回复未完成；可发送“继续”或提高输出上限）' if exhausted else ''
+            content=content[:limit-len(suffix)]+suffix if suffix else content
+            return {'text':content,'model':c['model'],'elapsed_ms':round((time.monotonic()-started)*1000),
+                    'output_tokens':c['output_tokens'],'truncated':exhausted or clipped,'agent':True,
+                    'model_calls':result['model_calls'],'web_queries':result['web_queries'],'sources':result['sources']}
+        except AgentError as exc:raise LLMError(str(exc)) from None
+        except LLMError:raise
+        except Exception:raise LLMError('Agent 执行未完成，请核对模型的工具调用能力；没有自动重复调用。') from None
+        finally:self.slots.release()
+    def _agent_completion(self,messages,tools,deadline,c,image_count,guard):
+        guard();remaining=deadline-time.monotonic()
+        if remaining<=0:raise LLMError('Agent 执行超时，请稍后重试。')
+        headers={'Content-Type':'application/json','Accept':'application/json'}
+        if c['api_key']:headers['Authorization']='Bearer '+c['api_key']
+        reasoning=bool(re.match(r'(?:gpt-[56](?:[.-]|$)|o[1-9](?:[.-]|$))',c['model'].rsplit('/',1)[-1].lower()))
+        modern=reasoning or urlsplit(c['base_url']).hostname=='api.openai.com'
+        payload={'model':c['model'],'messages':messages,'stream':False,('max_completion_tokens' if modern else 'max_tokens'):c['output_tokens']}
+        if tools:payload.update(tools=tools,tool_choice='auto')
+        try:
+            with self.session_factory() as session:
+                with session.post(c['base_url']+'/chat/completions',headers=headers,json=payload,
+                        timeout=(min(10,remaining),min(120,remaining)),allow_redirects=False,stream=True) as response:
+                    code=response.status_code
+                    if not 200<=code<300:
+                        bad='模型或接口不支持工具调用，请核对服务商，或取消“允许联网查询”后再试' if tools else '服务商未接受图片输入，请确认该接口开放了模型的图片能力' if image_count else 'Model 或请求参数不受支持，请核对兼容聊天接口'
+                        hints={400:bad,401:'API Key 无效或已过期',403:'接口权限不足',404:'Base URL 或 Model 不正确',429:'调用过多或额度不足'}
+                        raise LLMError('AI 接口返回 HTTP '+str(code)+'：'+hints.get(code,'请求未完成，请核对服务商状态')+'。')
+                    raw=bytearray()
+                    for chunk in response.iter_content(16384):
+                        raw.extend(chunk)
+                        if len(raw)>1024*1024:raise LLMError('AI 返回内容过大，请缩短问题。')
+                        if time.monotonic()>deadline:raise LLMError('AI 响应超时，请稍后重试。')
+            try:
+                body=json.loads(raw);choice=body['choices'][0]
+                if not isinstance(choice,dict) or not isinstance(choice.get('message'),dict):raise ValueError()
+            except (ValueError,TypeError,KeyError,IndexError):raise LLMError('接口没有返回聊天文本，请核对 OpenAI 兼容接口和 Model。') from None
+            return choice
+        except requests.Timeout:raise LLMError('AI 连接或响应超时，请核对网络和 Base URL。') from None
+        except requests.RequestException:raise LLMError('无法连接 AI 接口，请核对网络、证书和 Base URL。') from None
+    def test(self):return self.chat([{'role':'user','content':'请只回复：连接成功'}],web=False)
+    def _group_enabled(self):
+        with self.guard:
+            if not self.config['group_enabled']:raise LLMError('群 AI 尚未开启。请在软件“AI 助手”中启用并保存配置。')
+            if not self.config['base_url'] or not self.config['model']:raise LLMError('请先填写并保存 AI 配置。')
+    def group_chat(self,key,question):
+        with self.guard:self._group_enabled();epoch=self.epoch
+        try:return self.sessions.converse(key,question,lambda messages:self.chat(messages,group=True,expected_epoch=epoch))
+        except ValueError as exc:
+            if isinstance(exc,LLMError):raise
+            raise LLMError(str(exc)) from None
+    @staticmethod
+    def _require_vision(state):
+        if state['vision_state']=='unsupported':raise LLMError('当前模型仅支持文字。请在 AI 助手切换支持图片的模型。')
+        if state['vision_state']!='supported':raise LLMError('当前模型的图片能力尚未确认。请在 AI 助手读取模型，或按服务商说明把“图片能力”选择为“支持图片”后保存。')
+    def image_epoch(self):
+        with self.guard:
+            self._group_enabled();self._require_vision(self._vision(self.config));return self.epoch
+    def group_chat_images(self,key,question,images,expected_epoch=None):
+        epoch=self.image_epoch() if expected_epoch is None else expected_epoch
+        with self.guard:
+            self._group_enabled()
+            if epoch!=self.epoch:raise LLMError('AI 配置已改变，本次未发送图片，请重新提问。')
+            self._require_vision(self._vision(self.config))
+        try:return self.sessions.converse(key,question,lambda messages:self.chat(messages,group=True,expected_epoch=epoch),images=images)
+        except ValueError as exc:
+            if isinstance(exc,LLMError):raise
+            raise LLMError(str(exc)) from None
+    def group_session(self,key,reset=False):
+        self._group_enabled()
+        try:return self.sessions.info(key,reset)
+        except ValueError as exc:raise LLMError(str(exc)) from None
