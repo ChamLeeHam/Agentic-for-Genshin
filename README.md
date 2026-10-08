@@ -2,6 +2,9 @@
 
 作者 Ricardo.CHEN。前端 C# / WinUI 3，业务服务 Python。
 
+代码先提交到 `CT01` 或开发分支，再通过 Pull Request 合并到 `main`。
+每个本机克隆需要单独启用防误推规则，见[本地分支保护说明](docs/本地分支保护.md)。
+
 - native_ui：窗口、原生导航、头像菜单、扫码弹窗、表格预览、设置。
 - native_service.py：本地标准输入/输出 JSON 服务，无监听端口。
 - core.py：离线 RapidOCR 识图与保留格式的 Excel 更新。
