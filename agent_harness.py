@@ -74,6 +74,15 @@ class RunContext:
     lock: object = field(default_factory=threading.RLock, repr=False)
     started: float = field(default_factory=time.monotonic)
     compacted_units: int = 0
+    stage: str = 'answer'
+    stage_counts: dict = field(default_factory=dict)
+    stage_limits: dict = field(default_factory=lambda: {'answer':3})
+    stage_tool_counts: dict = field(default_factory=dict)
+    stage_tool_limits: dict = field(default_factory=lambda: {'answer':2})
+    intent: str = 'single'
+    review_status: str = 'skipped'
+    format_status: str = 'program'
+    evidence: list = field(default_factory=list, repr=False)
 
     def check_cancelled(self):
         if self.cancelled.is_set():
@@ -89,6 +98,7 @@ class RunContext:
         # Only fixed event categories and registered tool names; no input or output.
         with self.lock:
             item = {'kind':kind, 'elapsed_ms':round((time.monotonic()-self.started)*1000)}
+            if self.stage in ('intent','answer','research','review','refine','review_retry','format'): item['stage']=self.stage
             if tool in self.allowed_tools: item['tool'] = tool
             self.events.append(item)
 
@@ -111,7 +121,7 @@ class RunManager:
         code = getattr(error, 'code', 'backend_error') if error else None
         if code not in ('agent_error','budget_exceeded','cancelled','config_changed','permission_changed','backend_error'): code = 'backend_error'
         record = self.summary(run)
-        record.update(status='succeeded' if error is None else code, error_code=code)
+        record.update(status=('unverified' if run.review_status=='unverified' else 'succeeded') if error is None else code, error_code=code)
         with self.lock:
             self.active.pop(run.run_id, None); self.records.append(record)
             if self.directory:
@@ -140,7 +150,9 @@ class RunManager:
                     'model_calls':run.budget.calls, 'tool_calls':run.budget.tools,
                     'reported_tokens':run.budget.reported_tokens,
                     'usage_complete':run.budget.usage_calls == run.budget.calls,
-                    'compacted_units':run.compacted_units, 'events':list(run.events)}
+                    'compacted_units':run.compacted_units, 'events':list(run.events),
+                    'stage_calls':dict(run.stage_counts),'stage_tool_calls':dict(run.stage_tool_counts),'intent':run.intent,
+                    'review_status':run.review_status,'format_status':run.format_status}
 
     def cancel(self, *, origin=None, owner=None, session_id=None, code='cancelled'):
         if code not in ('cancelled','config_changed'): raise ValueError('Invalid cancellation code')
@@ -198,9 +210,14 @@ class HarnessMiddleware(AgentMiddleware):
         messages, removed = bounded_context(request.messages, run.budget.limits.context_chars)
         run.compacted_units += removed
         size = sum(text_cost(m) for m in messages) + (text_cost(request.system_message) if request.system_message else 0)
-        run.budget.model_call(size); run.event('model_started')
+        with run.lock:
+            if run.stage_counts.get(run.stage,0) >= run.stage_limits.get(run.stage,1):
+                raise BudgetExceeded('Agent 已达到本阶段执行上限，没有自动重复调用。')
+            run.budget.model_call(size)
+            run.stage_counts[run.stage]=run.stage_counts.get(run.stage,0)+1
+        run.event('model_started')
         tools = [t for t in request.tools if getattr(t,'name',None) in run.allowed_tools]
-        if run.budget.calls >= run.budget.limits.model_calls: tools = []
+        if run.budget.calls >= run.budget.limits.model_calls or run.stage_counts[run.stage] >= run.stage_limits.get(run.stage,1): tools = []
         result = handler(request.override(messages=messages, tools=tools))
         run.check()
         for message in result.result:
@@ -216,7 +233,7 @@ class HarnessMiddleware(AgentMiddleware):
             return ToolMessage(content=json.dumps({'status':'failed','results':[],'notice':notice}, ensure_ascii=False), tool_call_id=identity, name=name, status='error')
         if name not in run.allowed_tools or request.tool is None:
             run.event('tool_denied'); return failure('本次任务未授权此工具。')
-        if run.budget.calls >= run.budget.limits.model_calls:
+        if run.budget.calls >= run.budget.limits.model_calls or run.stage_counts.get(run.stage,0) >= run.stage_limits.get(run.stage,1):
             run.event('tool_denied'); return failure('已进入最终回答阶段，本次不再执行工具。')
         fingerprint = json.dumps([name, call['args']], sort_keys=True, ensure_ascii=False)
         # Serialize duplicate IDs even if a model issues parallel calls in one response.
@@ -225,9 +242,12 @@ class HarnessMiddleware(AgentMiddleware):
                 previous, result = self.completed[identity]
                 if previous != fingerprint: return failure('重复工具调用标识的参数不一致，本次未执行。')
                 run.event('tool_reused', name); return copy.deepcopy(result)
+            if run.stage_tool_counts.get(run.stage,0)>=run.stage_tool_limits.get(run.stage,0):
+                run.budget.failed_search=True;return failure('本阶段工具预算已用完，请依据已有资料回答。')
             try: run.budget.search_call()
             except BudgetExceeded:
                 run.budget.failed_search = True; return failure('已达到本次工具次数上限，请依据已有资料回答。')
+            run.stage_tool_counts[run.stage]=run.stage_tool_counts.get(run.stage,0)+1
             run.event('tool_started', name)
             result = handler(request)
             run.check()

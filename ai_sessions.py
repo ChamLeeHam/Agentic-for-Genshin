@@ -46,6 +46,8 @@ class Conversations:
             scope=RUN_SCOPE.set(RunScope('group',owner_key(key),entry['id']))
             try:result=(ask or self.ask)(messages)
             finally:RUN_SCOPE.reset(scope)
+            if result.get('commit_allowed') is False:
+                return {**result,'session_id':entry['id'],'turns':len(entry['messages'])//2}
             # Keep only successful complete question/answer pairs. Failures leave prior context intact.
             saved=copy.deepcopy(messages)+[{'role':'assistant','content':result['text']}]
             while len(saved)>10 or messages_cost(saved)[0]>24000:del saved[:2]
