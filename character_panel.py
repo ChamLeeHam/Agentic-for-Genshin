@@ -5,7 +5,8 @@ weights follow the public Teyvat-reference snapshot in 刻晴办公桌 (Apache-2
 Score coefficients are independent from average-roll counts. Skirk was checked
 against two user supplied mini-app screenshots; other characters use a public
 snapshot, not a claim of synchronization with the closed-source mini-app.
-No Cookie, token, private account endpoint, damage simulation or UID enumeration.
+This service reads public showcases. Authenticated roster data is kept in the
+separate miyoushe_panels module and shares only the scoring/rendering engine.
 """
 from pathlib import Path
 from datetime import datetime
@@ -17,12 +18,16 @@ import requests
 from battle_records import font,BattleService
 from panel_metadata import MetadataStore,atomic_json,read_json,WEIGHT_KEYS
 from bot_concurrency import RESOURCE_LOCKS
-from urllib.parse import quote
+from urllib.parse import quote,urlparse
 
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))/'assets'
 UA='GenshinAssistant/1.0 (CharacterShowcase; Ricardo.CHEN)'
 LOCK=threading.RLock()
 class PanelError(ValueError):pass
+
+class NoAmbientAuth(requests.auth.AuthBase):
+    """Keep system proxy routing without acquiring netrc credentials."""
+    def __call__(self,request):return request
 
 PROPS={2:'HP',3:'HP_PERCENT',5:'ATTACK',6:'ATTACK_PERCENT',8:'DEFENSE',9:'DEFENSE_PERCENT',20:'CRITICAL',22:'CRITICAL_HURT',23:'CHARGE_EFFICIENCY',28:'ELEMENT_MASTERY'}
 PROPS={k:'FIGHT_PROP_'+v for k,v in PROPS.items()}
@@ -73,6 +78,11 @@ def integer(value,low=0,high=10**10):
     return int(n)
 def safe_text(value,limit=45):return ''.join(c for c in str(value or '') if c.isprintable())[:limit]
 def icon_name(value):
+    if isinstance(value,str) and len(value)<=2048:
+        try:
+            parsed=urlparse(value)
+            if parsed.scheme=='https' and parsed.hostname in ('act-webstatic.mihoyo.com','upload-bbs.miyoushe.com') and parsed.port in (None,443) and not parsed.username and not parsed.password:return value
+        except ValueError:pass
     return value if isinstance(value,str) and (re.fullmatch(r'(UI_|Skill_)[A-Za-z0-9_]{1,145}',value) or re.fullmatch(r'MIAO_CHAR_1\d{7}',value)) else ''
 def array(value,limit):
     if not isinstance(value,list) or len(value)>limit:raise PanelError('角色面板结构发生变化，请重新获取。')
@@ -234,7 +244,7 @@ def normalize(raw,uid,nickname,strategy,meta):
                     'level':integer(details.get('level'),1,100),'refinement':integer(next(iter(affix.values()),0),0,4)+1}
     stats=[]
     for key,label,fraction in (('2000','生命值',False),('2001','攻击力',False),('2002','防御力',False),('28','元素精通',False),('20','暴击率',True),('22','暴击伤害',True),('23','元素充能',True)):
-        value=finite(fight[key]) if key in fight else None
+        value=finite(fight[key],-1 if key=='20' else 0) if key in fight else None
         stats.append({'name':label,'text':'—' if value is None else f'{value*100:.1f}%' if fraction else str(round(value))})
     element=info.get('Element','');damage_id={'Fire':'40','Water':'42','Ice':'46','Electric':'41','Wind':'44','Rock':'45','Grass':'43'}.get(element,'30')
     value=finite(fight[damage_id]) if damage_id in fight else None
@@ -276,14 +286,15 @@ class IconCache:
                     with Image.open(bundled) as image:
                         if image.width*image.height<=8_000_000:return image.convert('RGBA')
             if not network:return None
-            if name.startswith('MIAO_CHAR_'):
+            if name.startswith('https://'):url=name
+            elif name.startswith('MIAO_CHAR_'):
                 identity=name[10:]
                 row=(self.meta.extra['characters'].get(identity,{}) if self.meta else {})
                 title=row.get('name','')
                 if not re.fullmatch(r'[A-Za-z0-9\u4e00-\u9fff·]{1,40}',title):return None
                 url='https://raw.githubusercontent.com/yoimiya-kokomi/miao-plugin/master/resources/meta-gs/character/'+quote(title,safe='')+'/imgs/face.webp'
             else:url='https://enka.network/ui/'+name+'.png'
-            with requests.get(url,headers={'User-Agent':UA},timeout=(5,10),stream=True,allow_redirects=False) as response:
+            with requests.get(url,headers={'User-Agent':UA},auth=NoAmbientAuth(),timeout=(5,10),stream=True,allow_redirects=False) as response:
                 if response.status_code!=200:return None
                 raw=bytearray();start=time.monotonic()
                 for chunk in response.iter_content(65536):
