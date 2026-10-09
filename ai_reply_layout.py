@@ -171,6 +171,12 @@ def _inline(text: str, style: str = 'normal', depth: int = 0) -> list[_Run]:
                 runs.append(_Run(text[end:close], 'code'))
                 i = close + len(marker)
                 continue
+        citation = re.match(r'\[S\d{1,3}\]', text[i:]) if char == '[' else None
+        if citation:
+            flush()
+            runs.append(_Run(citation[0], 'citation'))
+            i += len(citation[0])
+            continue
         # Links and image sources remain visible text. Nothing is fetched.
         link_start = i + 1 if text.startswith('![', i) else i
         if text.startswith('[', link_start):
@@ -226,6 +232,7 @@ def _parse(source: str) -> list[_Block]:
     lines = source.split('\n')
     blocks: list[_Block] = []
     i = 0
+    references = False
     while i < len(lines):
         line = lines[i]
         fence = _FENCE.match(line)
@@ -255,9 +262,20 @@ def _parse(source: str) -> list[_Block]:
         if not line.strip():
             if blocks and blocks[-1].kind != 'gap':
                 blocks.append(_Block('gap'))
+        elif re.fullmatch(r'(?:#{1,6}\s+)?参考来源[：:]?', line.strip()):
+            blocks.append(_Block('sources_heading', line.strip().lstrip('#').strip()))
+            references = True
+        elif references and re.match(r'^\[S\d{1,3}\]\s', line):
+            blocks.append(_Block('source', line))
+        elif references and re.fullmatch(r'https?://\S+', line.strip()):
+            blocks.append(_Block('source_url', line.strip()))
         elif heading:
             title = re.sub(r'[ \t]+#+[ \t]*$', '', heading[2])
             blocks.append(_Block('heading', title, level=len(heading[1])))
+            references = False
+        elif re.fullmatch(r'[一二三四五六七八九十]{1,3}、[^。！？\n]{1,24}', line.strip()):
+            blocks.append(_Block('heading', line.strip(), level=2))
+            references = False
         elif i + 1 < len(lines) and re.fullmatch(r' {0,3}(?:={3,}|-{3,})\s*', lines[i + 1]):
             blocks.append(_Block('heading', line.strip(), level=1 if '=' in lines[i + 1] else 2))
             i += 1
@@ -396,15 +414,27 @@ class _Layout:
             elif block.kind == 'table':
                 rows.extend(self.table(block.cells))
                 rows.append(_Row('gap', height=14))
+            elif block.kind in ('sources_heading', 'source', 'source_url'):
+                size = 25 if block.kind == 'sources_heading' else 23 if block.kind == 'source' else 21
+                if block.kind in ('sources_heading', 'source'):
+                    rows.append(_Row('gap', height=20 if block.kind == 'sources_heading' else 10))
+                for line in self.wrap(_inline(block.text, 'bold' if block.kind == 'sources_heading' else 'normal'), _CONTENT_WIDTH - 32, size):
+                    rows.append(_Row(block.kind, line, height=size + 14, size=size, indent=16,
+                                     keep=block.kind in ('sources_heading', 'source')))
             else:
                 heading = block.kind == 'heading'
                 size = (38 if block.level == 1 else 33 if block.level == 2 else 30) if heading else 28
                 indent = 28 * block.indent + 30 if block.kind == 'list' else (24 if block.kind == 'quote' else 0)
                 runs = _inline(block.text, 'bold' if heading else 'normal')
                 if block.kind == 'list':
-                    # Include the complete ordered-list number without clipping.
-                    runs = [_Run(block.marker + ' ')] + runs
                     indent = 28 * block.indent
+                    prefix = block.marker + ' '
+                    hanging = int(self.width(prefix, size, 'normal')) + 1
+                    wrapped = self.wrap(runs, _CONTENT_WIDTH - indent - hanging, size)
+                    for index, line in enumerate(wrapped):
+                        rows.append(_Row('list', ([_Run(prefix)] + line) if index == 0 else line,
+                                         height=size + 18, size=size, indent=indent if index == 0 else indent + hanging))
+                    continue
                 if heading and rows and rows[-1].kind != 'gap':
                     rows.append(_Row('gap', height=14))
                 for line in self.wrap(runs, _CONTENT_WIDTH - indent, size):
@@ -482,13 +512,13 @@ def _paginate(rows: list[_Row]) -> tuple[list[list[_Row]], bool]:
 def _draw_runs(draw, runs: list[_Run], x: float, y: int, size: int, color=_INK, inline_background=True):
     baseline = y + size + 3
     for run in runs:
-        style = 'normal' if run.style == 'code_cjk' else run.style
+        style = 'normal' if run.style in ('code_cjk', 'citation') else run.style
         font = _font(size, style)
         width = font.getlength(run.text)
         is_code = run.style in ('code', 'code_cjk')
         if is_code and inline_background:
             draw.rounded_rectangle((x - 1, y + 2, x + width + 1, y + size + 10), radius=4, fill='#EEF2F5')
-        draw.text((x, baseline), run.text, font=font, fill=color, anchor='ls')
+        draw.text((x, baseline), run.text, font=font, fill=_MUTED if run.style == 'citation' else color, anchor='ls')
         x += width
 
 
@@ -530,13 +560,17 @@ def _draw_page(rows: list[_Row], index: int, count: int, overflow: bool) -> Imag
             if row.row_end:
                 draw.line((_LEFT, y + row.height, x, y + row.height), fill='#D9E3E4', width=1)
         else:
+            if row.kind in ('sources_heading', 'source', 'source_url'):
+                draw.rectangle((_LEFT, y, IMAGE_WIDTH - _LEFT, y + row.height), fill='#F5F7FA')
+            if row.kind == 'heading':
+                draw.rounded_rectangle((_LEFT - 10, y, IMAGE_WIDTH - _LEFT + 10, y + row.height), radius=9, fill='#EDF5F1')
             if row.kind == 'quote':
                 draw.rectangle((_LEFT, y, IMAGE_WIDTH - _LEFT, y + row.height), fill='#F3F7F5')
                 draw.rectangle((_LEFT, y, _LEFT + 4, y + row.height), fill='#97B5A8')
             if row.kind == 'table_label':
                 draw.rectangle((_LEFT, y, IMAGE_WIDTH - _LEFT, y + row.height), fill='#F5F8F7')
             _draw_runs(draw, row.runs, _LEFT + row.indent, y, row.size,
-                       _ACCENT if row.kind == 'heading' else _INK)
+                       _ACCENT if row.kind in ('heading', 'sources_heading') else _MUTED if row.kind == 'source_url' else _INK)
         y += row.height
     footer_y = height - 120
     if overflow and index == count:

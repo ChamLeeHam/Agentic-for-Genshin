@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 import copy, json, re, threading, time, uuid
 from pathlib import Path
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage, ToolMessage, AIMessage
+from langchain.agents.middleware.types import ModelResponse
 from agent_context import (AGENT_DEADLINE, AgentError, BudgetExceeded, RunCancelled,
                            RunInvalidated, RunScope, owner_key)
 
@@ -83,6 +84,9 @@ class RunContext:
     review_status: str = 'skipped'
     format_status: str = 'program'
     evidence: list = field(default_factory=list, repr=False)
+    failure_code: str = ''
+    failure_stage: str = ''
+    search_error_code: str = ''
 
     def check_cancelled(self):
         if self.cancelled.is_set():
@@ -94,12 +98,13 @@ class RunContext:
         self.budget.check()
         if self.guard: self.guard()
 
-    def event(self, kind, tool=None):
+    def event(self, kind, tool=None, *, http_status=None):
         # Only fixed event categories and registered tool names; no input or output.
         with self.lock:
             item = {'kind':kind, 'elapsed_ms':round((time.monotonic()-self.started)*1000)}
-            if self.stage in ('intent','answer','research','review','refine','review_retry','format'): item['stage']=self.stage
+            if self.stage in ('intent','answer','research','organize','format'): item['stage']=self.stage
             if tool in self.allowed_tools: item['tool'] = tool
+            if type(http_status) is int and 400<=http_status<=599:item['http_status']=http_status
             self.events.append(item)
 
 
@@ -119,9 +124,10 @@ class RunManager:
 
     def finish(self, run, error=None):
         code = getattr(error, 'code', 'backend_error') if error else None
-        if code not in ('agent_error','budget_exceeded','cancelled','config_changed','permission_changed','backend_error'): code = 'backend_error'
+        if error is not None and code not in ('agent_error','budget_exceeded','cancelled','config_changed','permission_changed','backend_error','model_timeout','http_error','network_error','invalid_response'): code = 'backend_error'
         record = self.summary(run)
-        record.update(status=('unverified' if run.review_status=='unverified' else 'succeeded') if error is None else code, error_code=code)
+        record.update(status=('fallback' if run.review_status=='fallback' else 'succeeded') if error is None else code,
+                      error_code=code or (run.failure_code or None if run.review_status=='fallback' else None))
         with self.lock:
             self.active.pop(run.run_id, None); self.records.append(record)
             if self.directory:
@@ -152,7 +158,8 @@ class RunManager:
                     'usage_complete':run.budget.usage_calls == run.budget.calls,
                     'compacted_units':run.compacted_units, 'events':list(run.events),
                     'stage_calls':dict(run.stage_counts),'stage_tool_calls':dict(run.stage_tool_counts),'intent':run.intent,
-                    'review_status':run.review_status,'format_status':run.format_status}
+                    'review_status':run.review_status,'format_status':run.format_status,
+                    'failure_code':run.failure_code or None,'failure_stage':run.failure_stage or None}
 
     def cancel(self, *, origin=None, owner=None, session_id=None, code='cancelled'):
         if code not in ('cancelled','config_changed'): raise ValueError('Invalid cancellation code')
@@ -207,6 +214,11 @@ class HarnessMiddleware(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         run = request.runtime.context
         run.check()
+        if run.stage=='research' and request.messages and isinstance(request.messages[-1],ToolMessage):
+            # Searching only plans/executes tools. The organizer receives real results;
+            # do not pay for a second full answer before sending them to that model.
+            run.event('search_handoff')
+            return ModelResponse(result=[AIMessage(content='搜索阶段结束。',response_metadata={'finish_reason':'stop'})])
         messages, removed = bounded_context(request.messages, run.budget.limits.context_chars)
         run.compacted_units += removed
         size = sum(text_cost(m) for m in messages) + (text_cost(request.system_message) if request.system_message else 0)
