@@ -105,38 +105,4 @@ class AgentTests(unittest.TestCase):
         self.client.group_chat('A','hi');self.client.configure({**llm_fixture.CONFIG,'remember':True,'web_enabled':False})
         self.assertFalse(self.client.sessions.entries);restored=LLMClient(self.root);self.assertFalse(restored.snapshot()['web_enabled']);self.assertTrue(restored.snapshot()['agent_enabled'])
 
-class SearchTests(unittest.TestCase):
-    def setUp(self):
-        self.http=Mock();self.http.__enter__=Mock(return_value=self.http);self.http.__exit__=Mock(return_value=False)
-        self.search=PublicSearch(lambda:self.http)
-    def rss(self,raw,status=200):
-        self.http.get.return_value=qq_fixture.Response(raw=raw,status=status);return self.http.get.return_value
-    def test_fixed_endpoint_no_credentials_redirects_and_bounded_result_schema(self):
-        self.rss(b'<rss><channel><item><title>Title</title><link>https://example.org/page</link><description>snippet</description></item></channel></rss>')
-        result=self.search.search('public query');self.assertEqual(result['results'][0]['url'],'https://example.org/page')
-        args,kw=self.http.get.call_args;self.assertEqual(args[0],'https://html.duckduckgo.com/html/');self.assertFalse(kw['allow_redirects'])
-        self.assertNotIn('Authorization',kw['headers']);self.assertNotIn('Cookie',kw['headers']);self.assertEqual(kw['params']['q'],'public query')
-    def test_query_and_count_invalid_before_network(self):
-        for q,n in (('',5),('a'*301,5),('newline\nquery',5),('query',6),('query',True)):
-            with self.assertRaises(SearchError):self.search.search(q,n)
-        self.http.get.assert_not_called()
-    def test_html_results_preserve_chinese_titles_and_decode_search_tracking_links(self):
-        target='https://docs.langchain.com/oss/python/langchain/agents'
-        raw=('<!DOCTYPE html><html><a class="result__a" href="//duckduckgo.com/l/?uddg='+target+'">官方 Agent 文档</a><a class="result__snippet">包含<b>工具</b>的说明。</a></html>').encode()
-        self.rss(raw);rows=self.search.search('query')['results'];self.assertEqual(rows,[{'title':'官方 Agent 文档','url':target,'snippet':'包含工具的说明。'}])
-    def test_malformed_xml_doctype_and_oversized_reply_have_safe_errors(self):
-        for raw in (b'bad',b'<html>challenge</html>',b'<!DOCTYPE rss><rss/>',b'x'*512001):
-            self.rss(raw)
-            with self.assertRaises(SearchError):self.search.search('q')
-    def test_private_file_credential_and_invalid_links_are_not_returned(self):
-        for url in ('file:///D:/private','http://127.0.0.1/','http://[::1]/','http://10.0.0.1/','https://user:pass@example.com','http://foo.local','https://host\\bad'):
-            self.assertEqual(public_link(url),'')
-        self.assertEqual(public_link('https://docs.langchain.com/'),'https://docs.langchain.com/')
-    def test_empty_results_not_presented_as_verified_success(self):
-        self.rss(b'<rss><channel/></rss>');self.assertEqual(self.search.search('q')['status'],'empty')
-    def test_challenge_and_network_error_do_not_retry(self):
-        self.rss(b'not-authorized',403)
-        with self.assertRaises(SearchError):self.search.search('q')
-        self.http.get.assert_called_once()
-
 if __name__=='__main__':unittest.main()

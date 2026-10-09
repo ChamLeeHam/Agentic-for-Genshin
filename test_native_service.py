@@ -17,6 +17,19 @@ class NativeServiceTests(unittest.TestCase):
         self.book=self.root/'塔罗牌.xlsx';self.book.write_bytes((HERE/'assets/塔罗牌.xlsx').read_bytes())
         self.service=AssistantService(self.root/'数据',self.book)
     def tearDown(self):self.temp.cleanup()
+    def test_local_ai_reading_preview_needs_no_model_and_does_not_save_chat(self):
+        import base64
+        from io import BytesIO
+        from unittest.mock import Mock
+        self.service.llm.chat=Mock(side_effect=AssertionError('must not call a model'))
+        before={str(p.relative_to(self.root)) for p in self.root.rglob('*') if p.is_file()}
+        result=self.service.dispatch('ai_reply_preview',{'text':'# 测试方案\n\n**固定内容**，只在内存中排版。'})
+        self.assertEqual(len(result['pages']),1)
+        with Image.open(BytesIO(base64.b64decode(result['pages'][0]))) as image:self.assertEqual(image.width,1080)
+        self.service.llm.chat.assert_not_called()
+        self.assertEqual(before,{str(p.relative_to(self.root)) for p in self.root.rglob('*') if p.is_file()})
+        for text in (None,'',[], 'x'*64001):
+            with self.assertRaises(ValueError):self.service.dispatch('ai_reply_preview',{'text':text})
     def test_verification_diagnostic_contains_only_sanitized_metadata(self):
         from unittest.mock import Mock
         from record_verification import RecordVerification

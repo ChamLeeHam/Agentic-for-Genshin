@@ -7,7 +7,7 @@ from pathlib import Path
 from dataclasses import asdict
 from datetime import datetime
 from PIL import Image,ImageOps,ImageDraw
-import argparse,contextlib,json,sys,uuid,hashlib,traceback
+import argparse,base64,contextlib,json,sys,uuid,hashlib,traceback
 from core import CARDS,WorkbookFile,Recognizer,combine,uid_display
 from miyoushe import Authorization,QrLogin,MiyousheClient,SignError
 from tencent_docs import Credentials,TencentClient,OnlineWorkbook,VerificationPending
@@ -21,6 +21,7 @@ from battle_records import BattleService,BattleError
 from record_verification import RecordVerification,invalidate
 from character_panel import PanelService,PanelError
 from llm_api import LLMClient
+from ai_reply_layout import render_reply
 
 BASE=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
 ASSETS=Path(getattr(sys,'_MEIPASS',BASE))/'assets'
@@ -487,15 +488,20 @@ class AssistantService:
     def ai_models(self,p=None):return self.llm.models(p)
     def ai_forget(self,p=None):return self.llm.forget()
     def ai_test(self,p=None):return self.llm.test()
+    def ai_search_test(self,p=None):return self.llm.search_test(p)
     def ai_chat(self,p):return self.llm.chat(p.get('messages'),session_id=p.get('session_id'),emit=self.emit)
     def ai_runs(self,p=None):return self.llm.runs()
+    def ai_reply_preview(self,p):
+        text=p.get('text')
+        if not isinstance(text,str) or not text.strip() or len(text)>64000:raise ValueError('请先获取一条有效 AI 回复，再查看阅读版。')
+        return {'pages':[base64.b64encode(image).decode('ascii') for image in render_reply(text)]}
     def dispatch(self,method,params):
         allowed=('state','logout','profile_refresh','roles_refresh','qr_start','qr_query','qr_commit','qr_cancel','sign','theme_refresh','open_book','context','image_add','image_remove','image_start','recognize','row_edit','row_toggle','save_local','header_targets','header_add','test_recognize','highlight','qq_connect','qq_load','qq_forget','online_preview','online_save','recheck','total_formula','gacha_view','gacha_fetch','gacha_import','gacha_export','faq')
         allowed+=('bot_status','bot_configure','bot_start','bot_stop','bot_group','bot_forget')
         allowed+=('battle_view','battle_fetch','battle_export')
         allowed+=('battle_verify_start','battle_verify_finish','battle_verify_cancel')
         allowed+=('panel_view','panel_fetch','panel_render','panel_export','panel_metadata_refresh','panel_weights_view','panel_weights_save')
-        allowed+=('ai_config','ai_configure','ai_models','ai_forget','ai_test','ai_chat','ai_runs')
+        allowed+=('ai_config','ai_configure','ai_models','ai_forget','ai_test','ai_search_test','ai_chat','ai_runs','ai_reply_preview')
         if method not in allowed:raise ValueError('不支持的操作。')
         if method.startswith('gacha_'):
             with archive_lock:return getattr(self,method)(params)

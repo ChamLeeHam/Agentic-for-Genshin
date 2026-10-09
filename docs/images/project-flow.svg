@@ -75,7 +75,7 @@
 <rect x="1310" y="664" width="230" height="124" rx="12" fill="#f3f9f7" stroke="#b7d8ce" stroke-width="1.5"/>
 <text x="1425.0" y="697" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">Harness Agent</text>
 <text x="1425.0" y="725" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">多轮 / 看图 / 意图分流</text>
-<text x="1425.0" y="749" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">检索 / 审核 / 输出整理</text>
+<text x="1425.0" y="749" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">检索 / 资料整理 / 模板</text>
 <path d="M 1425 640 L 1425 664" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <path d="M 1425 788 L 1425 818" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round"/>
 <path d="M 175 818 L 1425 818" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round"/>
@@ -135,9 +135,9 @@
 <text x="1195.0" y="1351" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">按群 / 成员隔离 · 不持久化聊天历史</text>
 <rect x="850" y="1397" width="690" height="97" rx="12" fill="#faf8fd" stroke="#ac9bc8" stroke-width="1.5"/>
 <text x="1195.0" y="1430" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="23" font-weight="600" fill="#1e3a5f" text-anchor="middle">Harness / 多 Agent 工作流</text>
-<text x="1195.0" y="1458" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">意图 / 检索 / 审核 / 排版 · 共享预算与取消</text>
+<text x="1195.0" y="1458" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">意图 / 检索 / 资料整理 / 模板 · 共享预算与取消</text>
 <path d="M 1540 726 L 1560 726 L 1560 1445 L 1540 1445" fill="none" stroke="#8b74ba" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#purple)"/>
 <text x="1574" y="1207" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="15" fill="#8b74ba" transform="rotate(-90 1574 1207)">AI 执行管理</text>
 <text x="60" y="1531" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="start">实线：请求 / 结果 / 执行管理    灰色虚线：数据依赖</text>
-<text x="1540" y="1531" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="end">单 Agent ≤3 调用 · 多 Agent ≤9 调用 / 3 工具 · 共用 180 秒</text>
+<text x="1540" y="1531" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="end">单 Agent ≤3 调用 · 多 Agent ≤4 调用 / 2 工具 · 共用 180 秒</text>
 </svg>

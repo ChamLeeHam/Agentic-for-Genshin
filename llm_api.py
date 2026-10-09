@@ -9,9 +9,13 @@ from llm_agent import AgentRunner,AgentError
 from agent_context import ACTIVE_RUN,RUN_SCOPE,RUN_AUTH_GUARD,RunScope,RunInvalidated,owner_key
 from agent_harness import RunManager
 from agent_pipeline import PipelineOptions
+from llm_stream import ChatStream,StreamError
+from agent_search import PROVIDERS,SearchError
 from llm_vision import capability,advertised_vision,image_blocks,messages_cost,MAX_IMAGES,MAX_HISTORY_IMAGE_CHARS
 
-class LLMError(ValueError):pass
+class LLMError(ValueError):
+    def __init__(self,message,*,code='llm_error'):
+        super().__init__(message);self.code=code
 
 DEFAULT_OUTPUT_TOKENS=8192
 
@@ -45,7 +49,7 @@ class LLMClient:
         self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=threading.BoundedSemaphore(2)
         self.session_factory=session_factory;self.restore_error='';self.epoch=0
         self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','review_mode':'auto'}
+                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{}}
         self.model_capabilities={};self.agent=AgentRunner(manager=RunManager(Path(data)/'大模型API'/'Harness'))
         self.desktop_owner=owner_key(uuid.uuid4().hex);self.desktop_session=uuid.uuid4().hex
         self.sessions=Conversations(lambda messages:self.chat(messages,group=True))
@@ -76,9 +80,26 @@ class LLMClient:
         if review_mode not in ('auto','all'):raise LLMError('审核方式请选择按意图或全部审核。')
         enabled=p.get('multi_agent_enabled',previous.get('multi_agent_enabled',False))
         if type(enabled) is not bool:raise LLMError('多 Agent 开关格式无效。')
+        toggles={}
+        for field in ('stream_enabled','fast_mode'):
+            value=p.get(field,previous.get(field,True))
+            if type(value) is not bool:raise LLMError('响应模式开关格式无效。')
+            toggles[field]=value
+        provider=p.get('search_provider',previous.get('search_provider','tavily'))
+        if not isinstance(provider,str) or provider not in PROVIDERS:raise LLMError('搜索提供商请选择 Tavily 或 Brave Search。')
+        stored=p.get('search_keys',previous.get('search_keys',{}))
+        if not isinstance(stored,dict) or any(k not in PROVIDERS for k in stored):raise LLMError('搜索配置格式无效。')
+        keys=dict(stored)
+        new_key=p.get('search_api_key','')
+        for search_secret_value in [new_key,*keys.values()]:
+            if not isinstance(search_secret_value,str) or len(search_secret_value)>4096 or re.search(r'[\s\x00-\x1f\x7f]',search_secret_value):raise LLMError('搜索 API Key 格式无效。')
+        clear=p.get('search_clear_key',False)
+        if type(clear) is not bool:raise LLMError('清除搜索密钥开关格式无效。')
+        if clear:keys.pop(provider,None)
+        elif new_key:keys[provider]=new_key
         return {'base_url':endpoint,'model':model,'api_key':key,'group_enabled':p.get('group_enabled') is True,'remember':p.get('remember',True) is True,
                 'output_tokens':output_tokens(p.get('output_tokens',previous.get('output_tokens',DEFAULT_OUTPUT_TOKENS))),'vision_mode':vision,'web_enabled':p.get('web_enabled',previous.get('web_enabled',True)) is True,
-                'multi_agent_enabled':enabled,'review_mode':review_mode,**roles}
+                'multi_agent_enabled':enabled,'review_mode':review_mode,'search_provider':provider,'search_keys':keys,**roles,**toggles}
     @staticmethod
     def _cap_key(endpoint,key,model):return (endpoint,hashlib.sha256(key.encode()).hexdigest(),model)
     def _vision(self,c):return capability(c['model'],c['vision_mode'],self.model_capabilities.get(self._cap_key(c['base_url'],c['api_key'],c['model'])))
@@ -88,7 +109,9 @@ class LLMClient:
             return {'base_url':c['base_url'],'model':c['model'],'has_key':bool(c['api_key']),
                     'configured':bool(c['base_url'] and c['model']),'group_enabled':c['group_enabled'],
                     'remember':c['remember'],'saved':self.path.exists(),'restore_error':self.restore_error,'output_tokens':c['output_tokens'],'vision_mode':c['vision_mode'],'web_enabled':c['web_enabled'],'agent_enabled':True,'harness_enabled':True,
-                    **{key:c[key] for key in ('multi_agent_enabled','intent_model','review_model','format_model','review_mode')},**self._vision(c)}
+                    **{key:c[key] for key in ('multi_agent_enabled','intent_model','review_model','format_model','review_mode','stream_enabled','fast_mode','search_provider')},
+                    'has_search_key':bool(c['search_keys'].get(c['search_provider'])),
+                    'search_key_states':{provider:bool(c['search_keys'].get(provider)) for provider in PROVIDERS},**self._vision(c)}
     def configure(self,p):
         with self.guard:
             value=self._validated(p,self.config)
@@ -98,7 +121,7 @@ class LLMClient:
                     temporary.write_bytes(protected_bytes(json.dumps(value,ensure_ascii=False).encode('utf-8')));temporary.replace(self.path)
                 finally:temporary.unlink(missing_ok=True)
             else:self.path.unlink(missing_ok=True)
-            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','review_mode')):
+            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','review_mode','stream_enabled','fast_mode','search_provider','search_keys')):
                 self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             if any(value[k]!=self.config[k] for k in ('base_url','api_key')):
                 owner=self._cap_key(value['base_url'],value['api_key'],'')[:2]
@@ -109,12 +132,34 @@ class LLMClient:
         with self.guard:
             self.path.unlink(missing_ok=True)
             self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','review_mode':'auto'};self.restore_error='';self.model_capabilities.clear()
+                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{}};self.restore_error='';self.model_capabilities.clear()
             self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             return self.snapshot()
     def redact(self,text):
-        with self.guard:key=self.config['api_key']
-        return str(text).replace(key,'[密钥已隐藏]') if key else str(text)
+        with self.guard:keys=[self.config['api_key'],*self.config['search_keys'].values()]
+        result=str(text)
+        for key in sorted(set(keys),key=len,reverse=True):
+            if key:result=result.replace(key,'[密钥已隐藏]')
+        return result
+    def search_test(self,p=None):
+        query=(p or {}).get('query','原神 官方')
+        with self.guard:c=dict(self.config);epoch=self.epoch;keys=list(c['search_keys'].values())
+        if not isinstance(query,str) or any(key and key in query for key in [c['api_key'],*keys]):raise LLMError('搜索关键词格式无效或包含密钥，本次未发送。')
+        if not self.slots.acquire(blocking=False):raise LLMError('AI 或搜索正在处理其他问题，请稍后测试。')
+        def guard():
+            with self.guard:
+                if self.epoch!=epoch:raise RunInvalidated('搜索配置已改变，本次结果不再显示。')
+        started=time.monotonic()
+        try:
+            result=self.agent.search.search(query,3,provider=c['search_provider'],api_key=c['search_keys'].get(c['search_provider'],''),guard=guard)
+            rows=[]
+            for row in result['results']:
+                if any(key and key in json.dumps(row,ensure_ascii=False) for key in [c['api_key'],*keys]):continue
+                rows.append({k:row[k] for k in ('title','url','snippet')})
+            guard();return {'provider':c['search_provider'],'status':result['status'] if rows else 'empty','results':rows,'elapsed_ms':round((time.monotonic()-started)*1000)}
+        except SearchError as exc:raise LLMError(str(exc),code=exc.code) from None
+        except AgentError as exc:raise LLMError(str(exc),code=exc.code) from None
+        finally:self.slots.release()
     def models(self,p=None):
         # This is a read-only discovery call. It must work before a Model is chosen, without saving drafts.
         with self.guard:previous=dict(self.config)
@@ -189,7 +234,7 @@ class LLMClient:
             if permission_guard:permission_guard()
         def complete(rows,tools,deadline):
             active=ACTIVE_RUN.get();stage=active.stage if active else 'answer'
-            role={'intent':'intent_model','review':'review_model','review_retry':'review_model','format':'format_model'}.get(stage)
+            role={'intent':'intent_model','organize':'review_model','format':'format_model'}.get(stage)
             settings={**c,'model':c.get(role) or c['model']} if role else c
             if stage in ('intent','format'):settings={**settings,'output_tokens':min(c['output_tokens'],2048)}
             images=any(isinstance(row.get('content'),list) and any(p.get('type')=='image_url' for p in row['content']) for row in rows)
@@ -201,10 +246,12 @@ class LLMClient:
             scope=scope or RunScope('group' if group else 'desktop',self.desktop_owner,session_id or self.desktop_session)
             result=self.agent.invoke(c['model'],clean,complete,web_enabled=c['web_enabled'] if web is None else web,
                                      secret=c['api_key'],guard=guard,scope=scope,emit=emit,
+                                     search_provider=c['search_provider'],search_api_key=c['search_keys'].get(c['search_provider'],''),search_secrets=tuple(c['search_keys'].values()),
                                      pipeline=PipelineOptions(enabled=c['multi_agent_enabled'] if pipeline is None else pipeline,
                                          intent_model=c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],review_mode=c['review_mode']))
             content=result['text'].strip()
-            if c['api_key']:content=content.replace(c['api_key'],'[密钥已隐藏]')
+            for key in sorted(set([c['api_key'],*c['search_keys'].values()]),key=len,reverse=True):
+                if key:content=content.replace(key,'[密钥已隐藏]')
             exhausted=result['finish_reason']=='length';limit=12000;clipped=len(content)>limit
             suffix='\n（回复过长，已截断；可发送“继续”）' if clipped else '\n（模型已达到本次输出上限，回复未完成；可发送“继续”或提高输出上限）' if exhausted else ''
             content=content[:limit-len(suffix)]+suffix if suffix else content
@@ -221,38 +268,60 @@ class LLMClient:
     def _agent_completion(self,messages,tools,deadline,c,image_count,guard):
         guard();remaining=deadline-time.monotonic()
         if remaining<=0:raise LLMError('Agent 执行超时，请稍后重试。')
-        headers={'Content-Type':'application/json','Accept':'application/json'}
+        headers={'Content-Type':'application/json','Accept':'text/event-stream, application/json' if c['stream_enabled'] else 'application/json'}
         if c['api_key']:headers['Authorization']='Bearer '+c['api_key']
         reasoning=bool(re.match(r'(?:gpt-[56](?:[.-]|$)|o[1-9](?:[.-]|$))',c['model'].rsplit('/',1)[-1].lower()))
         modern=reasoning or urlsplit(c['base_url']).hostname=='api.openai.com'
-        payload={'model':c['model'],'messages':messages,'stream':False,('max_completion_tokens' if modern else 'max_tokens'):c['output_tokens']}
+        payload={'model':c['model'],'messages':messages,'stream':c['stream_enabled'],('max_completion_tokens' if modern else 'max_tokens'):c['output_tokens']}
+        name=c['model'].rsplit('/',1)[-1].lower()
+        if c['fast_mode']:
+            if re.fullmatch(r'deepseek-v4-(?:flash|pro)(?:-\d{4})?',name):payload['thinking']={'type':'disabled'}
+            elif re.fullmatch(r'glm-5\.3(?:-flash)?',name):payload['reasoning_effort']='low'
         if tools:payload.update(tools=tools,tool_choice='auto')
+        active=ACTIVE_RUN.get()
+        read_limit=60 if active and active.stage=='organize' else 120
+        def failure(message,code,http_status=None):
+            if active:
+                with active.lock:active.failure_code=code;active.failure_stage=active.stage
+                active.event(code,http_status=http_status)
+            return LLMError(message,code=code)
         try:
             with self.session_factory() as session:
                 with session.post(c['base_url']+'/chat/completions',headers=headers,json=payload,
-                        timeout=(min(10,remaining),min(120,remaining)),allow_redirects=False,stream=True) as response:
+                        timeout=(min(10,remaining),min(read_limit,remaining)),allow_redirects=False,stream=True) as response:
                     code=response.status_code
                     if not 200<=code<300:
                         bad='模型或接口不支持工具调用，请核对服务商，或取消“允许联网查询”后再试' if tools else '服务商未接受图片输入，请确认该接口开放了模型的图片能力' if image_count else 'Model 或请求参数不受支持，请核对兼容聊天接口'
+                        if 'thinking' in payload or 'reasoning_effort' in payload:bad+='；若中转接口不接受快速模式参数，可关闭“优先快速响应”后手动重试'
                         hints={400:bad,401:'API Key 无效或已过期',403:'接口权限不足',404:'Base URL 或 Model 不正确',429:'调用过多或额度不足'}
-                        raise LLMError('AI 接口返回 HTTP '+str(code)+'：'+hints.get(code,'请求未完成，请核对服务商状态')+'。')
-                    raw=bytearray()
-                    for chunk in response.iter_content(16384):
+                        raise failure('AI 接口返回 HTTP '+str(code)+'：'+hints.get(code,'请求未完成，请核对服务商状态')+'。','http_error',code)
+                    reader=ChatStream();first_byte=False;first_content=False;mode_recorded=False
+                    for chunk in response.iter_content(256):
                         guard()
-                        raw.extend(chunk)
-                        if len(raw)>1024*1024:raise LLMError('AI 返回内容过大，请缩短问题。')
-                        if time.monotonic()>deadline:raise LLMError('AI 响应超时，请稍后重试。')
+                        if chunk and not first_byte:
+                            first_byte=True
+                            if active:active.event('response_started')
+                        try:reader.feed(chunk)
+                        except StreamError:raise failure('AI 数据流未完成或格式无效，请核对接口。','invalid_response') from None
+                        if reader.mode and not mode_recorded:
+                            mode_recorded=True
+                            if active:active.event('sse_response' if reader.mode=='sse' else 'json_response')
+                        if reader.content_started and not first_content:
+                            first_content=True
+                            if active:active.event('first_content')
+                        if time.monotonic()>deadline:raise failure('AI 响应超时，请稍后重试。','model_timeout')
             try:
-                body=json.loads(raw);choice=body['choices'][0]
+                body=reader.result();choice=body['choices'][0]
                 if not isinstance(choice,dict) or not isinstance(choice.get('message'),dict):raise ValueError()
-            except (ValueError,TypeError,KeyError,IndexError):raise LLMError('接口没有返回聊天文本，请核对 OpenAI 兼容接口和 Model。') from None
+                if not first_content and choice['message'].get('content') and active:active.event('first_content')
+            except (ValueError,TypeError,KeyError,IndexError):raise failure('接口没有返回聊天文本，请核对 OpenAI 兼容接口和 Model。','invalid_response') from None
             guard()
             usage=body.get('usage')
             if isinstance(usage,dict) and all(type(usage.get(k)) is int and 0<=usage[k]<=10**9 for k in ('prompt_tokens','completion_tokens','total_tokens')):
                 choice={**choice,'_usage':{'input_tokens':usage['prompt_tokens'],'output_tokens':usage['completion_tokens'],'total_tokens':usage['total_tokens']}}
             return choice
-        except requests.Timeout:raise LLMError('AI 连接或响应超时，请核对网络和 Base URL。') from None
-        except requests.RequestException:raise LLMError('无法连接 AI 接口，请核对网络、证书和 Base URL。') from None
+        except requests.Timeout:raise failure('AI 连接或响应超时，请核对网络和 Base URL。','model_timeout') from None
+        except requests.RequestException:raise failure('无法连接 AI 接口，请核对网络、证书和 Base URL。','network_error') from None
     def test(self):return self.chat([{'role':'user','content':'请只回复：连接成功'}],web=False,pipeline=False)
     def _group_enabled(self):
         with self.guard:

@@ -186,6 +186,30 @@ class LayoutFidelityTests(unittest.TestCase):
 
 
 class RenderIntegrationTests(unittest.TestCase):
+    def test_sources_remain_complete_in_compact_footer(self):
+        source='# 养成方案\n\n结论保持原文[S12]。\n\n参考来源：\n[S12] 示例攻略\nhttps://example.org/guide/'+('long-path-'*15)
+        blocks=layout._parse(source);rows=layout._Layout().rows(blocks)
+        self.assertIn('sources_heading',[b.kind for b in blocks]);self.assertIn('source_url',[b.kind for b in blocks])
+        url=''.join(run.text for row in rows if row.kind=='source_url' for run in row.runs)
+        self.assertEqual(url,source.splitlines()[-1]);self.assertEqual(layout.plain_reply(source),source.replace('# ',''))
+        self.check_images(layout.render_reply(source))
+
+    def test_wrapped_list_aligns_continuation_and_preserves_text(self):
+        text='123. '+('长条目的内容和数字42保持不变，'*20)
+        rows=[r for r in layout._Layout().rows(layout._parse(text)) if r.kind=='list']
+        self.assertGreater(len(rows),1);self.assertGreater(rows[1].indent,rows[0].indent)
+        self.assertEqual(''.join(run.text for row in rows for run in row.runs),text)
+
+    def test_citation_style_does_not_change_code_or_literal_text(self):
+        runs=layout._inline('正文[S1]，`[S2]`，数组[12]。')
+        self.assertEqual(''.join(r.text for r in runs),'正文[S1]，[S2]，数组[12]。')
+        self.assertEqual([r.text for r in runs if r.style=='citation'],['[S1]'])
+        self.assertEqual([r.text for r in runs if r.style=='code'],['[S2]'])
+
+    def test_chinese_numbered_heading_is_recognized_outside_code(self):
+        blocks=layout._parse('一、武器推荐\n正文\n```\n二、保持代码\n```')
+        self.assertEqual(blocks[0].kind,'heading');self.assertEqual(blocks[-1].text,'二、保持代码')
+
     def check_images(self, images):
         self.assertGreaterEqual(len(images), 1)
         self.assertLessEqual(len(images), 3)
