@@ -129,9 +129,22 @@ class GroupSessionTests(unittest.TestCase):
         result=self.client.group_chat('opaque-member-key','private-question');self.client.group_chat('opaque-member-key','next')
         body=json.dumps(self.transport.post.call_args.kwargs['json']);self.assertNotIn(result['session_id'],body);self.assertNotIn('opaque-member-key',body);self.assertNotIn(KEY,body)
         # Other app features may initialize public metadata directories; conversation data must never be persisted.
-        self.assertFalse((self.root/'大模型API').exists())
+        self.assertTrue((self.root/'大模型API'/'Harness'/'运行摘要.json').is_file())
         for file in self.root.rglob('*'):
             if file.is_file():
                 raw=file.read_bytes();self.assertNotIn(b'private-question',raw);self.assertNotIn(result['session_id'].encode(),raw)
+                self.assertNotIn(b'opaque-member-key',raw);self.assertNotIn(KEY.encode(),raw)
+
+    def test_cancel_command_is_local_and_bypasses_busy_sender_lane(self):
+        self.bot.receive('GROUP_AT_MESSAGE_CREATE',event('AI hello',identity='chat',member='a'))
+        active=self.bot.jobs.get_nowait()
+        self.bot.receive('GROUP_AT_MESSAGE_CREATE',event('AI 停止',identity='cancel',member='a'))
+        control=self.bot.jobs.get(quick_only=True,timeout=.1)
+        self.assertTrue(control['interrupt']);self.assertTrue(control['quick'])
+        self.bot.handle(control)
+        self.assertIn('没有正在执行',self.bot.api.replies[-1][1])
+        self.assertTrue(self.bot.api.replies[-1][1].startswith('<qqbot-at-user id="a" />'))
+        self.bot.jobs.task_done(control);self.assertEqual(self.bot.jobs.running(),1)
+        self.bot.jobs.task_done(active);self.transport.post.assert_not_called()
 
 if __name__=='__main__':unittest.main()

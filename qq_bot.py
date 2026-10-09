@@ -23,12 +23,13 @@ from llm_api import LLMClient,LLMError
 from ai_reply_layout import wants_image,plain_reply,render_reply
 from llm_vision import prepare_image,MAX_IMAGES
 from llm_agent import AGENT_DEADLINE
+from agent_context import RUN_AUTH_GUARD,PermissionChanged,RunCancelled
 
 archive_lock=threading.RLock()
 BATTLE_COMMANDS={'危战':'onslaught','幽境危战':'onslaught','剧诗':'theater','幻想真境剧诗':'theater'}
 DISABLED_BATTLE_COMMANDS=('深渊','深境螺旋')
 AI_COMMANDS=('AI','ai','Ai','问AI')
-AI_SESSION_COMMANDS=('AI新对话','AI清空','AI会话')
+AI_SESSION_COMMANDS=('AI新对话','AI清空','AI会话','AI停止')
 HELP=('原神小助手\n帮助：查看指令\n绑定：在私聊扫码，再回群确认 UID\n'
       '我的账号 / 解除绑定\n抽卡统计 [UID] / 抽卡记录 [UID] / 更新抽卡 [UID]\n'
       '游戏签到 [UID] / 社区签到\n识图 [左上第一张圣牌] [列名] + 一张截图\n'
@@ -40,7 +41,7 @@ HELP=('原神小助手\n帮助：查看指令\n绑定：在私聊扫码，再回
       '开启群 AI 后，@机器人直接说话即可多轮聊天；原有功能指令优先。\n'
       '也可使用 AI 问题；每人每群独立会话。\n'
       '支持图片的模型：@机器人 + 图片 + 问题（最多3张）；只发图片时描述画面。\n'
-      'AI 新对话 / AI 清空：重置自己的上下文\nAI 会话：查看自己的会话 ID\n'
+      'AI 新对话 / AI 清空：重置自己的上下文\nAI 会话：查看自己的会话 ID\nAI 停止：取消自己正在执行的 AI 任务\n'
       '默认本期、危战默认单人；仅绑定一个角色时可省略 UID。\n'
       '深境螺旋暂不可用。查询仅限自己的绑定角色；识图只返回结果。')
 
@@ -263,6 +264,7 @@ class BotFeatures:
         self.llm=LLMClient(data)
     def ai(self,key,argument):
         if not argument.strip():raise BotError('请发送“AI 你的问题”。本次问题会发送到配置的 AI 接口。')
+        if argument.strip() in ('停止','取消'):return self.llm.cancel_group(key)['message']
         if argument.strip() in ('新对话','清空','清空对话','重置','会话','会话ID'):
             reset=argument.strip() not in ('会话','会话ID');value=self.llm.group_session(key,reset)
             return ('已清空上下文，开始新对话。' if reset else '已保留 '+str(value['turns'])+' 轮上下文。')+'\n你的会话 ID：'+value['session_id']
@@ -609,12 +611,14 @@ class QQBot:
                 direct_ai=True;command='AI'
             if name=='GROUP_MESSAGE_CREATE' and command not in commands:return
             now=time.monotonic()
-            ai_control=command in AI_SESSION_COMMANDS or command in AI_COMMANDS and (text.split(maxsplit=1)[-1] if text else '') in ('新对话','清空','清空对话','重置','会话','会话ID')
+            ai_control=command in AI_SESSION_COMMANDS or command in AI_COMMANDS and (text.split(maxsplit=1)[-1] if text else '') in ('新对话','清空','清空对话','重置','会话','会话ID','停止','取消')
             image_ai=image_ai and not ai_control
             message={'scope':'group' if group else 'c2c','group':group,'member':member,'target':group or member,'id':identity,'content':text,'attachments':attachments,'received':now,'deadline':now+lifetime-15-max(age,0),
                      'kind':'ocr' if command in ('识图','圣牌识图') else 'ai' if command in AI_COMMANDS and not ai_control else 'query','auto_image':automatic,'direct_ai':direct_ai,'bot_mentioned':mentioned,'image_ai':image_ai,
                      'quick':ai_control or command in ('帮助','菜单','help','确认绑定','解除绑定',*DISABLED_BATTLE_COMMANDS) or command=='绑定' and bool(group) or command not in commands}
             full=False
+            # The stop command can run while this sender's normal lane is busy.
+            message['interrupt']=command=='AI停止' or command in AI_COMMANDS and bool(text) and text.split(maxsplit=1)[-1] in ('停止','取消')
             with self.lock:
                 if group:
                     if len(self.groups)<100 or group in self.groups:self.groups[group]=True
@@ -748,14 +752,18 @@ class QQBot:
         if command in (*AI_COMMANDS,*AI_SESSION_COMMANDS):
             if command in AI_SESSION_COMMANDS:
                 if argument:raise BotError('请直接发送“AI 新对话”“AI 清空”或“AI 会话”。')
-                argument={'AI新对话':'新对话','AI清空':'清空','AI会话':'会话'}[command]
+                argument={'AI新对话':'新对话','AI清空':'清空','AI会话':'会话','AI停止':'停止'}[command]
             deadline=AGENT_DEADLINE.set(min(m.get('deadline',m['received']+285)-8,time.monotonic()+180))
+            def auth_guard():
+                if self.stop_event.is_set():raise RunCancelled('机器人已停止，本次 AI 任务取消。')
+                if not self.permitted(m):raise PermissionChanged('群权限已改变，本次未继续发送 AI 请求。')
+            permission=RUN_AUTH_GUARD.set(auth_guard)
             try:
                 if m.get('image_ai'):
                     if not m['group'] or not m.get('bot_mentioned'):raise BotError('看图请在已允许的群里真实 @机器人，并直接附上图片。')
                     answer=self.features.ai_vision(key,argument,m['attachments'])
                 else:answer=self.features.ai(key,argument)
-            finally:AGENT_DEADLINE.reset(deadline)
+            finally:RUN_AUTH_GUARD.reset(permission);AGENT_DEADLINE.reset(deadline)
             self.reply_ai(m,answer)
             self.log('QQ 已接受 AI 回复。');return
         if command=='确认绑定':
