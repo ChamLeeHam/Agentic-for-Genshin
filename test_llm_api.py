@@ -12,7 +12,8 @@ from test_qq_bot import Response,FakeApi,message,event
 
 HERE=Path(__file__).parent
 KEY='sk-fixture-only-LLM-key'
-CONFIG={'base_url':'https://api.example.com/v1','model':'test-model','api_key':KEY,'remember':False,'web_enabled':False}
+SEARCH_KEY='tvly-fixture-only-search-key'
+CONFIG={'base_url':'https://api.example.com/v1','model':'test-model','api_key':KEY,'remember':False,'web_enabled':False,'search_api_key':SEARCH_KEY}
 def response(text='测试回答'):return Response({'choices':[{'message':{'content':text}}]})
 
 class LLMTests(unittest.TestCase):
@@ -23,6 +24,47 @@ class LLMTests(unittest.TestCase):
         self.client=LLMClient(self.root,self.factory)
     def tearDown(self):self.tmp.cleanup()
     def configure(self,**kwargs):return self.client.configure({**CONFIG,**kwargs})
+    def test_search_keys_are_independent_encrypted_and_not_public(self):
+        self.configure(remember=True)
+        self.configure(remember=True,search_provider='brave',search_api_key='brave-search-fixture')
+        self.assertEqual(self.client.config['api_key'],KEY)
+        self.configure(remember=True,search_provider='tavily',search_api_key='')
+        public=self.client.snapshot();self.assertTrue(public['has_search_key']);self.assertTrue(public['search_key_states']['brave'])
+        for secret in (KEY,SEARCH_KEY,'brave-search-fixture'):
+            self.assertNotIn(secret,json.dumps(public));self.assertNotIn(secret.encode(),self.client.path.read_bytes())
+        restored=LLMClient(self.root,self.factory)
+        self.assertEqual(restored.config['search_keys'],{'tavily':SEARCH_KEY,'brave':'brave-search-fixture'})
+        self.assertEqual(restored.config['api_key'],KEY)
+        self.client.configure({**self.client.config,'search_clear_key':True,'search_api_key':''})
+        self.assertFalse(self.client.snapshot()['has_search_key']);self.assertTrue(self.client.snapshot()['search_key_states']['brave'])
+        self.client.forget();self.assertFalse(any(self.client.snapshot()['search_key_states'].values()))
+    def test_invalid_search_settings_are_atomic(self):
+        self.configure(remember=True);before=self.client.path.read_bytes();public=self.client.snapshot()
+        for values in ({'search_provider':'bing'},{'search_provider':[]},{'search_api_key':'bad\nkey'},{'search_api_key':None},{'search_clear_key':'yes'}):
+            with self.assertRaises(LLMError):self.configure(**values)
+            self.assertEqual(public,self.client.snapshot());self.assertEqual(before,self.client.path.read_bytes())
+    def test_search_test_uses_only_selected_search_api_and_no_model(self):
+        self.configure();search=Mock();self.client.agent.search=search
+        search.search.return_value={'status':'ok','results':[{'title':'公开信息','url':'https://example.org/','snippet':'具体内容','content':'正文'}]}
+        result=self.client.search_test({'query':'真实搜索词'})
+        self.assertNotIn('content',result['results'][0]);self.assertNotIn(SEARCH_KEY,json.dumps(result));self.transport.post.assert_not_called()
+        self.assertEqual(search.search.call_args.kwargs['api_key'],SEARCH_KEY)
+        self.assertEqual(search.search.call_args.kwargs['provider'],'tavily')
+        search.reset_mock()
+        for secret in (KEY,SEARCH_KEY):
+            with self.assertRaises(LLMError):self.client.search_test({'query':secret})
+        search.search.assert_not_called()
+    def test_redaction_covers_active_and_inactive_search_credentials(self):
+        self.configure(search_provider='brave',search_api_key='brave-search-fixture')
+        self.configure(search_provider='tavily',search_api_key=SEARCH_KEY)
+        for secret in (KEY,SEARCH_KEY,'brave-search-fixture'):self.assertNotIn(secret,self.client.redact('error '+secret))
+    def test_search_test_discards_result_after_config_change(self):
+        self.configure();search=Mock();self.client.agent.search=search
+        def changed(*args,**kwargs):
+            self.configure(search_provider='brave',search_api_key='brave-fixture');kwargs['guard']()
+        search.search.side_effect=changed
+        with self.assertRaisesRegex(LLMError,'搜索配置已改变'):self.client.search_test({'query':'公开资料'})
+        self.transport.post.assert_not_called()
     def ask(self):return self.client.chat([{'role':'user','content':'原神怎么配队？'}])
     def test_url_normalization_full_endpoint_and_loopback(self):
         for source,target in (
@@ -168,11 +210,12 @@ class LLMTests(unittest.TestCase):
         long_answer=self.ask()['text'];self.assertEqual(len(long_answer),12000)
         self.client.chat([{'role':'user','content':'hi'},{'role':'assistant','content':long_answer},{'role':'user','content':'next'}])
     def test_legacy_config_restores_new_budget_without_rewriting_credentials(self):
-        legacy={**CONFIG,'remember':True,'group_enabled':True}
+        legacy={k:v for k,v in {**CONFIG,'remember':True,'group_enabled':True}.items() if k!='search_api_key'}
         self.client.path.parent.mkdir(parents=True);self.client.path.write_bytes(protected_bytes(json.dumps(legacy).encode()))
         before=self.client.path.read_bytes();restored=LLMClient(self.root,self.factory)
         self.assertEqual(restored.snapshot()['output_tokens'],8192);self.assertEqual(restored.config['api_key'],KEY)
         self.assertTrue(restored.snapshot()['group_enabled']);self.assertEqual(before,self.client.path.read_bytes());self.factory.assert_not_called()
+        self.assertFalse(restored.snapshot()['has_search_key']);self.assertEqual(restored.snapshot()['search_provider'],'tavily')
     def test_budget_validation_atomic_save_and_omitted_field_preserves_choice(self):
         self.configure(output_tokens=16384,remember=True)
         restored=LLMClient(self.root,self.factory);self.assertEqual(restored.snapshot()['output_tokens'],16384)
