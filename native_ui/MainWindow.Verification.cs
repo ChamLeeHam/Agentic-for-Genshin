@@ -192,7 +192,7 @@ public sealed partial class MainWindow
         post('loaded');
         const sdk=document.createElement('script');sdk.src=cfg.version===4?'https://static.geetest.com/v4/gt4.js':'https://static.geetest.com/static/js/gt.0.4.9.js';sdk.onerror=error;
         sdk.onload=()=>{if(failed)return;try{
-            const options=cfg.version===4?{captchaId:cfg.gt,riskType:cfg.risk_type,product:'popup',lang:'zho',https:true,protocol:'https'}:{gt:cfg.gt,challenge:cfg.challenge,offline:false,new_captcha:true,product:'popup',width:'300px',https:true};
+            const options=cfg.version===4?{captchaId:cfg.gt,riskType:cfg.risk_type,product:'popup',lang:'zho',https:true,protocol:'https'}:{gt:cfg.gt,challenge:cfg.challenge,offline:cfg.offline??false,new_captcha:cfg.new_captcha??true,product:'popup',width:'300px',https:true};
             const init=cfg.version===4?window.initGeetest4:window.initGeetest;if(typeof init!=='function'){error();return}
             init(options,obj=>{if(failed)return;obj.appendTo('#captcha');
                 obj.onReady(()=>{ready=true;clearTimeout(deadline);document.getElementById('status').textContent='点击验证码按钮，亲自完成验证';post('ready')});

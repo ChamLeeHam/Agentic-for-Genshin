@@ -91,6 +91,7 @@ public sealed partial class MainWindow : Window
             if(args.Contains("--open-bot")){Navigate("bot");await LoadBot();}
             if(args.Contains("--open-battles")){Navigate("battles");await LoadBattle();}
             if(args.Contains("--open-panel")){Navigate("panel");await LoadPanel();}
+            if(args.Contains("--panel-ui-probe")&&args.Contains("--offline-preview")){await ProbeOwnedPanelUI(args[Array.IndexOf(args,"--panel-ui-probe")+1]);Close();return;}
             if(args.Contains("--open-ai")){Navigate("ai");await LoadAi();}
             if(args.Contains("--ai-ui-probe")&&args.Contains("--offline-preview")){await ProbeAiUI(args[Array.IndexOf(args,"--ai-ui-probe")+1]);Close();return;}
             if(args.Contains("--verification-ui-probe")&&args.Contains("--offline-preview"))
