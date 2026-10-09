@@ -6,7 +6,7 @@ biuuu/genshin-wish-export; UIGF-org UIGF v4.2. Implemented independently.
 from pathlib import Path
 from datetime import datetime
 from urllib.parse import urlparse,parse_qs,unquote
-import hashlib,json,re,time,shutil,os,requests
+import hashlib,json,re,time,shutil,os,tempfile,requests
 from miyoushe import MiyousheClient,request,ds,TAKUMI
 from bot_concurrency import RESOURCE_LOCKS
 
@@ -144,11 +144,16 @@ class ArchiveStore:
         if not archive['list']:raise GachaError('当前账号还没有可导出的记录。')
         path=Path(path)
         if path.suffix.lower()!='.json':raise GachaError('导出文件应使用 .json 后缀。')
-        if path.resolve()==(self.directory/(uid+'.json')).resolve():raise GachaError('请选择存档目录以外的导出位置。')
+        if path.resolve().is_relative_to(self.directory.resolve()):raise GachaError('请选择存档目录以外的导出位置，不能覆盖账号存档或备份。')
         rows=[{k:v for k,v in row.items() if k!='uid'} for row in archive['list']]
         body={'info':{'export_timestamp':str(int(time.time())),'export_app':'原神小助手','export_app_version':'1.0','version':'v4.2'},
               'hk4e':[{'uid':uid,'timezone':8,'lang':'zh-cn','list':rows}]}
-        path.parent.mkdir(parents=True,exist_ok=True);temporary=path.with_suffix('.tmp');temporary.write_text(json.dumps(body,ensure_ascii=False,indent=2),encoding='utf-8');temporary.replace(path)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        descriptor,name=tempfile.mkstemp(prefix='wish-export-',suffix='.tmp',dir=path.parent);temporary=Path(name)
+        try:
+            with os.fdopen(descriptor,'w',encoding='utf-8') as output:output.write(json.dumps(body,ensure_ascii=False,indent=2))
+            temporary.replace(path)
+        finally:temporary.unlink(missing_ok=True)
         return {'path':str(path),'count':len(rows)}
 
 class WishClient:
