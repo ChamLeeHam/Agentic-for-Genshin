@@ -17,6 +17,21 @@ class NativeServiceTests(unittest.TestCase):
         self.book=self.root/'塔罗牌.xlsx';self.book.write_bytes((HERE/'assets/塔罗牌.xlsx').read_bytes())
         self.service=AssistantService(self.root/'数据',self.book)
     def tearDown(self):self.temp.cleanup()
+    def test_owned_panels_require_login_bound_uid_and_explicit_source(self):
+        from unittest.mock import Mock
+        from miyoushe import Role,SignError
+        from character_panel import PanelError
+        self.service.owned_panels.fetch=Mock()
+        with self.assertRaises(SignError):self.service.dispatch('panel_owned_fetch',{'uid':'123456789'})
+        self.service.auth=Authorization('123456','cookie_token=fixture-cookie','fixture-stoken')
+        self.service.roles=[Role('123456789','cn_gf01','示例')]
+        for method in ('panel_view','panel_render','panel_weights_view'):
+            with self.assertRaises(PanelError):self.service.dispatch(method,{'uid':'234567890','source':'miyoushe','character':'10000114'})
+        self.service.owned_panels.fetch.assert_not_called()
+        self.service.owned_panels.view=Mock(return_value={'characters':[],'source':'miyoushe'})
+        self.assertEqual(self.service.panel_view({'uid':'123456789','source':'miyoushe'})['source'],'miyoushe')
+        with self.assertRaises(PanelError):self.service.panel_view({'uid':'123456789','source':'unknown'})
+        self.service.owned_panels.clear_sessions=Mock();self.service.logout();self.service.owned_panels.clear_sessions.assert_called_once()
     def test_local_ai_reading_preview_needs_no_model_and_does_not_save_chat(self):
         import base64
         from io import BytesIO

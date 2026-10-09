@@ -1,4 +1,6 @@
-"""Local stdin/stdout service for the WinUI frontend. No listening sockets.
+"""Local stdin/stdout service for the WinUI frontend.
+
+A transient loopback listener serves human CAPTCHA pages without credentials.
 
 Credentials stay in this process and in the existing DPAPI-protected store.
 Only public account display fields are included in replies.
@@ -7,7 +9,7 @@ from pathlib import Path
 from dataclasses import asdict
 from datetime import datetime
 from PIL import Image,ImageOps,ImageDraw
-import argparse,base64,contextlib,json,sys,uuid,hashlib,traceback
+import argparse,base64,contextlib,json,sys,uuid,hashlib,traceback,time
 from core import CARDS,WorkbookFile,Recognizer,combine,uid_display
 from miyoushe import Authorization,QrLogin,MiyousheClient,SignError
 from tencent_docs import Credentials,TencentClient,OnlineWorkbook,VerificationPending,parse_link
@@ -20,6 +22,7 @@ from qq_bot import QQBot,archive_lock
 from battle_records import BattleService,BattleError
 from record_verification import RecordVerification,invalidate
 from character_panel import PanelService,PanelError
+from miyoushe_panels import OwnedPanels,PanelVerificationRequired
 from llm_api import LLMClient
 from ai_reply_layout import render_reply
 
@@ -42,6 +45,8 @@ class AssistantService:
         self.bot.features.llm=self.llm
         self.battles=BattleService(self.data)
         self.panels=PanelService(self.data)
+        self.owned_panels=OwnedPanels(self.data,self.panels)
+        self.owned_panels.diagnostic=self._owned_panel_diagnostic
         self.battle_verifier=RecordVerification(diagnostic=self._battle_verification_diagnostic)
         self._restore()
         path=Path(workbook) if workbook else self.data.parent/'塔罗牌.xlsx'
@@ -68,6 +73,7 @@ class AssistantService:
         marker=self.data/'米游社退出标记.json'
         if marker.exists():marker.unlink()
     def logout(self,p=None):
+        self.owned_panels.forget_authorization(self.auth)
         invalidate(self.auth);self.battle_verifier.cancel_all()
         self.auth=None;self.roles=[];self.profile=None;self.qr=None;self.pending_auth=None;self.login_id+=1
         (self.data/'米游社退出标记.json').write_text('{"logged_out":true}',encoding='utf-8')
@@ -136,6 +142,7 @@ class AssistantService:
         return {'status':status}
     def qr_commit(self,p):
         if p.get('login_id')!=self.login_id or not self.pending_auth:raise ValueError('扫码已取消或失效。')
+        self.owned_panels.forget_authorization(self.auth)
         invalidate(self.auth);self.battle_verifier.cancel_all()
         self.auth=self.pending_auth;self.pending_auth=None;self.qr=None;self.roles=[];self.profile=None
         self.last_commit_id=self.login_id;self._persist_auth();self.status='登录成功。'
@@ -469,18 +476,83 @@ class AssistantService:
         if not self.auth:raise BattleError('请先登录当前账号。')
         return self.battle_verifier.finish(self.auth,p)
     def battle_verify_cancel(self,p=None):self.battle_verifier.cancel_all();invalidate(self.auth);return {'canceled':True}
-    def panel_view(self,p):return self.panels.view(str(p.get('uid','')))
+    def _panel_source(self,p):
+        source=p.get('source','enka')
+        if source not in ('enka','miyoushe'):raise PanelError('请选择有效的角色面板来源。')
+        return source
+    def _owned_panel_role(self,p):
+        if not self.auth:raise SignError('请先通过右上角头像扫码登录米游社。','登录过期')
+        if not self.roles:self.roles_refresh()
+        role=next((r for r in self.roles if r.uid==str(p.get('uid',''))),None)
+        if not role:raise PanelError('请选择当前登录账号绑定的 UID，不能读取其他账号的全部角色。')
+        return role
+    def panel_view(self,p):
+        if self._panel_source(p)=='miyoushe':
+            role=self._owned_panel_role(p);return self.owned_panels.view(self.auth,role)
+        return self.panels.view(str(p.get('uid','')))
     def panel_fetch(self,p):return self.panels.fetch(str(p.get('uid','')))
-    def panel_render(self,p):return self.panels.report(str(p.get('uid','')),str(p.get('character','')),str(p.get('strategy','自动')),network=p.get('network') is True)
+    def panel_owned_fetch(self,p):
+        role=self._owned_panel_role(p);auth=self.auth;deadline=time.monotonic()+180
+        def guard():
+            if self.auth is not auth:raise PanelError('登录账号已切换，本次角色获取已停止。')
+            if time.monotonic()>deadline:raise PanelError('本次米游社角色获取已超时，未覆盖已有缓存。')
+        return self.owned_panels.fetch(auth,role,guard,self.emit)
+    def _owned_panel_diagnostic(self,value):
+        from panel_metadata import atomic_json
+        atomic_json(self.data/'米游社面板诊断.json',{**value,'time':datetime.now().isoformat(timespec='seconds')})
+    def panel_owned_login_start(self,p):
+        role=self._owned_panel_role(p);client=self.owned_panels.client(self.auth)
+        url,nonce=client.web_login_start()
+        import qrcode
+        image=self.owned_panels.folder/self.auth.account_id/'面板登录二维码.png';image.parent.mkdir(parents=True,exist_ok=True)
+        qrcode.make(url).save(image)
+        return {'nonce':nonce,'image':str(image),'uid':role.uid}
+    def panel_owned_login_query(self,p):
+        self._owned_panel_role(p);client=self.owned_panels.client(self.auth);result=client.web_login_query(p.get('nonce'))
+        if result['status']=='Confirmed':self.owned_panels.persist_authorization(self.auth,client)
+        return result
+    def panel_owned_login_cancel(self,p=None):
+        if self.auth:
+            client=self.owned_panels.client(self.auth);client.web_ticket=None;client.web_nonce=''
+            (self.owned_panels.folder/self.auth.account_id/'面板登录二维码.png').unlink(missing_ok=True)
+            client.session.cookies.clear()
+        return {'canceled':True}
+    def panel_owned_verify_start(self,p):
+        role=self._owned_panel_role(p)
+        auth=self.auth
+        def guard():
+            if self.auth is not auth:raise PanelError('登录账号已切换，本次验证已停止。')
+        return self.owned_panels.start_browser(auth,role,guard)
+    def panel_owned_verify_status(self,p):
+        role=self._owned_panel_role(p)
+        return self.owned_panels.browser_view(role.uid,p.get('nonce'))
+    def panel_owned_verify_finish(self,p):
+        self._owned_panel_role(p)
+        return self.owned_panels.client(self.auth).verification_finish(p)
+    def panel_owned_verify_cancel(self,p=None):
+        self.owned_panels.close_browser()
+        if self.auth:
+            client=self.owned_panels.client(self.auth);client.pending=None
+        return {'canceled':True}
+    def panel_render(self,p):
+        if self._panel_source(p)=='miyoushe':
+            role=self._owned_panel_role(p);return self.owned_panels.report(self.auth,role,str(p.get('character','')),str(p.get('strategy','自动')),network=p.get('network') is True)
+        return self.panels.report(str(p.get('uid','')),str(p.get('character','')),str(p.get('strategy','自动')),network=p.get('network') is True)
     def panel_metadata_refresh(self,p=None):return self.panels.refresh_metadata()
-    def panel_weights_view(self,p):return self.panels.weight_view(str(p.get('uid','')),str(p.get('character','')))
-    def panel_weights_save(self,p):return self.panels.configure_weights(str(p.get('uid','')),str(p.get('character','')),p.get('weights'),str(p.get('source','自定义')),reset=p.get('reset') is True)
+    def panel_weights_view(self,p):
+        if self._panel_source(p)=='miyoushe':
+            role=self._owned_panel_role(p);return self.owned_panels.weight_view(self.auth,role,str(p.get('character','')))
+        return self.panels.weight_view(str(p.get('uid','')),str(p.get('character','')))
+    def panel_weights_save(self,p):
+        if self._panel_source({'source':p.get('panel_source','enka')})=='miyoushe':
+            role=self._owned_panel_role(p);return self.owned_panels.configure_weights(self.auth,role,str(p.get('character','')),p.get('weights'),str(p.get('source','自定义')),reset=p.get('reset') is True)
+        return self.panels.configure_weights(str(p.get('uid','')),str(p.get('character','')),p.get('weights'),str(p.get('source','自定义')),reset=p.get('reset') is True)
     def panel_export(self,p):
         target=Path(p.get('path','')).resolve()
         if target.suffix.lower() not in ('.png','.jpg','.jpeg'):raise PanelError('请选择 PNG 或 JPG 图片文件。')
         if target.is_relative_to(self.data) or isinstance(self.book,WorkbookFile) and target==self.book.path.resolve():raise PanelError('请另选导出位置，不能覆盖内部数据。')
         if not target.parent.is_dir():raise PanelError('导出目录不存在。')
-        view=self.panels.report(str(p.get('uid','')),str(p.get('character','')),str(p.get('strategy','自动')),network=False)
+        view=self.panel_render({**p,'network':False})
         temp=target.with_name(target.name+'.'+uuid.uuid4().hex+'.tmp')
         try:
             with Image.open(view['image']) as image:image.convert('RGB').save(temp,format='PNG' if target.suffix.lower()=='.png' else 'JPEG',quality=92)
@@ -505,6 +577,9 @@ class AssistantService:
         allowed+=('battle_view','battle_fetch','battle_export')
         allowed+=('battle_verify_start','battle_verify_finish','battle_verify_cancel')
         allowed+=('panel_view','panel_fetch','panel_render','panel_export','panel_metadata_refresh','panel_weights_view','panel_weights_save')
+        allowed+=('panel_owned_fetch','panel_owned_verify_start','panel_owned_verify_finish','panel_owned_verify_cancel')
+        allowed+=('panel_owned_verify_status',)
+        allowed+=('panel_owned_login_start','panel_owned_login_query','panel_owned_login_cancel')
         allowed+=('ai_config','ai_configure','ai_models','ai_forget','ai_test','ai_search_test','ai_chat','ai_runs','ai_reply_preview')
         if method not in allowed:raise ValueError('不支持的操作。')
         if method.startswith('gacha_'):
