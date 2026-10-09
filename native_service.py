@@ -10,7 +10,7 @@ from PIL import Image,ImageOps,ImageDraw
 import argparse,contextlib,json,sys,uuid,hashlib,traceback
 from core import CARDS,WorkbookFile,Recognizer,combine,uid_display
 from miyoushe import Authorization,QrLogin,MiyousheClient,SignError
-from tencent_docs import Credentials,TencentClient,OnlineWorkbook,VerificationPending
+from tencent_docs import Credentials,TencentClient,OnlineWorkbook,VerificationPending,parse_link
 from secure_store import protected_bytes
 from avatar_core import AvatarCache,avatar_image
 from launcher_theme import ThemeClient
@@ -356,13 +356,17 @@ class AssistantService:
             return {'state':self.state(),'pending':True,'message':str(exc),'record':exc.backup}
     def recheck(self,p=None):
         if not self.book or not getattr(self.book,'online',False):raise ValueError('请先读取对应在线表格。')
+        document=parse_link(self.book.link)[0]
         files=sorted((self.data/'腾讯文档备份').glob('腾讯文档_*.json'),key=lambda f:f.stat().st_mtime,reverse=True)
         for path in files:
             try:
                 record=json.loads(path.read_text(encoding='utf-8'))
-                if record.get('url')==self.book.link and isinstance(record.get('plan'),list):
-                    outcome=self.book.recheck_record(path);self._rows({});self.status='上次保存已完成只读复核。';return {'state':self.state(),'outcome':outcome}
-            except (OSError,json.JSONDecodeError):continue
+                if not isinstance(record,dict) or not isinstance(record.get('url'),str):continue
+                if (parse_link(record['url'])[0],record.get('sheet'),record.get('role'))!=(document,self.sheet,self.role) or not isinstance(record.get('plan'),list):continue
+            except (OSError,ValueError):continue
+            # A mismatch/read failure in the latest matching record must surface;
+            # falling back to an older successful save would hide the problem.
+            outcome=self.book.recheck_record(path);self._rows({});self.status='上次保存已完成只读复核。';return {'state':self.state(),'outcome':outcome}
         raise ValueError('没有找到当前表格的保存记录。')
     def total_formula(self,p=None):
         if not self.book or not getattr(self.book,'online',False):raise ValueError('请先读取在线表格。')

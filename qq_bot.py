@@ -178,7 +178,7 @@ class QQApi:
             result=None
             for i,part in enumerate(chunks):
                 valid()
-                try:result=self.call('POST',self.target(message)+'/messages',{'msg_id':message['id'],'msg_seq':sequence+i,'msg_type':2,'markdown':{'content':tag+'\n'+part}})
+                try:result=self.call('POST',self.target(message)+'/messages',{'msg_id':message['id'],'msg_seq':sequence+i,'msg_type':2,'markdown':{'content':tag+'\n'+part}},before_request=valid)
                 except BotError:
                     raise BotError('QQ 未确认'+('全部' if i else '本次')+' AI 回复；'+('已确认发送 '+str(i)+' 段。' if i else '')+'请稍后重新提问，没有自动重复发送。') from None
             return result
@@ -194,15 +194,15 @@ class QQApi:
         else:body={'msg_id':message['id'],'msg_seq':sequence,'msg_type':0,'content':text[:3500]}
         if image is not None:
             if len(image)>6_000_000:raise BotError('图片过大，请在软件里查看。')
-            uploaded=self.call('POST',self.target(message)+'/files',{'file_type':1,'file_data':base64.b64encode(image).decode(),'srv_send_msg':False})
+            uploaded=self.call('POST',self.target(message)+'/files',{'file_type':1,'file_data':base64.b64encode(image).decode(),'srv_send_msg':False},before_request=valid)
             if not isinstance(uploaded.get('file_info'),str):raise BotError('QQ 图片上传未确认，请检查媒体接口权限。')
             valid()
             if group:
-                self.call('POST',self.target(message)+'/messages',body)
+                self.call('POST',self.target(message)+'/messages',body,before_request=valid)
                 body={'msg_id':message['id'],'msg_seq':sequence+1,'msg_type':7,'media':{'file_info':uploaded['file_info']}}
             else:body.update(msg_type=7,media={'file_info':uploaded['file_info']},content=text[:3500] or ' ')
         valid()
-        return self.call('POST',self.target(message)+'/messages',body)
+        return self.call('POST',self.target(message)+'/messages',body,before_request=valid)
     def reply_images(self,message,text,images,sequence=1):
         # One trusted mention + up to three images. Reserve the fifth passive reply for errors.
         if message['scope']!='group' or not isinstance(images,list) or not 1<=len(images)<=3:
