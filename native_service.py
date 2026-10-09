@@ -269,6 +269,7 @@ class AssistantService:
         if not self.book:raise ValueError('请先读取表格。')
         return self.book.header_targets(self.sheet)
     def header_add(self,p):
+        if not self.book:raise ValueError('请先读取表格。')
         name=p['name'];column=p['column']
         if getattr(self.book,'online',False):outcome=self.book.add_header_online(self.sheet,name,column,self.data/'腾讯文档备份')
         else:
@@ -307,12 +308,22 @@ class AssistantService:
         client=TencentClient(Credentials(values.get('client_id',''),values.get('open_id',''),values.get('access_token','')))
         file_id,tab=client.resolve(values.get('link',''));entries=[e for e in client.sheets(file_id) if e.get('isVisible',True)]
         if not entries or len({e['title'] for e in entries})!=len(entries):raise ValueError('工作表列表为空或名称重复。')
-        self.qq_client=client;self.qq_file=file_id;self.qq_entries=entries;self.qq_link=values['link'];self.qq_values=values
         if p.get('remember',True):
-            target=self.data/'腾讯文档授权.bin';tmp=target.with_suffix('.tmp');tmp.write_bytes(protected_bytes(json.dumps(values,ensure_ascii=False).encode()));tmp.replace(target)
+            target=self.data/'腾讯文档授权.bin';tmp=target.with_suffix('.tmp')
+            try:tmp.write_bytes(protected_bytes(json.dumps(values,ensure_ascii=False).encode()));tmp.replace(target)
+            finally:tmp.unlink(missing_ok=True)
         else:
             target=self.data/'腾讯文档授权.bin'
             if target.exists():target.unlink()
+        # Publish only a fully validated/persisted connection. A new client must
+        # never leave an old online workbook or preview available for writes,
+        # even when reconnecting to the same document with the same credentials.
+        if self.book and getattr(self.book,'online',False):
+            self.book.revoked=True;self.book.client.headers.clear()
+            self.book=None;self.valid_sheets=[];self.sheet='';self.role=''
+            self._reset_results()
+        else:self._changed()
+        self.qq_client=client;self.qq_file=file_id;self.qq_entries=entries;self.qq_link=values['link'];self.qq_values=values
         self.status='已连接腾讯文档，请读取工作表。';return self.state()
     def qq_load(self,p):
         entry=next((e for e in self.qq_entries if e['title']==p['sheet']),None)
