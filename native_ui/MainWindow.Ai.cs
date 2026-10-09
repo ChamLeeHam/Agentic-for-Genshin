@@ -95,7 +95,7 @@ public sealed partial class MainWindow
             while(aiLines.Count>100)aiLines.RemoveAt(0);
             AiEmpty.Visibility=Visibility.Collapsed;if(commit)AiInput.Text="";AiMessages.ScrollIntoView(aiLines.Last());
             AiChatStatus.Text=(result.B("truncated")?"回复未完成，可发送“继续”或提高输出上限。":"回复完成。")+(result.A("sources").Length>0?"已联网查询并附来源。":"")+" · "+result.S("elapsed_ms")+" ms · 对话仅在本次窗口保留。";
-            if(result.B("pipeline"))AiChatStatus.Text=(commit?"回复完成":"审核未通过，草稿未加入会话")+" · 审核："+(result.S("review_status")=="approved"?"通过":result.S("review_status")=="skipped"?"短流程跳过":"未通过")+" · "+result.S("elapsed_ms")+" ms";
+            if(result.B("pipeline"))AiChatStatus.Text=(commit?"回复完成":"本次未确认，已给出提示，草稿未加入会话")+" · 审核："+(result.S("review_status")=="approved"?"通过":result.S("review_status")=="skipped"?"短流程跳过":"未确认")+" · "+result.S("elapsed_ms")+" ms";
         }
         catch{AiChatStatus.Text="发送未完成，问题已保留；没有自动重复调用。";throw;}
     });

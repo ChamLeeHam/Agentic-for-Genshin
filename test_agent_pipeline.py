@@ -55,6 +55,48 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(payload['evidence'][0]['id'],'S1');self.assertEqual(payload['evidence'][0]['snippet'],'snippet')
         self.assertIn('参考来源',result['text']);self.assertEqual(result['sources'][0]['url'],'https://example.org/source')
 
+    def test_review_accepts_single_json_with_provider_commentary(self):
+        value={'verdict':'approved','answer':'已经核对的回答','source_ids':[],'query':'','issues':[]}
+        self.http.post.side_effect=[intent(),fixture.response('draft'),fixture.response('<think>内部推理 {not json}</think>\n审核结果如下：\n```json\n'+json.dumps(value,ensure_ascii=False)+'\n```')]
+        result=self.client.group_chat('A','解释原理')
+        self.assertEqual(result['text'],'已经核对的回答');self.assertEqual(result['model_calls'],3)
+
+    def test_review_envelope_cannot_merge_objects_or_drop_unknown_fields(self):
+        good={'verdict':'approved','answer':'bad','source_ids':[],'query':'','issues':[]}
+        for raw in (json.dumps(good)+json.dumps(good),json.dumps({**good,'extra':'bad'}),'{invalid: '+json.dumps(good)):
+            with self.subTest(raw=raw):
+                with self.assertRaises(StageOutputError):
+                    parse_stage(AIMessage(content=raw),ReviewDecision,allow_envelope=True)
+
+    def test_known_inline_and_exact_url_citations_can_supply_missing_source_ids(self):
+        for answer in ('摘要显示相关账号[S1]，同名信息尚未确认。','搜索结果链接：https://example.org/source'):
+            with self.subTest(answer=answer):
+                self.http.post.side_effect=[intent('research'),tool_response(),fixture.response('draft'),review(answer=answer)]
+                result=self.client.group_chat('A','查一下公开资料')
+                self.assertEqual(result['review_status'],'approved');self.assertEqual(result['sources'][0]['id'],'S1')
+
+    def test_unverified_research_uses_local_friendly_response_without_formatter(self):
+        self.client.configure({**self.client.config,'format_model':'small-format'})
+        self.http.post.side_effect=[intent('research'),tool_response(),fixture.response('PRIVATE_DRAFT'),fixture.response('INVALID_REVIEW_PRIVATE')]
+        result=self.client.group_chat('A','帮我查一下B站的账号')
+        self.assertIn('核对环节没能顺利完成',result['text']);self.assertFalse(result['commit_allowed'])
+        self.assertEqual(result['sources'],[]);self.assertEqual(result['turns'],0)
+        self.assertNotIn('PRIVATE',result['text']);self.assertNotIn('结构',result['text'])
+        self.assertNotIn('format',result['stage_calls']);self.assertEqual(self.http.post.call_count,4)
+
+    def test_unverified_reviewer_issues_are_never_echoed_to_user(self):
+        self.http.post.side_effect=[intent(),fixture.response('PRIVATE_DRAFT'),review('uncertain',issues=['PRIVATE_REVIEW_INSTRUCTION'])]
+        result=self.client.group_chat('A','解释原理')
+        self.assertIn('先不急着下结论',result['text']);self.assertNotIn('PRIVATE',result['text'])
+        self.assertFalse(result['commit_allowed']);self.assertNotIn('format',result['stage_calls'])
+
+    def test_unverified_search_without_evidence_does_not_claim_to_have_searched(self):
+        self.client.configure({**self.client.config,'web_enabled':False})
+        self.http.post.side_effect=[intent('chat'),fixture.response('draft'),review()]
+        result=self.client.group_chat('A','帮我查一下B站的账号')
+        self.assertEqual(result['intent'],'research');self.assertIn('没找到足够可靠的资料',result['text'])
+        self.assertNotIn('我查了一轮',result['text']);self.assertFalse(result['commit_allowed'])
+
     def test_pipeline_invalid_intent_uses_conservative_answer_review_without_retry(self):
         self.http.post.side_effect=[fixture.response('not JSON'),fixture.response('draft'),review()]
         result=self.client.group_chat('A','解释这个现象')
