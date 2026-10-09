@@ -189,6 +189,12 @@
         <TextBlock x:Name="AiVisionStatus" Text="选择模型并保存后显示图片能力。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         <CheckBox x:Name="AiWebEnabled" Content="允许 Agent 联网查询" IsChecked="True"/>
         <TextBlock Text="模型按问题调用联网搜索，并附查询来源。联网任务可能进行多次模型调用；连接测试只发送一条短问题。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <CheckBox x:Name="AiMultiAgentEnabled" Content="启用多 Agent：意图识别、审核与输出整理" IsChecked="False"/>
+        <ComboBox x:Name="AiIntentModel" Header="意图识别模型" PlaceholderText="留空沿用主模型" IsEditable="True" HorizontalAlignment="Stretch"/>
+        <ComboBox x:Name="AiReviewModel" Header="审核模型" PlaceholderText="选择推理能力更强的模型；留空沿用主模型" IsEditable="True" HorizontalAlignment="Stretch"/>
+        <ComboBox x:Name="AiFormatModel" Header="排版模型（可选）" PlaceholderText="留空使用程序排版" IsEditable="True" HorizontalAlignment="Stretch"/>
+        <ComboBox x:Name="AiReviewMode" Header="审核范围" SelectedIndex="0" HorizontalAlignment="Stretch"><ComboBoxItem Content="按意图：知识与联网问答审核"/><ComboBoxItem Content="全部回答审核"/></ComboBox>
+        <TextBlock Text="各阶段共用当前地址和密钥，可选择不同模型。普通闲聊走短流程；审核未通过不输出草稿，最多补查一次。排版模型仅规划样式，正文由程序保留。额外调用会增加费用和等待时间；看图审核只检查文字推理。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         <CheckBox x:Name="AiRemember" Content="在本机加密保存配置" IsChecked="True"/>
         <CheckBox x:Name="AiGroupEnabled" Content="开启群机器人 AI 指令" IsChecked="False"/>
         <TextBlock Text="在已允许的群里 @机器人聊天；支持图片的模型可附上 1—3 张图片提问。每人每群独立多轮对话，普通发图不送给 AI。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

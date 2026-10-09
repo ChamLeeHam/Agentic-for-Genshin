@@ -8,6 +8,7 @@ from ai_sessions import Conversations
 from llm_agent import AgentRunner,AgentError
 from agent_context import ACTIVE_RUN,RUN_SCOPE,RUN_AUTH_GUARD,RunScope,RunInvalidated,owner_key
 from agent_harness import RunManager
+from agent_pipeline import PipelineOptions
 from llm_vision import capability,advertised_vision,image_blocks,messages_cost,MAX_IMAGES,MAX_HISTORY_IMAGE_CHARS
 
 class LLMError(ValueError):pass
@@ -43,7 +44,8 @@ class LLMClient:
     def __init__(self,data,session_factory=requests.Session):
         self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=threading.BoundedSemaphore(2)
         self.session_factory=session_factory;self.restore_error='';self.epoch=0
-        self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True}
+        self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
+                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','review_mode':'auto'}
         self.model_capabilities={};self.agent=AgentRunner(manager=RunManager(Path(data)/'大模型API'/'Harness'))
         self.desktop_owner=owner_key(uuid.uuid4().hex);self.desktop_session=uuid.uuid4().hex
         self.sessions=Conversations(lambda messages:self.chat(messages,group=True))
@@ -65,8 +67,18 @@ class LLMClient:
         model=model_name(p.get('model',''));endpoint,key=LLMClient._connection(p,previous)
         vision=p.get('vision_mode',previous.get('vision_mode','auto'))
         if vision not in ('auto','enabled','disabled'):raise LLMError('图片能力请选择自动判断、支持图片或仅文字。')
+        roles={}
+        for field in ('intent_model','review_model','format_model'):
+            value=p.get(field,previous.get(field,''))
+            if not isinstance(value,str):raise LLMError('阶段模型名称格式无效。')
+            roles[field]=model_name(value) if value.strip() else ''
+        review_mode=p.get('review_mode',previous.get('review_mode','auto'))
+        if review_mode not in ('auto','all'):raise LLMError('审核方式请选择按意图或全部审核。')
+        enabled=p.get('multi_agent_enabled',previous.get('multi_agent_enabled',False))
+        if type(enabled) is not bool:raise LLMError('多 Agent 开关格式无效。')
         return {'base_url':endpoint,'model':model,'api_key':key,'group_enabled':p.get('group_enabled') is True,'remember':p.get('remember',True) is True,
-                'output_tokens':output_tokens(p.get('output_tokens',previous.get('output_tokens',DEFAULT_OUTPUT_TOKENS))),'vision_mode':vision,'web_enabled':p.get('web_enabled',previous.get('web_enabled',True)) is True}
+                'output_tokens':output_tokens(p.get('output_tokens',previous.get('output_tokens',DEFAULT_OUTPUT_TOKENS))),'vision_mode':vision,'web_enabled':p.get('web_enabled',previous.get('web_enabled',True)) is True,
+                'multi_agent_enabled':enabled,'review_mode':review_mode,**roles}
     @staticmethod
     def _cap_key(endpoint,key,model):return (endpoint,hashlib.sha256(key.encode()).hexdigest(),model)
     def _vision(self,c):return capability(c['model'],c['vision_mode'],self.model_capabilities.get(self._cap_key(c['base_url'],c['api_key'],c['model'])))
@@ -75,7 +87,8 @@ class LLMClient:
             c=self.config
             return {'base_url':c['base_url'],'model':c['model'],'has_key':bool(c['api_key']),
                     'configured':bool(c['base_url'] and c['model']),'group_enabled':c['group_enabled'],
-                    'remember':c['remember'],'saved':self.path.exists(),'restore_error':self.restore_error,'output_tokens':c['output_tokens'],'vision_mode':c['vision_mode'],'web_enabled':c['web_enabled'],'agent_enabled':True,'harness_enabled':True,**self._vision(c)}
+                    'remember':c['remember'],'saved':self.path.exists(),'restore_error':self.restore_error,'output_tokens':c['output_tokens'],'vision_mode':c['vision_mode'],'web_enabled':c['web_enabled'],'agent_enabled':True,'harness_enabled':True,
+                    **{key:c[key] for key in ('multi_agent_enabled','intent_model','review_model','format_model','review_mode')},**self._vision(c)}
     def configure(self,p):
         with self.guard:
             value=self._validated(p,self.config)
@@ -85,7 +98,7 @@ class LLMClient:
                     temporary.write_bytes(protected_bytes(json.dumps(value,ensure_ascii=False).encode('utf-8')));temporary.replace(self.path)
                 finally:temporary.unlink(missing_ok=True)
             else:self.path.unlink(missing_ok=True)
-            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled')):
+            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','review_mode')):
                 self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             if any(value[k]!=self.config[k] for k in ('base_url','api_key')):
                 owner=self._cap_key(value['base_url'],value['api_key'],'')[:2]
@@ -95,7 +108,8 @@ class LLMClient:
     def forget(self):
         with self.guard:
             self.path.unlink(missing_ok=True)
-            self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True};self.restore_error='';self.model_capabilities.clear()
+            self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
+                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','review_mode':'auto'};self.restore_error='';self.model_capabilities.clear()
             self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             return self.snapshot()
     def redact(self,text):
@@ -136,7 +150,7 @@ class LLMClient:
         except requests.Timeout:raise LLMError('读取模型超时，请核对网络和 Base URL。') from None
         except requests.RequestException:raise LLMError('无法读取模型，请核对网络、证书和 Base URL。') from None
         finally:self.slots.release()
-    def chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None):
+    def chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None,pipeline=None,emit=None):
         # Only this member's conversation and explicitly requested image data. No QQ URLs/IDs or game authorization.
         with self.guard:
             if expected_epoch is not None and expected_epoch!=self.epoch:raise LLMError('AI 配置已改变，本次未发送问题，请重新提问。')
@@ -174,14 +188,21 @@ class LLMClient:
             if active:active.check_cancelled();active.budget.check()
             if permission_guard:permission_guard()
         def complete(rows,tools,deadline):
-            return self._agent_completion(rows,tools,deadline,c,image_count,guard)
+            active=ACTIVE_RUN.get();stage=active.stage if active else 'answer'
+            role={'intent':'intent_model','review':'review_model','review_retry':'review_model','format':'format_model'}.get(stage)
+            settings={**c,'model':c.get(role) or c['model']} if role else c
+            if stage in ('intent','format'):settings={**settings,'output_tokens':min(c['output_tokens'],2048)}
+            images=any(isinstance(row.get('content'),list) and any(p.get('type')=='image_url' for p in row['content']) for row in rows)
+            return self._agent_completion(rows,tools,deadline,settings,int(images),guard)
         try:
             if session_id is not None and (not isinstance(session_id,str) or not re.fullmatch(r'[0-9a-f]{32}',session_id)):
                 raise LLMError('会话标识无效，请开始新对话。')
             scope=RUN_SCOPE.get() if group else None
             scope=scope or RunScope('group' if group else 'desktop',self.desktop_owner,session_id or self.desktop_session)
             result=self.agent.invoke(c['model'],clean,complete,web_enabled=c['web_enabled'] if web is None else web,
-                                     secret=c['api_key'],guard=guard,scope=scope)
+                                     secret=c['api_key'],guard=guard,scope=scope,emit=emit,
+                                     pipeline=PipelineOptions(enabled=c['multi_agent_enabled'] if pipeline is None else pipeline,
+                                         intent_model=c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],review_mode=c['review_mode']))
             content=result['text'].strip()
             if c['api_key']:content=content.replace(c['api_key'],'[密钥已隐藏]')
             exhausted=result['finish_reason']=='length';limit=12000;clipped=len(content)>limit
@@ -191,7 +212,8 @@ class LLMClient:
                     'output_tokens':c['output_tokens'],'truncated':exhausted or clipped,'agent':True,
                     'model_calls':result['model_calls'],'web_queries':result['web_queries'],'sources':result['sources'],
                     'harness':True,'run_id':result['run_id'],'reported_tokens':result['reported_tokens'],
-                    'usage_complete':result['usage_complete'],'context_compacted':result['context_compacted']}
+                    'usage_complete':result['usage_complete'],'context_compacted':result['context_compacted'],
+                    **{key:result[key] for key in ('pipeline','intent','review_status','format_status','stage_calls','commit_allowed')}}
         except AgentError as exc:raise LLMError(str(exc)) from None
         except LLMError:raise
         except Exception:raise LLMError('Agent 执行未完成，请核对模型的工具调用能力；没有自动重复调用。') from None
@@ -231,7 +253,7 @@ class LLMClient:
             return choice
         except requests.Timeout:raise LLMError('AI 连接或响应超时，请核对网络和 Base URL。') from None
         except requests.RequestException:raise LLMError('无法连接 AI 接口，请核对网络、证书和 Base URL。') from None
-    def test(self):return self.chat([{'role':'user','content':'请只回复：连接成功'}],web=False)
+    def test(self):return self.chat([{'role':'user','content':'请只回复：连接成功'}],web=False,pipeline=False)
     def _group_enabled(self):
         with self.guard:
             if not self.config['group_enabled']:raise LLMError('群 AI 尚未开启。请在软件“AI 助手”中启用并保存配置。')

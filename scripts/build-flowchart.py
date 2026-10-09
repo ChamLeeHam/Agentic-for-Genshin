@@ -63,7 +63,7 @@ modules = [
     ('抽卡记录', ['获取 → 去重 → 统计', '按 UID 合并存档']),
     ('角色评分', ['展柜 → 权重 → 图片', '圣遗物参考评分']),
     ('战绩图片', ['幽境危战 / 剧诗', '本期 / 上期']),
-    ('Harness Agent', ['多轮 / 看图 / 联网', 'create_agent / LangGraph']),
+    ('Harness Agent', ['多轮 / 看图 / 意图分流', '检索 / 审核 / 输出整理']),
 ]
 xs = [60+250*i for i in range(6)]
 centers = [x+115 for x in xs]
@@ -103,11 +103,11 @@ node(60, 1290, 710, 204, 'D 盘本地数据 · 按业务需要保存', [
     '桌面授权与群成员授权独立',
     '腾讯表格写入需预览确认，保留种类公式'], '#f8fafc', '#d7e0e8', size=23)
 node(850, 1290, 690, 80, 'AI 内存会话', ['按群 / 成员隔离 · 不持久化聊天历史'], '#f8fafc', '#d7e0e8', size=22)
-node(850, 1397, 690, 97, 'Harness 运行层 · 已实现', ['上下文 / 只读工具 / 预算 / 取消 / 脱敏摘要'], '#faf8fd', '#ac9bc8', size=23)
+node(850, 1397, 690, 97, 'Harness / 多 Agent 工作流', ['意图 / 检索 / 审核 / 排版 · 共享预算与取消'], '#faf8fd', '#ac9bc8', size=23)
 path([(1540, 726), (1560, 726), (1560, 1445), (1540, 1445)], color='#8b74ba', marker='purple')
 parts.append(f'<text x="1574" y="1207" font-family="{FONT}" font-size="15" fill="#8b74ba" transform="rotate(-90 1574 1207)">AI 执行管理</text>')
 text('实线：请求 / 结果 / 执行管理    灰色虚线：数据依赖', 60, 1531, 16, '#64748b', anchor='start')
-text('本机程序需持续运行才能响应群请求 · AI 最多 3 次模型调用 / 2 次搜索', 1540, 1531, 16, '#64748b', anchor='end')
+text('单 Agent ≤3 调用 · 多 Agent ≤9 调用 / 3 工具 · 共用 180 秒', 1540, 1531, 16, '#64748b', anchor='end')
 parts.append('</svg>')
 OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text('\n'.join(parts)+'\n', encoding='utf-8')
