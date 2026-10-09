@@ -2,6 +2,7 @@
 from collections import OrderedDict
 import copy,threading,time,uuid
 from bot_concurrency import KeyedLocks
+from agent_context import RUN_SCOPE,RunScope,owner_key
 from llm_vision import image_blocks,messages_cost,MAX_IMAGES,MAX_HISTORY_IMAGE_CHARS,MAX_TOTAL_IMAGE_CHARS
 
 class Conversations:
@@ -42,7 +43,9 @@ class Conversations:
                 if chars<=24000 and encoded<=MAX_HISTORY_IMAGE_CHARS and count<=MAX_IMAGES:break
                 del history[:2]
             messages=history+[incoming]
-            result=(ask or self.ask)(messages)
+            scope=RUN_SCOPE.set(RunScope('group',owner_key(key),entry['id']))
+            try:result=(ask or self.ask)(messages)
+            finally:RUN_SCOPE.reset(scope)
             # Keep only successful complete question/answer pairs. Failures leave prior context intact.
             saved=copy.deepcopy(messages)+[{'role':'assistant','content':result['text']}]
             while len(saved)>10 or messages_cost(saved)[0]>24000:del saved[:2]

@@ -260,6 +260,7 @@ class TencentTests(unittest.TestCase):
         self.assertEqual(self.session.cells['C2']['cellValue'],{'number':1234567})
         self.assertEqual({a for _,a,_ in self.session.writes},{'C2'})
 
+    @unittest.skipUnless((HERE/'app.py').is_file(),'Legacy Tk desktop is not shipped in the WinUI repository')
     def test_desktop_online_preview_and_async_write(self):
         import tkinter as tk
         from tkinterdnd2 import TkinterDnD
@@ -377,6 +378,7 @@ class TencentTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.book.add_header_online('工作表1','新朋友','C',td)
         self.assertEqual(self.session.writes,[])
 
+    @unittest.skipUnless((HERE/'app.py').is_file(),'Legacy Tk desktop is not shipped in the WinUI repository')
     def test_new_header_dialog_and_async_online_selection(self):
         import tkinter as tk
         from tkinter import ttk

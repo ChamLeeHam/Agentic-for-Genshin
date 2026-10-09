@@ -8,7 +8,7 @@ W, H = 1600, 1580
 FONT = 'Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif'
 parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-labelledby="title description">',
     '<title id="title">原神小助手整体项目流程</title>',
-    '<desc id="description">桌面 JSON 与 QQ 网关进入本机服务，调用六类业务，分别返回原请求。AI 内存会话与磁盘存档分离，Harness 为后续规划。</desc>',
+    '<desc id="description">桌面 JSON 与 QQ 网关进入本机服务，调用六类业务，分别返回原请求。AI 使用 Harness 管理执行，内存会话与脱敏摘要分离。</desc>',
     '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#3b6aab"/></marker><marker id="gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/></marker><marker id="purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8b74ba"/></marker></defs>',
     '<rect width="1600" height="1580" fill="#fff"/>']
 
@@ -36,7 +36,7 @@ def section(number, title, y):
 text('原神小助手 · 整体项目流程', 60, 64, 36, '#18334f', True, 'start')
 text('桌面与群聊入口 → 本机调度 → 业务处理 → 原请求结果', 60, 101, 19, '#64748b', anchor='start')
 text('Ricardo.CHEN', 1540, 66, 20, '#475569', anchor='end')
-text('当前实现 / 后续规划分别标注', 1540, 100, 16, '#64748b', anchor='end')
+text('当前实现 · Harness 运行管理已接入', 1540, 100, 16, '#64748b', anchor='end')
 
 section(1, '用户入口', 139)
 node(160, 157, 480, 84, '桌面操作', ['WinUI 3 · 页面按钮 / 文件 / 对话'])
@@ -63,7 +63,7 @@ modules = [
     ('抽卡记录', ['获取 → 去重 → 统计', '按 UID 合并存档']),
     ('角色评分', ['展柜 → 权重 → 图片', '圣遗物参考评分']),
     ('战绩图片', ['幽境危战 / 剧诗', '本期 / 上期']),
-    ('AI 助手', ['多轮 / 看图 / 联网', 'create_agent / LangGraph']),
+    ('Harness Agent', ['多轮 / 看图 / 联网', 'create_agent / LangGraph']),
 ]
 xs = [60+250*i for i in range(6)]
 centers = [x+115 for x in xs]
@@ -103,10 +103,10 @@ node(60, 1290, 710, 204, 'D 盘本地数据 · 按业务需要保存', [
     '桌面授权与群成员授权独立',
     '腾讯表格写入需预览确认，保留种类公式'], '#f8fafc', '#d7e0e8', size=23)
 node(850, 1290, 690, 80, 'AI 内存会话', ['按群 / 成员隔离 · 不持久化聊天历史'], '#f8fafc', '#d7e0e8', size=22)
-node(850, 1397, 690, 97, '后续规划：Harness Agent', ['上下文治理 / 工具权限 / 预算 / 评测与恢复'], '#faf8fd', '#ac9bc8', size=23, dashed=True)
-path([(1540, 726), (1560, 726), (1560, 1445), (1540, 1445)], dashed=True, color='#8b74ba', marker='purple')
-parts.append(f'<text x="1574" y="1207" font-family="{FONT}" font-size="15" fill="#8b74ba" transform="rotate(-90 1574 1207)">AI 演进方向 · 规划</text>')
-text('实线：请求 / 结果    灰色虚线：数据依赖    紫色虚线：规划', 60, 1531, 16, '#64748b', anchor='start')
+node(850, 1397, 690, 97, 'Harness 运行层 · 已实现', ['上下文 / 只读工具 / 预算 / 取消 / 脱敏摘要'], '#faf8fd', '#ac9bc8', size=23)
+path([(1540, 726), (1560, 726), (1560, 1445), (1540, 1445)], color='#8b74ba', marker='purple')
+parts.append(f'<text x="1574" y="1207" font-family="{FONT}" font-size="15" fill="#8b74ba" transform="rotate(-90 1574 1207)">AI 执行管理</text>')
+text('实线：请求 / 结果 / 执行管理    灰色虚线：数据依赖', 60, 1531, 16, '#64748b', anchor='start')
 text('本机程序需持续运行才能响应群请求 · AI 最多 3 次模型调用 / 2 次搜索', 1540, 1531, 16, '#64748b', anchor='end')
 parts.append('</svg>')
 OUT.parent.mkdir(parents=True, exist_ok=True)

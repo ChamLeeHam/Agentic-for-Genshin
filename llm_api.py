@@ -6,6 +6,8 @@ import requests
 from secure_store import protected_bytes
 from ai_sessions import Conversations
 from llm_agent import AgentRunner,AgentError
+from agent_context import ACTIVE_RUN,RUN_SCOPE,RUN_AUTH_GUARD,RunScope,RunInvalidated,owner_key
+from agent_harness import RunManager
 from llm_vision import capability,advertised_vision,image_blocks,messages_cost,MAX_IMAGES,MAX_HISTORY_IMAGE_CHARS
 
 class LLMError(ValueError):pass
@@ -42,7 +44,8 @@ class LLMClient:
         self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=threading.BoundedSemaphore(2)
         self.session_factory=session_factory;self.restore_error='';self.epoch=0
         self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True}
-        self.model_capabilities={};self.agent=AgentRunner()
+        self.model_capabilities={};self.agent=AgentRunner(manager=RunManager(Path(data)/'大模型API'/'Harness'))
+        self.desktop_owner=owner_key(uuid.uuid4().hex);self.desktop_session=uuid.uuid4().hex
         self.sessions=Conversations(lambda messages:self.chat(messages,group=True))
         if self.path.exists():
             try:
@@ -72,7 +75,7 @@ class LLMClient:
             c=self.config
             return {'base_url':c['base_url'],'model':c['model'],'has_key':bool(c['api_key']),
                     'configured':bool(c['base_url'] and c['model']),'group_enabled':c['group_enabled'],
-                    'remember':c['remember'],'saved':self.path.exists(),'restore_error':self.restore_error,'output_tokens':c['output_tokens'],'vision_mode':c['vision_mode'],'web_enabled':c['web_enabled'],'agent_enabled':True,**self._vision(c)}
+                    'remember':c['remember'],'saved':self.path.exists(),'restore_error':self.restore_error,'output_tokens':c['output_tokens'],'vision_mode':c['vision_mode'],'web_enabled':c['web_enabled'],'agent_enabled':True,'harness_enabled':True,**self._vision(c)}
     def configure(self,p):
         with self.guard:
             value=self._validated(p,self.config)
@@ -82,7 +85,8 @@ class LLMClient:
                     temporary.write_bytes(protected_bytes(json.dumps(value,ensure_ascii=False).encode('utf-8')));temporary.replace(self.path)
                 finally:temporary.unlink(missing_ok=True)
             else:self.path.unlink(missing_ok=True)
-            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled')):self.epoch+=1;self.sessions.clear()
+            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled')):
+                self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             if any(value[k]!=self.config[k] for k in ('base_url','api_key')):
                 owner=self._cap_key(value['base_url'],value['api_key'],'')[:2]
                 self.model_capabilities={k:v for k,v in self.model_capabilities.items() if k[:2]==owner}
@@ -92,7 +96,7 @@ class LLMClient:
         with self.guard:
             self.path.unlink(missing_ok=True)
             self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True};self.restore_error='';self.model_capabilities.clear()
-            self.epoch+=1;self.sessions.clear()
+            self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             return self.snapshot()
     def redact(self,text):
         with self.guard:key=self.config['api_key']
@@ -132,7 +136,7 @@ class LLMClient:
         except requests.Timeout:raise LLMError('读取模型超时，请核对网络和 Base URL。') from None
         except requests.RequestException:raise LLMError('无法读取模型，请核对网络、证书和 Base URL。') from None
         finally:self.slots.release()
-    def chat(self,messages,group=False,expected_epoch=None,web=None):
+    def chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None):
         # Only this member's conversation and explicitly requested image data. No QQ URLs/IDs or game authorization.
         with self.guard:
             if expected_epoch is not None and expected_epoch!=self.epoch:raise LLMError('AI 配置已改变，本次未发送问题，请重新提问。')
@@ -162,14 +166,22 @@ class LLMClient:
             if image_count>MAX_IMAGES or encoded>MAX_HISTORY_IMAGE_CHARS:raise LLMError('本次图片上下文过大，请开始新对话后再发。')
         if not self.slots.acquire(blocking=False):raise LLMError('AI 正在处理其他问题，请稍后再试。')
         started=time.monotonic()
+        permission_guard=RUN_AUTH_GUARD.get()
         def guard():
             with self.guard:
-                if epoch!=self.epoch:raise LLMError('AI 配置已改变，本次未发送后续请求，请重新提问。')
+                if epoch!=self.epoch:raise RunInvalidated('AI 配置已改变，本次未发送后续请求，请重新提问。')
+            active=ACTIVE_RUN.get()
+            if active:active.check_cancelled();active.budget.check()
+            if permission_guard:permission_guard()
         def complete(rows,tools,deadline):
             return self._agent_completion(rows,tools,deadline,c,image_count,guard)
         try:
+            if session_id is not None and (not isinstance(session_id,str) or not re.fullmatch(r'[0-9a-f]{32}',session_id)):
+                raise LLMError('会话标识无效，请开始新对话。')
+            scope=RUN_SCOPE.get() if group else None
+            scope=scope or RunScope('group' if group else 'desktop',self.desktop_owner,session_id or self.desktop_session)
             result=self.agent.invoke(c['model'],clean,complete,web_enabled=c['web_enabled'] if web is None else web,
-                                     secret=c['api_key'],guard=guard)
+                                     secret=c['api_key'],guard=guard,scope=scope)
             content=result['text'].strip()
             if c['api_key']:content=content.replace(c['api_key'],'[密钥已隐藏]')
             exhausted=result['finish_reason']=='length';limit=12000;clipped=len(content)>limit
@@ -177,7 +189,9 @@ class LLMClient:
             content=content[:limit-len(suffix)]+suffix if suffix else content
             return {'text':content,'model':c['model'],'elapsed_ms':round((time.monotonic()-started)*1000),
                     'output_tokens':c['output_tokens'],'truncated':exhausted or clipped,'agent':True,
-                    'model_calls':result['model_calls'],'web_queries':result['web_queries'],'sources':result['sources']}
+                    'model_calls':result['model_calls'],'web_queries':result['web_queries'],'sources':result['sources'],
+                    'harness':True,'run_id':result['run_id'],'reported_tokens':result['reported_tokens'],
+                    'usage_complete':result['usage_complete'],'context_compacted':result['context_compacted']}
         except AgentError as exc:raise LLMError(str(exc)) from None
         except LLMError:raise
         except Exception:raise LLMError('Agent 执行未完成，请核对模型的工具调用能力；没有自动重复调用。') from None
@@ -202,6 +216,7 @@ class LLMClient:
                         raise LLMError('AI 接口返回 HTTP '+str(code)+'：'+hints.get(code,'请求未完成，请核对服务商状态')+'。')
                     raw=bytearray()
                     for chunk in response.iter_content(16384):
+                        guard()
                         raw.extend(chunk)
                         if len(raw)>1024*1024:raise LLMError('AI 返回内容过大，请缩短问题。')
                         if time.monotonic()>deadline:raise LLMError('AI 响应超时，请稍后重试。')
@@ -209,6 +224,10 @@ class LLMClient:
                 body=json.loads(raw);choice=body['choices'][0]
                 if not isinstance(choice,dict) or not isinstance(choice.get('message'),dict):raise ValueError()
             except (ValueError,TypeError,KeyError,IndexError):raise LLMError('接口没有返回聊天文本，请核对 OpenAI 兼容接口和 Model。') from None
+            guard()
+            usage=body.get('usage')
+            if isinstance(usage,dict) and all(type(usage.get(k)) is int and 0<=usage[k]<=10**9 for k in ('prompt_tokens','completion_tokens','total_tokens')):
+                choice={**choice,'_usage':{'input_tokens':usage['prompt_tokens'],'output_tokens':usage['completion_tokens'],'total_tokens':usage['total_tokens']}}
             return choice
         except requests.Timeout:raise LLMError('AI 连接或响应超时，请核对网络和 Base URL。') from None
         except requests.RequestException:raise LLMError('无法连接 AI 接口，请核对网络、证书和 Base URL。') from None
@@ -244,3 +263,9 @@ class LLMClient:
         self._group_enabled()
         try:return self.sessions.info(key,reset)
         except ValueError as exc:raise LLMError(str(exc)) from None
+    def cancel_group(self,key):
+        self._group_enabled()
+        if not isinstance(key,str) or not key or len(key)>256:raise LLMError('会话标识无效。')
+        count=self.agent.manager.cancel(origin='group',owner=owner_key(key))
+        return {'cancelled':count,'message':'已请求停止你的 AI 任务；正在进行的网络请求会在返回或超时后结束。' if count else '你当前没有正在执行的 AI 任务。'}
+    def runs(self):return self.agent.manager.snapshot()

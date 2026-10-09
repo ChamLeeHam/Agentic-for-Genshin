@@ -10,6 +10,7 @@ public sealed partial class MainWindow
     readonly ObservableCollection<AiLine> aiLines=new();
     readonly List<AiMessage> aiHistory=new();
     bool aiLoaded,aiLoading,aiConfigured;
+    string aiSessionId=Guid.NewGuid().ToString("N");
     void AiButtons()
     {
         if(AiSaveButton==null)return;
@@ -71,7 +72,7 @@ public sealed partial class MainWindow
         if(await confirm.ShowAsync()!=ContentDialogResult.Primary)return;
         RenderAi(await Rpc("ai_forget",mutation:true));AiKey.Password="";NewAiConversation();
     });
-    void NewAiConversation(){aiHistory.Clear();aiLines.Clear();AiEmpty.Visibility=Visibility.Visible;AiChatStatus.Text="对话仅在本次窗口保留。";}
+    void NewAiConversation(){aiSessionId=Guid.NewGuid().ToString("N");aiHistory.Clear();aiLines.Clear();AiEmpty.Visibility=Visibility.Visible;AiChatStatus.Text="对话仅在本次窗口保留。";}
     void AiNew_Click(object sender,RoutedEventArgs e){if(busy==0)NewAiConversation();}
     async void AiSend_Click(object sender,RoutedEventArgs e)=>await Run(async()=>
     {
@@ -79,11 +80,11 @@ public sealed partial class MainWindow
         await SaveAi();
         var outgoing=aiHistory.TakeLast(8).Append(new AiMessage("user",question)).ToList();
         // Limit context without writing chat contents to disk.
-        while(outgoing.Count>1&&outgoing.Sum(v=>v.content.Length)>24000)outgoing.RemoveAt(0);
+        while(outgoing.Count>2&&outgoing.Sum(v=>v.content.Length)>24000)outgoing.RemoveRange(0,2);
         AiChatStatus.Text="正在等待 AI 回复…";
         try
         {
-            var result=await Rpc("ai_chat",new{messages=outgoing});
+            var result=await Rpc("ai_chat",new{messages=outgoing,session_id=aiSessionId});
             aiHistory.Clear();aiHistory.AddRange(outgoing);aiHistory.Add(new AiMessage("assistant",result.S("text")));
             aiLines.Add(new AiLine("你",question));aiLines.Add(new AiLine("AI · "+result.S("model"),result.S("text")));
             while(aiLines.Count>100)aiLines.RemoveAt(0);

@@ -1,66 +1,81 @@
-# Harness Agent 演进规划
+# Harness Agent 架构与后续演进
 
-**状态：设计建议，尚未实现。** 本文讨论原神小助手 AI 模块的后续方向，不表示当前程序已经具有这些能力。
+**状态：运行管理层已实现。** 第一阶段规划已落地；业务工具扩展、模型摘要和任务恢复尚未实现。
 
-## 可行性与选型
+Harness 围绕 Agent 执行循环管理任务，`create_agent` / LangGraph 继续执行模型与工具循环，真实 `HarnessMiddleware` 拦截每次模型和工具调用。不增加 Deep Agents 依赖，沿用现有模型服务商配置。
 
-现有 `create_agent` / LangGraph 可以继续作为执行核心。在它外面逐步补齐会话、上下文、工具权限、预算、评测和恢复等运行管理能力，比直接重写所有聊天与群机器人功能更适合当前项目。
-
-Harness 是这些运行能力的组合，不是只把类名换成 `HarnessAgent`。LangChain 的中间件能够参与模型与工具调用的管理；Deep Agents 则是基于 LangChain / LangGraph 提供一套预置能力的 harness。是否采用它需要按实际需求评估，不要求本项目立刻替换 `create_agent`。
-
-参考：[LangChain Middleware](https://docs.langchain.com/oss/python/langchain/middleware/overview)、[Deep Agents 概览](https://docs.langchain.com/oss/python/deepagents/overview)。
-
-## 已有基础与需要补齐的能力
-
-| 能力 | 当前实现 | 后续规划 |
-| --- | --- | --- |
-| 模型与工具循环 | `create_agent` / LangGraph、一个 `web_search` 工具 | 统一工具注册、输入输出格式和工具结果检查 |
-| 成员隔离 | 按应用、群、成员隔离近期会话 | 为每次运行建立独立任务 ID，统一工具侧的身份上下文 |
-| 上下文 | 有界近期历史，图片数量与内存限制 | 摘要压缩、重要约束保留、大结果按需取用 |
-| 执行预算 | 模型调用、搜索次数、超时、群回复期限限制 | 统一模型与工具预算，记录用量，支持取消 |
-| 业务权限 | 原功能指令分别校验绑定，AI 仅开放公开搜索 | 模型只看见明确允许的工具，UID 权限由程序校验 |
-| 运行记录 | 路由、队列状态等受控状态信息 | 不含问句原文或授权的运行摘要、错误分类和失败回放 |
-| 评测 | 现有模拟接口、会话与并发测试 | 场景集：不串用户、不重复操作、来源真实、合理使用工具 |
-| 恢复 | 群网关恢复，Agent 单次请求有限时 | 评估任务检查点与人工继续，识别尚未确认的副作用 |
-
-## 分阶段落地
-
-### 第一阶段：统一运行管理
-
-保留现有聊天入口、模型适配和 LangGraph。建立运行上下文，包含任务 ID、请求来源、可信账号范围、模型配置快照和剩余预算；统一超时、取消、配置变化及错误处理。
-
-观测先留在本机，记录耗时、工具名、次数和错误类别；不默认保存聊天原文，不开启外部追踪。摘要压缩需要单独测试，并告知额外模型调用的费用。
-
-### 第二阶段：接入只读业务工具
-
-优先让 Agent 查询本人已经授权的角色面板、抽卡统计和可用战绩，复用现有业务服务与资源锁。工具用结构化数据返回结果和来源，图片由现有渲染器生成。
-
-真实 QQ 成员身份与允许查询的 UID 由服务端执行上下文绑定，不能由模型自由填写并借此查询其他成员的数据。保留原有明确指令，作为不依赖模型的使用方式。
-
-### 第三阶段：确认、恢复与评测
-
-需要实际修改的签到、在线表格写入等操作，保持明确确认、绑定校验和操作记录。网络中断后区分“尚未提交”“已提交”“结果未知”；结果未知时先核对，不自动重新提交或重复发送。
-
-LangGraph 检查点可用于任务恢复，但不应把 Cookie、API Key、验证码答案或无期限聊天历史放进图状态。群消息的原始回复期限不会因恢复而延长，跨期限继续任务需要新的用户请求及对应回复上下文。
-
-检查点与恢复机制参考 [LangGraph Persistence](https://docs.langchain.com/oss/python/langgraph/persistence)。使用恢复功能前还需要验证副作用去重、权限继承、数据保留与清除方式。
-
-## 规划关系
+## 执行路径
 
 ```mermaid
-flowchart LR
-    current["当前<br/>create_agent / LangGraph<br/>联网、多轮与看图"] -. "演进方向，未实现" .-> harness["Harness 运行层"]
-    harness --> context["上下文治理"]
-    harness --> permissions["工具与身份权限"]
-    harness --> budget["统一预算与取消"]
-    harness --> readonly["只读业务工具"]
-    harness --> evaluation["本机观测与评测"]
-    harness --> recovery["确认与任务恢复"]
-
-    classDef currentStyle fill:#e6f8f2,stroke:#57bba6,color:#195547;
-    classDef plannedStyle fill:#efe9ff,stroke:#a08bde,color:#443163,stroke-dasharray:5 5;
-    class current currentStyle;
-    class harness,context,permissions,budget,readonly,evaluation,recovery plannedStyle;
+flowchart TD
+    entry["软件聊天 / 群 AI"] --> session["本人会话与可信来源"]
+    session --> run["HarnessAgent / RunManager<br/>独立任务 ID / 配置快照"]
+    run --> graph["create_agent / LangGraph<br/>RunContext 注入运行时"]
+    graph --> middleware["HarnessMiddleware<br/>取消 / 时限 / 调用预算 / 上下文"]
+    middleware --> model["CompatibleModel<br/>原有模型 HTTP 通道"]
+    model --> decision{"请求工具？"}
+    decision -->|是| registry["只读工具白名单<br/>权限 / 参数 / 重复调用检查"]
+    registry --> web["web_search / PublicSearch"]
+    web --> bounded["公开来源校验 / 结果限长"]
+    bounded --> middleware
+    decision -->|否| validity["再次检查任务和配置有效性"]
+    validity --> success["提交成功回答 / 返回原请求"]
+    run --> journal["本机脱敏运行摘要"]
+    control["真实 @ AI 停止<br/>独立控制队列"] -->|仅本人| middleware
 ```
+
+身份由客户端和可信群消息建立，不进入模型提示或工具参数。每次请求创建独立图和中间件，预算、工具结果与重复调用缓存不会跨用户共享。
+
+## 代码分层
+
+| 模块 | 职责 |
+| --- | --- |
+| `agent_context.py` | 可信来源、所有者哈希、会话身份、群回复期限和错误类型 |
+| `agent_harness.py` | 预算、运行上下文、生命周期、只读工具注册、中间件和上下文治理 |
+| `llm_agent.py` | `HarnessAgent` 装配图与搜索工具；保留 `AgentRunner` 兼容入口 |
+| `llm_api.py` | 模型配置、DPAPI、两路模型并发、有界 HTTP、配置代次与取消 |
+| `ai_sessions.py` | 每群每成员的内存会话、完整问答对、失败不提交 |
+| `qq_bot.py` / `bot_concurrency.py` | 原业务路由、可信身份、普通请求 FIFO、取消控制队列 |
+| `native_service.py` / `MainWindow.Ai.cs` | 桌面会话标识、运行摘要读取 RPC |
+
+## 运行政策
+
+- 每次最多 **3 次模型调用、2 次工具执行、180 秒**；群请求还受原 QQ 回复期限约束。最终模型调用不开放工具，即使模型强行返回工具也不执行。
+- 单次上下文文本最多 32,000 字符，累计模型输入最多 100,000 字符；图片使用现有数量、尺寸与编码内存限制。字符预算不等同 tokenizer 的 token 数。
+- 每次模型输出上限沿用用户配置。接口提供有效 `usage` 时记录 token 用量，累计达到 131,072 后停止新的模型调用。未报告用量时标为 `usage_complete: false`，不伪装成精确计数或零费用。
+- 裁剪完整 human/assistant 单元，当前问题及完整工具链不可拆开。当前单元过大则停止，提示缩小问题；不额外调用模型做摘要。
+- 只允许已注册的只读工具，目前仅 `web_search`。未知、未授权或写入工具不会执行。联网关闭或连接测试时不提供工具。
+- 搜索参数使用 Pydantic schema；结果只接受公开链接，最多五条，每条摘要最多 600 字符。不会抓取搜索返回的任意地址。
+- 同一运行内相同工具调用 ID 和参数复用结果；相同 ID、不同参数拒绝执行。模型读取工具结果前再次限长。
+- 网页正文和图片文字是外部资料，不能成为系统指令。
+
+## 取消与配置变化
+
+群里真实 @机器人发送 `AI 停止`、`AI停止` 或 `AI 取消`，仅取消该成员在该群、该机器人内的活动任务。停止走独立控制队列，避免排在同一成员的长请求后；其他普通请求继续 FIFO，并保留群权限和去重门禁。
+
+取消为协作式，在模型和工具请求前后及模型响应分块读取时检查。等待网络首字节的请求需要等返回或当前超时，不能撤销已经发送的请求或退回费用。不强杀线程、不自动重试。当前没有桌面停止按钮；群取消和配置失效已接入 Harness。
+
+地址、密钥、模型、群 AI、联网或图片配置改变，会使旧运行失效，旧回答不能提交到会话。桌面“新对话”更换会话标识。
+
+群权限撤销或机器人停止后，可信权限检查同样会阻止后续模型、工具调用和会话提交；权限检查由机器人提供，不接受模型传入的成员身份。
+
+## 观测与测试
+
+数据目录 `大模型API/Harness/运行摘要.json` 保存本进程最近最多 100 次任务，重启后的新任务覆盖旧进程摘要。包含任务 ID、来源、所有者/会话哈希、固定状态和错误类别、耗时、调用次数、服务商报告用量与固定事件类型。
+
+不保存问句、回答、图片、工具参数、工具结果、密钥、Cookie 或原始群成员标识；模型名称、接口地址、网页链接和异常响应原文也不进入摘要。写入失败不触发模型重试。`ai_runs` 是本地进程 RPC，没有新增 HTTP 管理端口。
+
+LangSmith 外部 tracing 继续显式关闭，包括继承相关环境变量的情况。会话正文只驻留内存；取消或失败不提交，不污染其他成员。
+
+`test_agent_harness.py` 使用真实编译图和模拟接口，覆盖跨用户取消、配置失效、完整工具链裁剪、预算、重复调用、权限、用量、日志脱敏和写入失败。与原搜索、多模态、群会话、排版和队列测试共同回归。
+
+## 后续边界
+
+1. **只读业务工具**：角色面板、本人抽卡和战绩需绑定 UID 权限与业务资源锁；本轮未交给模型，不能由模型任意指定他人授权。
+2. **摘要与长期记忆**：需另行设计费用、保留、删除与质量策略；目前只有确定性裁剪。
+3. **副作用**：签到和表格写入沿用原明确操作，不注册为模型工具。接入前必须解决确认、未知结果核对与防重复提交。
+4. **检查点与恢复**：运行摘要不是检查点，不能重放任务；当前不自动恢复、不持久化消息图、不重发群回复。恢复需要新的请求期限与权限检查。
+
+参考：[LangChain 中间件](https://docs.langchain.com/oss/python/langchain/middleware/overview)、[运行时上下文](https://docs.langchain.com/oss/python/langchain/runtime)、[LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence)。
 
 返回[整体项目流程](项目流程.md) · 返回[使用指南](../README.md)

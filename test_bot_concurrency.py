@@ -292,7 +292,9 @@ class ConcurrentStorageTests(unittest.TestCase):
         first=PanelService(self.root);second=PanelService(self.root);started=threading.Event();release=threading.Event();self.addCleanup(release.set)
         raw={'uid':'123456789','playerInfo':{'nickname':'虚构示例'},'avatarInfoList':[fixture()],'ttl':60}
         def fetch(*args):started.set();release.wait(3);return raw
-        with patch('character_panel.public_json',side_effect=fetch) as request,ThreadPoolExecutor(2) as pool:
+        # UID concurrency is tested against fixed metadata, not a live metadata refresh.
+        metadata=first.metadata_snapshot()
+        with patch.object(first,'metadata_snapshot',return_value=metadata),patch.object(second,'metadata_snapshot',return_value=metadata),patch('character_panel.public_json',side_effect=fetch) as request,ThreadPoolExecutor(2) as pool:
             a=pool.submit(first.fetch,'123456789');self.assertTrue(started.wait(2));b=pool.submit(second.fetch,'123456789')
             release.set();results=[a.result(3),b.result(3)]
         self.assertEqual(request.call_count,1);self.assertEqual([r['cached'] for r in results],[False,True])

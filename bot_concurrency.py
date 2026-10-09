@@ -33,7 +33,9 @@ class CommandQueue:
         self.maxsize=maxsize;self.per_member=per_member;self.condition=threading.Condition()
         self.lanes=OrderedDict();self.active={};self.count=0
     @staticmethod
-    def key(message):return (message['group'],message['member'])
+    def key(message):
+        key=(message['group'],message['member'])
+        return (*key,'control') if message.get('interrupt') else key
     def put_nowait(self,message):
         key=self.key(message)
         with self.condition:
