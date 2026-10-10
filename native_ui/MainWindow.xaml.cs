@@ -48,7 +48,7 @@ public sealed partial class MainWindow : Window
     {
         BusyRing.IsActive=busy>0;BusyRing.Visibility=busy>0?Visibility.Visible:Visibility.Collapsed;
         GameSignButton.IsEnabled=ready&&loggedIn&&busy==0&&state.A("roles").Length>0;
-        CommunitySignButton.IsEnabled=ReadRolesButton.IsEnabled=ready&&loggedIn&&busy==0;
+        CommunitySignButton.IsEnabled=CommunityVerifyButton.IsEnabled=ReadRolesButton.IsEnabled=ready&&loggedIn&&busy==0&&!qrOpen;
         RecognizeButton.IsEnabled=TestRunButton.IsEnabled=ConnectTencentButton.IsEnabled=SaveCardsButton.IsEnabled=ready&&busy==0;
         LoginMenu.IsEnabled=LogoutMenu.IsEnabled=ready&&busy==0&&!qrOpen;LogoutMenu.Visibility=loggedIn?Visibility.Visible:Visibility.Collapsed;
         WishButtons();

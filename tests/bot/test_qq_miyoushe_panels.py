@@ -156,6 +156,16 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.http.get(self.address+route_b,headers=self.headers,timeout=5).status_code,200)
         with self.verifier.lock:self.verifier.sessions[route_b]['created']=time.monotonic()-301;self.verifier.prune()
         self.assertEqual(self.http.get(self.address+route_b,headers=self.headers,timeout=5).status_code,404)
+    def test_community_gateway_uses_separate_route_and_sign_instruction(self):
+        self.start();client=self.client()
+        url=self.verifier.register(('community','member-a'),client,'12345',lambda:None,purpose='community')
+        route=url.split(self.verifier.config['origin'])[1];self.assertTrue(route.startswith('/mys-community/'))
+        response=self.http.get(self.address+route,headers=self.headers,timeout=5)
+        self.assertEqual(response.status_code,200);self.assertIn('社区签到',response.text);self.assertNotIn('角色查询',response.text)
+        self.assertNotIn('12345',response.text)
+        headers={**self.headers,'Origin':self.verifier.config['origin'],'Content-Type':'application/json'}
+        self.assertTrue(self.http.post(self.address+route+'/result',headers=headers,json={},timeout=5).json()['ok'])
+        client.verification_finish.assert_called_once()
     def test_different_members_create_challenges_in_parallel(self):
         self.start();barrier=threading.Barrier(2)
         clients=[self.client(),self.client()]

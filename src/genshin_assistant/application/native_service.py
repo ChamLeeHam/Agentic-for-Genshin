@@ -12,6 +12,9 @@ from PIL import Image,ImageOps,ImageDraw
 import argparse,base64,contextlib,json,sys,uuid,hashlib,traceback,time
 from genshin_assistant.features.cards.core import CARDS,WorkbookFile,Recognizer,combine,uid_display
 from genshin_assistant.integrations.miyoushe import Authorization,QrLogin,MiyousheClient,SignError
+from genshin_assistant.features.signin.verification import CommunityVerification,binding_key
+from genshin_assistant.features.signin.history import CommunitySignHistory
+from genshin_assistant.common.captcha_browser import CaptchaBrowser
 from genshin_assistant.integrations.tencent_docs import Credentials,TencentClient,OnlineWorkbook,VerificationPending,parse_link
 from genshin_assistant.common.secure_store import protected_bytes
 from genshin_assistant.presentation.avatars import AvatarCache,avatar_image
@@ -39,6 +42,8 @@ class AssistantService:
         self.book=None;self.sheet='';self.role='';self.valid_sheets=[];self.rows={};self.images=[]
         self.uids=set();self.result_roles=set();self.warnings=[];self.last_results=[];self.test_result=None
         self.qr=None;self.pending_auth=None;self.login_id=0;self.last_commit_id=None;self.previous_auth=None
+        self.community_verifier=None;self.community_browser=None;self.community_needs_verification=False
+        self.community_history=CommunitySignHistory(self.data)
         self.qq_values={};self.qq_client=None;self.qq_file=None;self.qq_entries=[];self.qq_link=''
         self.preview=None;self.revision=0;self.status='准备就绪';self.theme=ThemeClient(self.data/'启动器主题')
         self.gacha=ArchiveStore(self.data/'祈愿记录');self.gacha_uid=''
@@ -76,6 +81,7 @@ class AssistantService:
         marker=self.data/'米游社退出标记.json'
         if marker.exists():marker.unlink()
     def logout(self,p=None):
+        self.community_verify_cancel();self.community_verifier=None;self.community_needs_verification=False
         self.owned_panels.forget_authorization(self.auth)
         invalidate(self.auth);self.battle_verifier.cancel_all()
         self.auth=None;self.roles=[];self.profile=None;self.qr=None;self.pending_auth=None;self.login_id+=1
@@ -99,6 +105,30 @@ class AssistantService:
             'qq':{'client_id':self.qq_values.get('client_id',''),'open_id':self.qq_values.get('open_id',''),
                 'link':self.qq_values.get('link',''),'saved':bool(self.qq_values.get('access_token')),'sheets':[e['title'] for e in self.qq_entries]},
             'revision':self.revision}
+    def _community_diagnostic(self,value):
+        # Only a fixed stage and numeric status/code are recorded by the verifier.
+        (self.data/'社区签到验证诊断.json').write_text(json.dumps({'time':datetime.now().astimezone().isoformat(),**value},ensure_ascii=False),encoding='utf-8')
+    def community_verify_start(self,p=None):
+        if not self.auth:raise SignError('请先登录自己的米游社账号。','登录过期')
+        if not self.community_needs_verification:raise SignError('请先点击社区签到，收到验证码提示后再验证。','需验证')
+        self.community_verify_cancel();auth=self.auth;captured=binding_key(auth)
+        def guard():
+            if not self.auth or binding_key(self.auth)!=captured:raise SignError('登录账号已变更，本次社区验证已取消。','需验证')
+        self.community_verifier=CommunityVerification(MiyousheClient(auth),guard,self._community_diagnostic)
+        self.community_browser=CaptchaBrowser(self.community_verifier,auth.account_id,guard,purpose='community')
+        return {'nonce':self.community_browser.nonce,'url':self.community_browser.url}
+    def community_verify_status(self,p):
+        browser=self.community_browser
+        if not browser or p.get('nonce')!=browser.nonce:raise SignError('本次社区验证码页面已关闭，请重新打开。','需验证')
+        return browser.view()
+    def community_verify_cancel(self,p=None):
+        p=p or {};browser=self.community_browser
+        if browser and p.get('nonce') and p['nonce']!=browser.nonce:raise SignError('社区验证码会话不匹配。','需验证')
+        keep=bool(browser and p.get('keep_accepted') is True and browser.view()['status']=='accepted')
+        if browser:browser.close();self.community_browser=None
+        if self.community_verifier and not keep:self.community_verifier.cancel()
+        if keep:self.status='社区验证码已通过，请点击“一键社区签到”。'
+        return self.state()
     def profile_refresh(self,p=None):
         if not self.auth:return self.state()
         auth=self.auth
@@ -173,13 +203,31 @@ class AssistantService:
                 if exc.status!='登录过期':raise
                 refreshed=self._renew();refreshed.roles();results=refreshed.game_sign(roles,self.emit)
         elif p.get('kind')=='community':
-            try:results=[client.community_sign()]
-            except SignError as exc:results=[{'kind':'原神社区','target':'米游社账号','status':exc.status,'detail':str(exc)}]
+            try:
+                day=self.community_history.clock()
+                if self.community_history.confirmed(self.auth.account_id,day):
+                    results=[{'kind':'原神社区','target':'米游社账号 '+self.auth.account_id,'status':'今日已签到','detail':'今日签到已确认，未重复提交。'}]
+                else:
+                    headers=self.community_verifier.take_headers(self.auth) if self.community_verifier else {}
+                    results=[client.community_sign(headers) if headers else client.community_sign()]
+                    if results[0]['status'] in ('签到成功','今日已签到'):self.community_history.remember(self.auth.account_id,day)
+                self.community_needs_verification=False
+            except SignError as exc:
+                self.community_needs_verification=exc.code==1034 and exc.verification_reason=='api_code'
+                code=exc.code if type(exc.code) is int else None
+                detail=str(exc)
+                if code is not None:
+                    label='HTTP' if exc.verification_reason=='http_auth' else '接口返回码'
+                    detail+=f'（{label} {code}）'
+                # Keep only classification metadata, never response bodies,
+                # cookies, CAPTCHA challenges or submitted proofs.
+                results=[{'kind':'原神社区','target':'米游社账号','status':exc.status,'detail':detail,
+                    'code':code,'stage':'原神社区签到','verification_reason':exc.verification_reason}]
         else:raise ValueError('签到类型无效。')
         self.last_results.extend(results)
         (self.data/'米游社签到结果.json').write_text(json.dumps({'time':datetime.now().astimezone().isoformat(),'results':results},ensure_ascii=False,indent=2),encoding='utf-8')
         if any(r['status']=='登录过期' for r in results):self.logout()
-        self.status='操作完成，请查看签到结果。'
+        self.status='社区签到未完成，请查看记录中的原因和错误码。' if p.get('kind')=='community' and any(r['status'] not in ('签到成功','今日已签到') for r in results) else '操作完成，请查看签到结果。'
         return self.state()
     def theme_refresh(self,p=None):
         try:theme=self.theme.refresh() if (p or {}).get('allow_network',True) else self.theme.cached()
@@ -593,6 +641,7 @@ class AssistantService:
         allowed+=('panel_view','panel_fetch','panel_render','panel_export','panel_metadata_refresh','panel_weights_view','panel_weights_save')
         allowed+=('panel_owned_fetch','panel_owned_verify_start','panel_owned_verify_finish','panel_owned_verify_cancel')
         allowed+=('panel_owned_verify_status',)
+        allowed+=('community_verify_start','community_verify_status','community_verify_cancel')
         allowed+=('panel_owned_login_start','panel_owned_login_query','panel_owned_login_cancel')
         allowed+=('ai_config','ai_configure','ai_models','ai_forget','ai_test','ai_search_test','ai_chat','ai_runs','ai_reply_preview')
         allowed+=('launcher_view','launcher_save','launcher_delete','launcher_apply','launcher_plan')
@@ -627,6 +676,6 @@ def main():
         except Exception as exc:
             send({'id':request_id,'ok':False,'error':service.safe_error(exc,[str(params.get(k,'')) for k in ('access_token','link','api_key')] if 'params' in locals() else []),'status':getattr(exc,'status','未完成'),'code':getattr(exc,'code',None),'state':service.state()})
         finally:request_id=None
-    service.bot.stop()
+    service.community_verify_cancel();service.bot.stop()
 
 if __name__=='__main__':main()

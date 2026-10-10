@@ -15,6 +15,18 @@
 
 ## Windows Server 准备
 
+### 本机已有 ngrok 和 n8n 时
+
+也可以让群友访问运行软件的电脑，无需先租 Windows Server。一个 ngrok 域名可以按路径同时服务 n8n 和验证码：ngrok 转发到回环端口 `18730`；[共享分流模板](../deploy/miyoushe-panel/Caddyfile.ngrok-shared.example)将 `/mys-panel/*`、`/mys-community/*` 转给小助手的 `18731`，其余路径继续转给原 n8n 的 `5678`，包括 WebSocket 请求。
+
+将 `MYS_PUBLIC_HOST` 环境变量设置为你的 ngrok 主机名（不带 `https://`），使用 Caddy 校验模板并在后台运行。把现有 ngrok 端点的上游改为 `http://127.0.0.1:18730`，关闭该端点的请求检查，避免记录验证链接和验证码提交内容。ngrok、Caddy、小助手以及机器人均需保持运行；电脑休眠或断网时链接不可用。若域名改变，需要同步更新环境变量与软件的公网验证地址。
+
+已有本机 Caddy 时，可以把模板放到 `D:\Apps\ngrok\native\verification-router\Caddyfile`，把[配置示例](../deploy/miyoushe-panel/ngrok-router-settings.example.json)放到同目录的 `settings.json` 并填写主机名，运行[启动脚本](../scripts/start-ngrok-verification-router.ps1)。脚本仅监听回环地址，避免重复启动或占用其他程序的端口；`CaddyPath` 参数应指向实际下载并校验过的 Caddy 可执行文件。ngrok Version 3 的 `endpoints` 中保留原端点名称与 `url`，将 `upstream.url` 改为路由地址，并设置 `inspect: false`；用 `ngrok config check` 校验后重启隧道，不需要重启 n8n。
+
+软件公网验证设置填写 ngrok 的 HTTPS 根地址，端口仍为 `18731`，勾选启用后重启机器人。登录授权仍扫码米游社的官方二维码；验证码页面通过私聊中的专属链接或二维码打开，每位群友的验证独立。域名根路径仍是 n8n，不是共用验证码页。
+
+### 独立服务器与域名
+
 使用一台有公网地址的 Windows Server，机器人和 Caddy 在同一台服务器运行。准备独立域名，例如 `verify.example.com`，将 A/AAAA 记录指向这台服务器；开放公网 TCP 80 与 443，检查云安全组与 Windows 防火墙。Caddy 会为配置的公网域名申请和续期 HTTPS 证书，具体条件见 [Caddy Automatic HTTPS](https://caddyserver.com/docs/automatic-https)。
 
 通过现有部署仓库拉取包含本功能的源码版本，或在服务器完整解压对应运行包到 `D:\Apps\原神小助手`。不要只部署 HTML：验证码生成、提交以及成员绑定校验都依赖正在运行的机器人进程。现有无界面机器人入口同样复用 `QQBot`，可读取相同数据目录内的验证配置。
@@ -35,7 +47,9 @@ $env:XDG_CONFIG_HOME = 'D:\Apps\Caddy\config'
 .\caddy.exe run --config .\Caddyfile --adapter caddyfile
 ```
 
-实际后台运行应使用现有服务器进程管理方式，并设置这些 D 盘目录。模板只代理 `/mys-panel/*`，其他路径返回 404。不要改成 `handle_path`，它会剥掉路径前缀，破坏验证码路由；不要开启包含完整验证码 URL 的访问日志。[Caddy handle 说明](https://caddyserver.com/docs/caddyfile/directives/handle)，[reverse_proxy 说明](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)。
+实际后台运行应使用现有服务器进程管理方式，并设置这些 D 盘目录。模板只代理 `/mys-panel/*` 和 `/mys-community/*`，其他路径返回 404。不要改成 `handle_path`，它会剥掉路径前缀，破坏验证码路由；不要开启包含完整验证码 URL 的访问日志。[Caddy handle 说明](https://caddyserver.com/docs/caddyfile/directives/handle)，[reverse_proxy 说明](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)。
+
+社区签到复用这个 HTTPS 验证入口。群友通常直接发送 `@机器人 社区签到`；仅在接口返回 1034 时，机器人给出配对码。群友在私聊发送 `社区验证 配对码`，亲自完成链接中的验证码，再回原群发送 `@机器人 社区签到`。验证码使用原群该成员自己的签到授权，不使用软件主账号或其他成员的授权；验证通过不会自动签到，验证授权在内存中保存最多 5 分钟、仅使用一次。尚未部署公网入口时，机器人提示群友在米游社 App 手动完成社区签到。
 
 4. 在软件“QQ群机器人 → 米游社群面板 · 公网验证”填写：
 

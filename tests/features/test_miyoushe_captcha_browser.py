@@ -1,14 +1,14 @@
 import json,unittest
 from unittest.mock import Mock
 import requests
-from genshin_assistant.features.panels.captcha_browser import CaptchaBrowser
+from genshin_assistant.common.captcha_browser import CaptchaBrowser
 from genshin_assistant.features.panels.showcase import PanelError
 from genshin_assistant.integrations.miyoushe import SignError
 
 class BrowserTests(unittest.TestCase):
     def setUp(self):
         self.client=Mock();self.client.record_cookie='fixture-private-cookie-never-in-browser';self.client.verification_start.return_value={'nonce':'fixture-native-nonce','config':{'version':3,'gt':'fixture-public-gt','challenge':'fixture-public-challenge','offline':False,'new_captcha':True}}
-        self.browser=CaptchaBrowser(self.client,'123456789');self.http=requests.Session();self.http.trust_env=False
+        self.browser=CaptchaBrowser(self.client,'123456789',error_types=(PanelError,SignError));self.http=requests.Session();self.http.trust_env=False
     def tearDown(self):self.browser.close();self.http.close()
     def post(self,**kwargs):
         return self.http.post(self.browser.url+'/result',headers={'Origin':self.browser.origin,'Content-Type':'application/json'},data=json.dumps({'geetest_challenge':'fixture-challenge','geetest_validate':'fixture-validate','geetest_seccode':'fixture-seccode'}),timeout=5,**kwargs)

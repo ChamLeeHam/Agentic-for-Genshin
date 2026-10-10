@@ -1,4 +1,4 @@
-"""Transient loopback page for a human to solve the actual record CAPTCHA.
+"""Transient loopback page for a human to solve an issuer's CAPTCHA.
 
 Only public widget configuration enters the browser; cookies and the issuer's
 verification request stay in Python. Stop/expiry closes the listener.
@@ -7,14 +7,14 @@ import json,secrets,threading,time
 from http.server import BaseHTTPRequestHandler
 from genshin_assistant.common.verification_http import BoundedHTTPServer
 from genshin_assistant.integrations.miyoushe import SignError
-from genshin_assistant.features.panels.showcase import PanelError
 
 class CaptchaBrowser:
-    def __init__(self,client,uid,guard=None,public_origin=None):
+    def __init__(self,client,uid,guard=None,public_origin=None,*,purpose='panel',error_types=(SignError,)):
+        if purpose not in ('panel','community'):raise ValueError('Unsupported verification purpose')
         self.client=client;self.uid=uid;self.guard=guard or (lambda:None)
         self.lock=threading.RLock();self.status='waiting';self.error='';self.code=None
         self.created=time.monotonic();self.stop=threading.Event();self.submitted=False
-        start=client.verification_start(uid);self.pending=client.pending;self.nonce=start['nonce'];self.route=('/mys-panel/' if public_origin else '/')+secrets.token_urlsafe(32)
+        start=client.verification_start(uid);self.pending=client.pending;self.nonce=start['nonce'];self.route=(('/mys-community/' if purpose=='community' else '/mys-panel/') if public_origin else '/')+secrets.token_urlsafe(32)
         config={**start['config'],'product':'bind','https':True,'lang':'zh-cn'}
         config.pop('version',None)
         config_json=json.dumps(config).replace('<','\\u003c')
@@ -36,6 +36,11 @@ catch(_){status.textContent='验证结果提交未确认，请返回软件查看
 });});}</script></html>''').replace('CONFIG',config_json).encode()
         if public_origin:
             self.html=self.html.replace('返回原神小助手查看角色获取结果'.encode(),'返回原来的 QQ 群，重新发送米游社面板查询指令'.encode()).replace('请返回原神小助手。'.encode(),'请回原群重新发送“更新米游社面板”或“米游社面板 角色名”。'.encode())
+        if purpose=='community':
+            self.html=self.html.replace('米游社角色查询'.encode(),'米游社社区签到'.encode())
+            self.html=self.html.replace('返回原神小助手查看角色获取结果'.encode(),'返回原神小助手，再点击“一键社区签到”'.encode())
+            self.html=self.html.replace('返回原来的 QQ 群，重新发送米游社面板查询指令'.encode(),'返回原来的 QQ 群，重新发送“社区签到”'.encode())
+            self.html=self.html.replace('请回原群重新发送“更新米游社面板”或“米游社面板 角色名”。'.encode(),'请回原群重新发送“社区签到”。'.encode())
         owner=self
         class Handler(BaseHTTPRequestHandler):
             def setup(self):
@@ -61,7 +66,7 @@ catch(_){status.textContent='验证结果提交未确认，请返回软件查看
                     owner.guard();proof=json.loads(self.rfile.read(length));owner.client.verification_finish({'uid':owner.uid,'nonce':owner.nonce,'proof':proof});owner.guard()
                     with owner.lock:owner.status='accepted'
                     result={'ok':True}
-                except (PanelError,SignError) as exc:
+                except error_types as exc:
                     with owner.lock:owner.status='failed';owner.error=str(exc);owner.code=getattr(exc,'code',None)
                     result={'ok':False,'message':owner.error}
                 except Exception:

@@ -14,7 +14,8 @@
     }
 }
 verify.example.com {
-    handle /mys-panel/* {
+    @verification path /mys-panel/* /mys-community/*
+    handle @verification {
         reverse_proxy 127.0.0.1:18731 {
             header_up X-Forwarded-Proto https
             header_up -Cookie

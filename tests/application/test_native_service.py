@@ -18,6 +18,59 @@ class NativeServiceTests(unittest.TestCase):
         self.book=self.root/'塔罗牌.xlsx';self.book.write_bytes((HERE/'assets/塔罗牌.xlsx').read_bytes())
         self.service=AssistantService(self.root/'数据',self.book)
     def tearDown(self):self.temp.cleanup()
+    def test_community_success_deduplicates_after_restart_but_not_next_day_or_other_account(self):
+        self.service.auth=Authorization('12345','fixture-cookie','fixture-stoken')
+        self.service.community_history.clock=lambda:'2026-10-11'
+        with patch('genshin_assistant.application.native_service.MiyousheClient') as factory:
+            factory.return_value.community_sign.return_value={'kind':'原神社区','target':'示例账号','status':'签到成功','detail':'确认'}
+            self.service.sign({'kind':'community'});self.service.sign({'kind':'community'})
+            factory.return_value.community_sign.assert_called_once()
+            self.assertEqual(self.service.last_results[-1]['status'],'今日已签到')
+            restored=AssistantService(self.service.data,self.book);restored.auth=self.service.auth;restored.community_history.clock=lambda:'2026-10-11'
+            restored.sign({'kind':'community'});self.assertEqual(factory.return_value.community_sign.call_count,1)
+            restored.auth=Authorization('67890','other-cookie','other-stoken');restored.sign({'kind':'community'})
+            self.assertEqual(factory.return_value.community_sign.call_count,2)
+            restored.auth=self.service.auth;restored.community_history.clock=lambda:'2026-10-12';restored.sign({'kind':'community'})
+            self.assertEqual(factory.return_value.community_sign.call_count,3)
+        saved=(self.service.data/'社区签到成功记录.json').read_text(encoding='utf-8')
+        for private in ('fixture-cookie','fixture-stoken','12345','67890'):self.assertNotIn(private,saved)
+    def test_community_failure_is_not_recorded_as_already_signed(self):
+        from genshin_assistant.integrations.miyoushe import SignError
+        self.service.auth=Authorization('12345','fixture-cookie','fixture-stoken')
+        with patch('genshin_assistant.application.native_service.MiyousheClient') as factory:
+            factory.return_value.community_sign.side_effect=SignError('需要验证码','需验证',1034)
+            self.service.sign({'kind':'community'});self.service.sign({'kind':'community'})
+            self.assertEqual(factory.return_value.community_sign.call_count,2)
+        self.assertFalse((self.service.data/'社区签到成功记录.json').exists())
+    def test_community_sign_retains_safe_error_metadata_without_retry(self):
+        from genshin_assistant.integrations.miyoushe import SignError
+        self.service.auth=Authorization('12345','fixture-cookie','fixture-stoken')
+        with patch('genshin_assistant.application.native_service.MiyousheClient') as factory:
+            factory.return_value.community_sign.side_effect=SignError('请完成社区验证码。','需验证',1034,'原神社区签到','api_code')
+            self.service.sign({'kind':'community'})
+            factory.return_value.community_sign.assert_called_once()
+        payload=json.loads((self.service.data/'米游社签到结果.json').read_text(encoding='utf-8'))
+        result=payload['results'][0]
+        self.assertEqual((result['code'],result['stage'],result['verification_reason']),(1034,'原神社区签到','api_code'))
+        self.assertIn('1034',result['detail']);self.assertIn('未完成',self.service.status)
+        for secret in ('fixture-cookie','fixture-stoken','12345'):
+            self.assertNotIn(secret,json.dumps(payload))
+        self.assertIsNotNone(self.service.auth)
+    def test_community_browser_acceptance_waits_for_explicit_sign_and_cancel_retires_it(self):
+        from genshin_assistant.integrations.miyoushe import SignError
+        self.service.auth=Authorization('12345','fixture-cookie','fixture-stoken')
+        with self.assertRaises(SignError):self.service.community_verify_start()
+        self.service.community_needs_verification=True
+        with patch('genshin_assistant.application.native_service.CaptchaBrowser') as factory,patch('genshin_assistant.application.native_service.MiyousheClient') as client:
+            client.return_value.auth=self.service.auth
+            browser=factory.return_value;browser.nonce='fixture-nonce';browser.url='http://127.0.0.1/fixture';browser.view.return_value={'status':'accepted'}
+            self.service.community_verify_start();client.return_value.community_sign.assert_not_called()
+            self.service.community_verifier.approved=('server-authorization',float('inf'))
+            self.service.community_verify_cancel({'nonce':'fixture-nonce','keep_accepted':True})
+            client.return_value.community_sign.assert_not_called()
+            self.assertEqual(self.service.community_verifier.take_headers(self.service.auth),{'x-rpc-challenge':'server-authorization'})
+            self.service.community_verifier.approved=('server-authorization',float('inf'))
+            self.service.community_verify_cancel();self.assertEqual(self.service.community_verifier.take_headers(self.service.auth),{})
     def test_qq_owned_panel_settings_rpc_defaults_off_persists_and_validates(self):
         initial=self.service.dispatch('bot_status',{})['panel_verification'];self.assertFalse(initial['enabled']);self.assertFalse(initial['running'])
         saved=self.service.dispatch('bot_panel_configure',{'origin':'https://verify.example.test','port':18731,'enabled':False})
