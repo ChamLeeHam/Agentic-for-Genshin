@@ -55,6 +55,7 @@ struct LocalError: LocalizedError {
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONPATH"] = root.appendingPathComponent("src").path
         environment["PYTHONUNBUFFERED"] = "1"
+        environment["GENSHIN_DATA_DIR"] = data.path
         environment["GENSHIN_CREDENTIAL_HELPER"] = Bundle.main.resourceURL!.appendingPathComponent("credential-helper").path
         child.environment = environment; child.currentDirectoryURL = root
         child.standardInput = stdin; child.standardOutput = stdout; child.standardError = stderr

@@ -100,7 +100,7 @@ struct HomePage: View {
             }
         }
         Card("本机设置") {
-            Text("授权与配置使用 macOS 登录钥匙串保护；账号数据保存在当前用户的 Application Support 目录。").foregroundStyle(.secondary)
+            Text("授权与配置使用本机文件密钥保存，不调用 macOS 钥匙串；账号数据保存在当前用户的 Application Support 目录。").foregroundStyle(.secondary)
             HStack {
                 Button("更新启动器背景") { model.perform("theme_refresh") { model.background = ($0 as? Object)?.text("image") ?? "" } }
                 Button("打开数据目录") { NSWorkspace.shared.open(model.backend.data) }

@@ -1,4 +1,4 @@
-"""Account-bound protection: Windows DPAPI or macOS Keychain with AES-GCM."""
+"""Windows DPAPI or macOS local file key with AES-GCM."""
 import ctypes
 import os
 import subprocess
@@ -7,7 +7,7 @@ from pathlib import Path
 from ctypes import wintypes
 
 def protected_bytes(data,decrypt=False):
-    """Protect authorization with the current platform’s account-bound store."""
+    """Protect authorization with the current platform’s local store."""
     if sys.platform == 'darwin':
         from genshin_assistant.common.paths import PROJECT_ROOT
         helper = Path(os.environ.get('GENSHIN_CREDENTIAL_HELPER',
@@ -17,7 +17,7 @@ def protected_bytes(data,decrypt=False):
         result = subprocess.run([str(helper), 'decrypt' if decrypt else 'encrypt'],
             input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
         if result.returncode:
-            raise OSError('无法使用 macOS 登录钥匙串加密或解密授权。')
+            raise OSError('本机授权文件无法读取或保存；旧版授权请重新登录或配置。')
         return result.stdout
     if sys.platform != 'win32':
         raise OSError('当前平台没有受支持的授权加密组件。')
