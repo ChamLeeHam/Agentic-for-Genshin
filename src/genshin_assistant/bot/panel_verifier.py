@@ -104,7 +104,7 @@ class PanelVerifier:
                 while len(self.completed)>32:self.completed.pop(next(iter(self.completed)))
             if status in ('accepted','failed','expired') or browser.stop.is_set() or now-entry['created']>300:
                 browser.close();self.sessions.pop(route,None)
-    def register(self,key,client,uid,guard):
+    def register(self,key,client,uid,guard,*,purpose='panel'):
         with self.lock:
             if not self.server:raise PanelError('公网米游社验证尚未部署，请管理员配置 HTTPS 地址并启动机器人后再试。')
             self.prune()
@@ -114,9 +114,10 @@ class PanelVerifier:
         browser=None
         try:
             guard()
-            from genshin_assistant.features.panels.captcha_browser import CaptchaBrowser
+            from genshin_assistant.common.captcha_browser import CaptchaBrowser
+            from genshin_assistant.integrations.miyoushe import SignError
             # Network challenge creation must not serialize all other members.
-            browser=CaptchaBrowser(client,uid,guard,self.config['origin']);guard()
+            browser=CaptchaBrowser(client,uid,guard,self.config['origin'],purpose=purpose,error_types=(PanelError,SignError));guard()
             with self.lock:
                 if not self.server or self.creating.get(key) is not reservation:raise PanelError('本次成员验证已取消，请重新查询。')
                 self.sessions[browser.route]={'browser':browser,'key':key,'guard':guard,'created':time.monotonic()}

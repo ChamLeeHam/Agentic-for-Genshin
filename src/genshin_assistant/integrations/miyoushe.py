@@ -25,8 +25,9 @@ ALLOWED_HOSTS={'api-takumi.mihoyo.com','bbs-api.miyoushe.com','passport-api.miho
 APP_VERSION='2.109.0'
 
 class SignError(RuntimeError):
-    def __init__(self,message,status='失败',code=None,stage=''):
+    def __init__(self,message,status='失败',code=None,stage='',verification_reason=''):
         super().__init__(message);self.status=status;self.code=code;self.stage=stage
+        self.verification_reason=verification_reason
 
 def ds(body=None,salt='t0qEgfub6cvueAPgR5m9aQWWVciEer7v'):
     stamp=str(int(time.time()))
@@ -36,7 +37,7 @@ def ds(body=None,salt='t0qEgfub6cvueAPgR5m9aQWWVciEer7v'):
         random=str(100001+secrets.randbelow(99999));payload=f'salt={salt}&t={stamp}&r={random}&b={body}&q='
     return stamp+','+random+','+hashlib.md5(payload.encode()).hexdigest()
 
-def checked(body):
+def checked(body,already_signed_codes=(-5003,)):
     if not isinstance(body,dict) or type(body.get('retcode')) is not int:
         raise SignError('服务返回内容无法确认，请稍后重新读取状态。','无法确认')
     data=body.get('data')
@@ -48,29 +49,32 @@ def checked(body):
         data.get('success')==1 or data.get('is_risk') is True or data.get('need_realperson') is True or
         (isinstance(data.get('realname_info'),dict) and data['realname_info'].get('required') is True) or
         data.get('challenge') or data.get('risk_code',0) not in (0,None)):
-        raise SignError('需要在米游社 App 完成验证后再操作。','需验证')
+        reason='api_code' if body['retcode'] in (1034,-3101,-3102) else next(
+            (key for key in ('challenge','is_risk','need_realperson','realname_info','risk_code','success') if data.get(key)), 'risk_flag')
+        raise SignError('需要在米游社 App 完成验证后再操作。','需验证',body['retcode'],verification_reason=reason)
     if body['retcode'] in (-100,-111,-10001,10001):
         raise SignError('登录授权已过期，请重新扫码。','登录过期')
-    if body['retcode']==-5003:return {'already_signed':True}
+    if body['retcode'] in already_signed_codes:return {'already_signed':True}
     if body['retcode']!=0:raise SignError(f'服务未完成请求（代码 {body["retcode"]}），请在米游社查看。')
     if not isinstance(data,dict):raise SignError('服务返回数据无法确认。','无法确认')
     return data
 
 def request(session,method,url,**kwargs):
     stage=kwargs.pop('_stage','')
+    already_signed_codes=kwargs.pop('_already_signed_codes',(-5003,))
     parsed=urlparse(url)
     if parsed.scheme!='https' or parsed.hostname not in ALLOWED_HOSTS or parsed.username or parsed.port not in (None,443):
         raise SignError('接口地址不受支持，已停止请求。')
     try:response=session.request(method,url,timeout=(8,20),allow_redirects=False,**kwargs)
     except Exception:raise SignError('网络请求未确认。请先读取状态，避免重复提交。','无法确认',stage=stage) from None
     if response.status_code==429:raise SignError('请求过于频繁，请稍后在米游社查看。','稍后再试')
-    if response.status_code in (401,403):raise SignError('需要重新登录或在米游社完成验证。','需验证')
+    if response.status_code in (401,403):raise SignError('需要重新登录或在米游社完成验证。','需验证',response.status_code,stage,'http_auth')
     if response.status_code!=200:raise SignError(f'服务暂时不可用（HTTP {response.status_code}）。')
     try:body=response.json()
     except Exception:raise SignError('服务返回内容无法解析。','无法确认') from None
     if getattr(response,'headers',{}).get('x-rpc-aigis'):
-        raise SignError('账号登录需要人工验证，请在米游社 App 或官方账号页完成。','需验证',body.get('retcode') if isinstance(body,dict) else None,stage)
-    try:return checked(body)
+        raise SignError('账号登录需要人工验证，请在米游社 App 或官方账号页完成。','需验证',body.get('retcode') if isinstance(body,dict) else None,stage,'account_verification')
+    try:return checked(body,already_signed_codes)
     except SignError as exc:
         exc.stage=stage or exc.stage
         if exc.code is None and isinstance(body,dict):exc.code=body.get('retcode')
@@ -224,10 +228,21 @@ class MiyousheClient:
             if status in ('需验证','登录过期','无法确认','已提交，待确认'):break
         return results
 
-    def community_sign(self):
+    def community_sign(self,verification_headers=None):
         body=json.dumps({'gids':'2'},separators=(',',':'))
-        data=request(self.session,'POST',BBS+'/apihub/app/api/signIn',headers=self.headers(community=True,body=body),data=body)
+        headers=self.headers(community=True,body=body)
+        if verification_headers:
+            if set(verification_headers)!={'x-rpc-challenge'} or not isinstance(verification_headers['x-rpc-challenge'],str) or not re.fullmatch(r'[A-Za-z0-9_|=.-]{1,4096}',verification_headers['x-rpc-challenge']):
+                raise SignError('社区签到验证授权无效，请重新验证。','需验证')
+            headers.update(verification_headers)
+        try:
+            data=request(self.session,'POST',BBS+'/apihub/app/api/signIn',headers=headers,data=body,_stage='原神社区签到',_already_signed_codes=(-5003,1008))
+        except SignError as exc:
+            if exc.status=='需验证' and exc.code==1034 and exc.verification_reason=='api_code':
+                raise SignError('本次社区签到要求人工验证码，请完成社区签到验证后再试。','需验证',1034,'原神社区签到','api_code') from None
+            raise
         status='今日已签到' if data.get('already_signed') or data.get('is_signed') is True or data.get('is_sign') is True else '签到成功'
         detail='原神社区接口已确认；米游币按平台规则发放。'
-        if type(data.get('points')) is int:detail=f'接口返回本次米游币：{data["points"]}。'
+        if status=='今日已签到':detail='服务器确认今日已签到。'
+        elif type(data.get('points')) is int:detail=f'接口返回本次米游币：{data["points"]}。'
         return {'kind':'原神社区','target':'米游社账号 '+self.auth.account_id,'status':status,'detail':detail}
