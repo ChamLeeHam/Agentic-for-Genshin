@@ -1,8 +1,8 @@
-"""Local stdin/stdout service for the WinUI frontend.
+"""Local stdin/stdout service shared by WinUI and macOS SwiftUI frontends.
 
 A transient loopback listener serves human CAPTCHA pages without credentials.
 
-Credentials stay in this process and in the existing DPAPI-protected store.
+Credentials stay in this process and in the platform-protected local store.
 Only public account display fields are included in replies.
 """
 from pathlib import Path
@@ -662,6 +662,9 @@ class AssistantService:
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--data-dir',required=True);parser.add_argument('--workbook')
     args=parser.parse_args();output=sys.stdout
+    if sys.platform == "darwin":
+        import os
+        os.environ["GENSHIN_DATA_DIR"] = str(Path(args.data_dir).resolve())
     if hasattr(output,'reconfigure'):output.reconfigure(encoding='utf-8')
     if hasattr(sys.stdin,'reconfigure'):sys.stdin.reconfigure(encoding='utf-8')
     def send(body):output.write(json.dumps(body,ensure_ascii=False,default=str)+'\n');output.flush()

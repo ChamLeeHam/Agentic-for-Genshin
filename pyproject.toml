@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "genshin-assistant"
 version = "1.0.0"
-description = "Windows desktop and QQ bot backend for Genshin Assistant"
+description = "Windows/macOS desktop and QQ bot backend for Genshin Assistant"
 requires-python = ">=3.12"
 dynamic = ["dependencies"]
 

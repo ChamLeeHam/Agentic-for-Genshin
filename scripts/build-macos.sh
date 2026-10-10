@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euo pipefail
+repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$repo_dir"
+output_dir="${GENSHIN_BUILD_DIR:-$repo_dir/build-macos}"
+mkdir -p "$output_dir/module-cache"
+app_dir="$output_dir/原神小助手.app"
+mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
+swiftc -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -O -module-cache-path "$output_dir/module-cache" \
+  macos_ui/Sources/CredentialHelper.swift -o "$output_dir/credential-helper"
+codesign --force --sign - --identifier com.genshin-assistant.credentials "$output_dir/credential-helper"
+cp "$output_dir/credential-helper" "$app_dir/Contents/Resources/credential-helper"
+swiftc -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -O -parse-as-library -module-cache-path "$output_dir/module-cache" \
+  macos_ui/Sources/App.swift macos_ui/Sources/Backend.swift macos_ui/Sources/ContentView.swift \
+  macos_ui/Sources/RecordsPages.swift macos_ui/Sources/CardsPages.swift macos_ui/Sources/ServicePages.swift macos_ui/Sources/Verification.swift \
+  -o "$app_dir/Contents/MacOS/GenshinAssistant"
+cp packaging/macos/Info.plist "$app_dir/Contents/Info.plist"
+printf '%s' "$repo_dir" > "$app_dir/Contents/Resources/project-path.txt"
+if [[ "${1:-}" == "--bundle" ]]; then
+  export PYINSTALLER_CONFIG_DIR="$output_dir/pyinstaller-cache"
+  "$repo_dir/.venv/bin/python" -m PyInstaller --noconfirm \
+    --workpath "$output_dir/pyinstaller-work" --distpath "$output_dir/frozen" \
+    "$repo_dir/packaging/macos/service.spec"
+  mkdir -p "$app_dir/Contents/Resources/backend"
+  cp -R "$output_dir/frozen/assistant_service/." "$app_dir/Contents/Resources/backend/"
+fi
+icon_dir="$output_dir/AppIcon.iconset"
+mkdir -p "$icon_dir"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$repo_dir/native_ui/Assets/app-logo.png" --out "$icon_dir/icon_${size}x${size}.png" >/dev/null
+  double_size=$((size * 2))
+  sips -z "$double_size" "$double_size" "$repo_dir/native_ui/Assets/app-logo.png" --out "$icon_dir/icon_${size}x${size}@2x.png" >/dev/null
+done
+"${GENSHIN_PYTHON:-$repo_dir/.venv/bin/python}" "$repo_dir/scripts/create-macos-icon.py" "$icon_dir" "$app_dir/Contents/Resources/AppIcon.icns"
+# Keep the helper bundle identifier consistent in local builds.
+codesign --force --sign - --identifier com.genshin-assistant.credentials "$app_dir/Contents/Resources/credential-helper"
+codesign --force --sign - --deep --identifier com.genshin-assistant.macos "$app_dir"
+printf 'Built: %s\n' "$app_dir"

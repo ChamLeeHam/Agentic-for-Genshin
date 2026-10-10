@@ -1,7 +1,7 @@
 """Render AI Markdown locally, without loading anything named in the reply.
 
 The public interface is wants_image(str), plain_reply(str), render_reply(str).
-Only Pillow and fixed Windows system font files are used. Reply content lives
+Only Pillow and fixed platform system font files are used. Reply content lives
 only in the call's memory; returned images contain no source-text metadata.
 """
 from __future__ import annotations
@@ -329,12 +329,10 @@ def _font(size: int, style: str = 'normal'):
         cache.move_to_end(key)
         return cache[key]
     # Fixed font names only; never form a path from reply content.
-    font_root = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts')
-    names = ('consola.ttf', 'msyh.ttc') if style == 'code' else (
-        ('msyhbd.ttc', 'msyh.ttc') if style == 'bold' else ('msyh.ttc', 'msyhl.ttc'))
-    for name in names:
+    from genshin_assistant.common.fonts import font_paths
+    for path in font_paths(style):
         try:
-            font = ImageFont.truetype(os.path.join(font_root, name), size)
+            font = ImageFont.truetype(str(path), size)
         except OSError:
             continue
         cache[key] = font
@@ -342,7 +340,7 @@ def _font(size: int, style: str = 'normal'):
             cache.popitem(last=False)
         return font
     # A missing Chinese font must not silently produce unreadable square glyphs.
-    raise OSError('缺少 Windows 微软雅黑字体，无法生成中文阅读图片')
+    raise OSError('缺少可用的系统中文字体，无法生成中文阅读图片')
 
 
 def _clusters(text: str):

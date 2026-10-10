@@ -1,9 +1,26 @@
-"""Windows-account-bound credential protection, independent of UI."""
+"""Windows DPAPI or macOS local file key with AES-GCM."""
 import ctypes
+import os
+import subprocess
+import sys
+from pathlib import Path
 from ctypes import wintypes
 
 def protected_bytes(data,decrypt=False):
-    """Windows DPAPI binds the saved authorization to this Windows account."""
+    """Protect authorization with the current platform’s local store."""
+    if sys.platform == 'darwin':
+        from genshin_assistant.common.paths import PROJECT_ROOT
+        helper = Path(os.environ.get('GENSHIN_CREDENTIAL_HELPER',
+            str(PROJECT_ROOT / 'build-macos' / 'credential-helper')))
+        if not helper.is_file():
+            raise OSError('macOS 加密组件未安装，请运行 scripts/build-macos.sh。')
+        result = subprocess.run([str(helper), 'decrypt' if decrypt else 'encrypt'],
+            input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        if result.returncode:
+            raise OSError('本机授权文件无法读取或保存；旧版授权请重新登录或配置。')
+        return result.stdout
+    if sys.platform != 'win32':
+        raise OSError('当前平台没有受支持的授权加密组件。')
     class Blob(ctypes.Structure):
         _fields_=[('size',wintypes.DWORD),('data',ctypes.POINTER(ctypes.c_ubyte))]
     raw=ctypes.create_string_buffer(data);source=Blob(len(data),ctypes.cast(raw,ctypes.POINTER(ctypes.c_ubyte)));result=Blob()

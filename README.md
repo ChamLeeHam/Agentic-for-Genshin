@@ -5,6 +5,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Platform-Windows_10%2F11_x64-0078D4?style=flat-square" alt="平台：Windows 10/11 x64" />
+    <img src="https://img.shields.io/badge/macOS-14%2B_Apple_Silicon-333333?style=flat-square" alt="macOS：14 及以上 Apple Silicon" />
     <img src="https://img.shields.io/badge/UI-WinUI_3-5C2D91?style=flat-square" alt="界面：WinUI 3" />
     <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square" alt="Python 3.12" />
     <img src="https://img.shields.io/badge/.NET-8-512BD4?style=flat-square" alt=".NET 8" />
@@ -20,7 +21,7 @@
   </p>
 </div>
 
-原神小助手把米游社签到、抽卡记录、角色面板、战绩图片、月谕圣牌管理、群机器人和 AI 对话放在同一个 Windows 应用里。
+原神小助手把米游社签到、抽卡记录、角色面板、战绩图片、月谕圣牌管理、群机器人和 AI 对话放在同一个桌面应用里。Windows 版使用 WinUI 3，macOS 本地开发版使用 SwiftUI，共用 Python 业务后端。
 
 项目从月谕圣牌识别起步，逐步扩展为桌面与群聊共用的工具。作者 **Ricardo.CHEN**；如果它对你有帮助，欢迎 Star、反馈问题或参与改进。
 
@@ -33,15 +34,17 @@
 - **角色面板与圣遗物评分**：查询公开展柜，或通过米游社授权获取本人全部已拥有角色；展示等级、命座、天赋、装备武器、圣遗物、有效词条与参考评分，生成可分享的图片。
 - **战绩图片**：读取幽境危战和幻想真境剧诗，查看成绩、阵容与本期/上期记录，并保存图片。
 - **月谕圣牌管理**：识别截图里的数量与 UID，核对后更新 Excel 或腾讯文档，保留已有公式与格式。
-- **游戏启动与插件**：独立启动程序与随包开源插件，提供 21 项设置，包含帧率、渲染精度、视角、反角色虚化等独立开关，支持预设与配置备份。
+- **游戏启动与插件（Windows）**：独立启动程序与随包开源插件，提供 21 项设置，包含帧率、渲染精度、视角、反角色虚化等独立开关，支持预设与配置备份。
 - **QQ 群机器人**：支持签到、抽卡、角色面板、战绩、识图与 AI 指令；按群和成员隔离账号与会话，并行处理不同成员的请求，回复 `@` 原发起人。
 - **AI 助手与群看图**：自行填写 API Key、Base URL、Model，支持多轮聊天、模型列表、图片输入和长回复阅读图片；看图需使用支持图片输入的模型。
 - **联网与多 Agent**：可选 Tavily 或 Brave 搜索 API、B站账号与直播查询；支持意图识别、资料整理和模板排版，未配置模板模型时使用本地程序排版。
-- **界面与维护**：WinUI 3、系统主题、启动器主题背景；业务、Agent 工具、测试、构建与文档按目录分类，便于后续扩充。
+- **界面与维护**：Windows WinUI 3 与 macOS SwiftUI、系统主题、启动器主题背景；业务、Agent 工具、测试、构建与文档按目录分类，便于后续扩充。
 
 详细操作与群指令见[功能使用指南](docs/功能使用指南.md)。
 
 ## 如何使用
+
+以下安装步骤针对 Windows。macOS 本地开发版可打开 `build-macos/原神小助手.app`；构建方式、数据位置与平台差异见 [macOS 使用与开发](docs/macOS使用与开发.md)。
 
 1. **安装并打开**：运行维护者提供的用户安装包，选择安装目录。有 D 盘时默认安装到 D 盘；从开始菜单或桌面的“原神小助手（用户版）”打开。使用便携包时完整解压，保留所有文件。
 2. **登录自己的账号**：点击右上角头像 → **扫码登录**，用米游社 App 确认；涉及查询验证码时，由本人按提示完成。
@@ -135,7 +138,7 @@ src/genshin_assistant/
 └─ common/         资源路径、加密、并发与验证 HTTP 服务
 ```
 
-WinUI 按 `Features / Services / Models / Shell` 分类；`tests/`、`scripts/`、`packaging/`、`deploy/` 与 `docs/` 分别管理测试、开发脚本、打包输入、部署模板和文档。
+WinUI 按 `Features / Services / Models / Shell` 分类，macOS 原生前端在 `macos_ui/Sources/`；`tests/`、`scripts/`、`packaging/`、`deploy/` 与 `docs/` 分别管理测试、开发脚本、打包输入、部署模板和文档。
 
 新增 Agent 工具，在 `tools/` 定义参数与工厂，将平台接口放入 `providers/`，再在 `catalog.py` 显式注册。标准 Agent 取得本次允许的工具；多 Agent 的专用意图或固定流程仍需接入对应路由。
 
