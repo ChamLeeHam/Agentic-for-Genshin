@@ -181,7 +181,7 @@ WinUI 按 `Features / Services / Models / Shell` 分类；`tests/`、`scripts/`�
     <td align="center">
       <a href="https://github.com/peterpei666">
         <img src="docs/images/authors/peterpei666-circle.svg" width="80" height="80" alt="peterpei666 的圆形 GitHub 头像" /><br />
-        <b>Pei Teer</b><br />
+        <b>Peter</b><br />
         <sub>@peterpei666</sub>
       </a>
     </td>
