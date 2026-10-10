@@ -422,6 +422,7 @@ class AssistantService:
     def faq(self,p=None):return [{'section':title,'items':[{'question':q,'answer':a} for q,a in items]} for title,items in QUESTIONS]
     def bot_status(self,p=None):return self.bot.snapshot()
     def bot_configure(self,p):return self.bot.configure(p)
+    def bot_panel_configure(self,p):return self.bot.panel_configure(p)
     def bot_start(self,p=None):return self.bot.start()
     def bot_stop(self,p=None):return self.bot.stop()
     def bot_group(self,p):return self.bot.allow_group(p)
@@ -574,6 +575,7 @@ class AssistantService:
     def dispatch(self,method,params):
         allowed=('state','logout','profile_refresh','roles_refresh','qr_start','qr_query','qr_commit','qr_cancel','sign','theme_refresh','open_book','context','image_add','image_remove','image_start','recognize','row_edit','row_toggle','save_local','header_targets','header_add','test_recognize','highlight','qq_connect','qq_load','qq_forget','online_preview','online_save','recheck','total_formula','gacha_view','gacha_fetch','gacha_import','gacha_export','faq')
         allowed+=('bot_status','bot_configure','bot_start','bot_stop','bot_group','bot_forget')
+        allowed+=('bot_panel_configure',)
         allowed+=('battle_view','battle_fetch','battle_export')
         allowed+=('battle_verify_start','battle_verify_finish','battle_verify_cancel')
         allowed+=('panel_view','panel_fetch','panel_render','panel_export','panel_metadata_refresh','panel_weights_view','panel_weights_save')

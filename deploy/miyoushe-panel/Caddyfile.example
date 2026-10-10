@@ -1,0 +1,15 @@
+# Replace this domain, and use the same port as the bot verification settings.
+# Keep Caddy and the bot on the same Windows host. No access log is enabled:
+# temporary verification routes are bearer links and should not be logged.
+verify.example.com {
+    handle /mys-panel/* {
+        reverse_proxy 127.0.0.1:18731 {
+            header_up X-Forwarded-Proto https
+            header_up -Cookie
+            header_up -Authorization
+        }
+    }
+    handle {
+        respond "Not found" 404
+    }
+}

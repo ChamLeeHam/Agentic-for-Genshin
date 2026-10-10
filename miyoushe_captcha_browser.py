@@ -9,11 +9,11 @@ from miyoushe import SignError
 from character_panel import PanelError
 
 class CaptchaBrowser:
-    def __init__(self,client,uid,guard=None):
+    def __init__(self,client,uid,guard=None,public_origin=None):
         self.client=client;self.uid=uid;self.guard=guard or (lambda:None)
         self.lock=threading.RLock();self.status='waiting';self.error='';self.code=None
         self.created=time.monotonic();self.stop=threading.Event();self.submitted=False
-        start=client.verification_start(uid);self.nonce=start['nonce'];self.route='/'+secrets.token_urlsafe(32)
+        start=client.verification_start(uid);self.nonce=start['nonce'];self.route=('/mys-panel/' if public_origin else '/')+secrets.token_urlsafe(32)
         config={**start['config'],'product':'bind','https':True,'lang':'zh-cn'}
         config.pop('version',None)
         config_json=json.dumps(config).replace('<','\\u003c')
@@ -33,6 +33,8 @@ submitted=true;status.textContent='正在等待米游社接受验证……';
 try{const r=await fetch(location.pathname+'/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(proof)});const d=await r.json();status.textContent=d.ok?'米游社已接受验证，请返回原神小助手。':d.message;}
 catch(_){status.textContent='验证结果提交未确认，请返回软件查看提示。'}
 });});}</script></html>''').replace('CONFIG',config_json).encode()
+        if public_origin:
+            self.html=self.html.replace('返回原神小助手查看角色获取结果'.encode(),'返回原来的 QQ 群，重新发送米游社面板查询指令'.encode()).replace('请返回原神小助手。'.encode(),'请回原群重新发送“更新米游社面板”或“米游社面板 角色名”。'.encode())
         owner=self
         class Handler(BaseHTTPRequestHandler):
             def setup(self):
@@ -46,7 +48,7 @@ catch(_){status.textContent='验证结果提交未确认，请返回软件查看
                 if self.path!=owner.route or self.headers.get('Host')!=owner.host or owner.stop.is_set():self.respond(404,b'{}');return
                 self.respond(200,owner.html,'text/html; charset=utf-8')
             def do_POST(self):
-                if self.path!=owner.route+'/result' or self.headers.get('Host')!=owner.host or self.headers.get('Origin')!=owner.origin or self.headers.get('Content-Type','').split(';')[0]!='application/json':self.respond(403,b'{}');return
+                if self.path!=owner.route+'/result' or self.headers.get('Host')!=owner.host or self.headers.get('Origin')!=owner.expected_origin or self.headers.get('Content-Type','').split(';')[0]!='application/json':self.respond(403,b'{}');return
                 if self.headers.get('Transfer-Encoding'):self.respond(400,b'{}');return
                 try:length=int(self.headers.get('Content-Length','0'))
                 except ValueError:length=0
@@ -66,7 +68,7 @@ catch(_){status.textContent='验证结果提交未确认，请返回软件查看
                     result={'ok':False,'message':owner.error}
                 self.respond(200,json.dumps(result,ensure_ascii=False).encode())
         self.server=ThreadingHTTPServer(('127.0.0.1',0),Handler);self.server.daemon_threads=True
-        self.host='127.0.0.1:'+str(self.server.server_port);self.origin='http://'+self.host;self.url=self.origin+self.route
+        self.host='127.0.0.1:'+str(self.server.server_port);self.origin='http://'+self.host;self.expected_origin=public_origin or self.origin;self.url=self.expected_origin+self.route
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
         self.watcher=threading.Thread(target=self.watch,daemon=True);self.watcher.start()
     def watch(self):

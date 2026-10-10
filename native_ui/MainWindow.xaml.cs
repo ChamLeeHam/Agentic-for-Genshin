@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
             await RefreshTheme(!args.Contains("--offline-preview"));
             if(args.Contains("--open-gacha"))await LoadWishes();
             if(args.Contains("--open-bot")){Navigate("bot");await LoadBot();}
+            if(args.Contains("--bot-panel-ui-probe")&&args.Contains("--offline-preview")){await ProbeBotPanelUI(args[Array.IndexOf(args,"--bot-panel-ui-probe")+1]);Close();return;}
             if(args.Contains("--open-battles")){Navigate("battles");await LoadBattle();}
             if(args.Contains("--open-panel")){Navigate("panel");await LoadPanel();}
             if(args.Contains("--panel-ui-probe")&&args.Contains("--offline-preview")){await ProbeOwnedPanelUI(args[Array.IndexOf(args,"--panel-ui-probe")+1]);Close();return;}
