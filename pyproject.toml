@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "genshin-assistant"
+version = "1.0.0"
+description = "Windows desktop and QQ bot backend for Genshin Assistant"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[project.scripts]
+genshin-assistant-service = "genshin_assistant.application.native_service:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["genshin_assistant*"]
+namespaces = false
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.data-files]
+"share/genshin-assistant/assets" = ["assets/*.json", "assets/*.txt", "assets/*.xlsx", "assets/*.png", "assets/*.jpg", "assets/*.ico"]
+"share/genshin-assistant/assets/panel-portraits" = ["assets/panel-portraits/*.webp"]

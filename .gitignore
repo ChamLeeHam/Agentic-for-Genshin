@@ -221,6 +221,7 @@ __marimo__/
 
 # 原神小助手：个人授权、运行配置与缓存
 /数据/
+/用户数据/
 /成员授权/
 /验证浏览器/
 /runtime.json
@@ -246,5 +247,5 @@ __marimo__/
 *.zip
 
 # These files are source build inputs, not generated output.
-!/assistant_service.spec
+!/packaging/assistant_service.spec
 !/native_ui/app.manifest

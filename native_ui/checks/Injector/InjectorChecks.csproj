@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows10.0.19041.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PlatformTarget>x64</PlatformTarget></PropertyGroup>
+ <ItemGroup><Compile Include="../../Services/GameProcess.cs" Link="GameProcess.cs"/><Compile Include="../../Services/NativeClient.cs" Link="NativeClient.cs"/><Compile Include="../../../native_injector/WindowsTrust.cs" Link="WindowsTrust.cs"/><Compile Include="../../../native_injector/InjectionRequest.cs" Link="InjectionRequest.cs"/><Compile Include="../../../native_injector/InjectorEngine.cs" Link="InjectorEngine.cs"/></ItemGroup>
+ <ItemGroup><Compile Include="../../Services/RuntimePaths.cs" Link="RuntimePaths.cs"/></ItemGroup>
+ </Project>

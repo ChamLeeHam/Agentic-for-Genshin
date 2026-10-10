@@ -30,16 +30,17 @@ flowchart TD
 
 | 模块 | 职责 |
 | --- | --- |
-| `agent_context.py` | 可信来源、所有者哈希、会话身份、群回复期限和错误类型 |
-| `agent_harness.py` | 预算、运行上下文、生命周期、只读工具注册、中间件和上下文治理 |
-| `llm_agent.py` | `HarnessAgent` 装配图与搜索工具；保留 `AgentRunner` 兼容入口 |
-| `agent_pipeline.py` | 外层 LangGraph 的意图分流、联网搜索、资料整理与模板布局计划 |
-| `agent_articles.py` | 常见攻略页的有限公开正文读取、文字解析与内存缓存 |
-| `bilibili_accounts.py` | 匿名 B站账号/直播读取、来源核对与按成员/会话绑定的公开 UID |
-| `llm_api.py` | 模型配置、DPAPI、两路模型并发、有界 HTTP、配置代次与取消 |
-| `ai_sessions.py` | 每群每成员的内存会话、完整问答对、失败不提交 |
-| `qq_bot.py` / `bot_concurrency.py` | 原业务路由、可信身份、普通请求 FIFO、取消控制队列 |
-| `native_service.py` / `MainWindow.Ai.cs` | 桌面会话标识、运行摘要读取 RPC |
+| `src/genshin_assistant/ai/context.py` | 可信来源、所有者哈希、会话身份、群回复期限和错误类型 |
+| `src/genshin_assistant/ai/harness.py` | 预算、运行上下文、生命周期、只读工具执行检查、中间件和上下文治理 |
+| `src/genshin_assistant/tools/` | 工具参数与工厂、显式目录、只读注册和每次请求的工具上下文；HTTP 实现在 `providers/` |
+| `src/genshin_assistant/ai/agent.py` | `HarnessAgent` 装配图与搜索工具；保留 `AgentRunner` 兼容入口 |
+| `src/genshin_assistant/ai/pipeline.py` | 外层 LangGraph 的意图分流、联网搜索、资料整理与模板布局计划 |
+| `src/genshin_assistant/tools/providers/articles.py` | 常见攻略页的有限公开正文读取、文字解析与内存缓存 |
+| `src/genshin_assistant/tools/providers/bilibili.py` | 匿名 B站账号/直播读取、来源核对与按成员/会话绑定的公开 UID |
+| `src/genshin_assistant/ai/client.py` | 模型配置、DPAPI、两路模型并发、有界 HTTP、配置代次与取消 |
+| `src/genshin_assistant/ai/sessions.py` | 每群每成员的内存会话、完整问答对、失败不提交 |
+| `src/genshin_assistant/bot/qq_bot.py` / `src/genshin_assistant/common/concurrency.py` | 原业务路由、可信身份、普通请求 FIFO、取消控制队列 |
+| `src/genshin_assistant/application/native_service.py` / `native_ui/Features/Ai/MainWindow.Ai.cs` | 桌面会话标识、运行摘要读取 RPC |
 
 ## 运行政策
 
@@ -96,7 +97,7 @@ clarify 只接受没有上下文、没有图片的纯代词或空泛追问。即
 
 LangSmith 外部 tracing 继续显式关闭，包括继承相关环境变量的情况。会话正文只驻留内存；取消或失败不提交，不污染其他成员。
 
-`test_agent_harness.py` 使用真实编译图和模拟接口，覆盖跨用户取消、配置失效、完整工具链裁剪、预算、重复调用、权限、用量、日志脱敏和写入失败。与原搜索、多模态、群会话、排版和队列测试共同回归。
+`tests/ai/test_agent_harness.py` 使用真实编译图和模拟接口，覆盖跨用户取消、配置失效、完整工具链裁剪、预算、重复调用、权限、用量、日志脱敏和写入失败。与原搜索、多模态、群会话、排版和队列测试共同回归。
 
 ## 后续边界
 
