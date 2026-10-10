@@ -4,7 +4,8 @@ The trusted local TLS reverse proxy forwards Host and X-Forwarded-Proto. This
 gateway exposes only widget pages/results, never cached character data or auth.
 """
 import json,re,threading,time
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from verification_http import BoundedHTTPServer
 from urllib.parse import urlsplit
 import requests
 from character_panel import PanelError
@@ -24,7 +25,7 @@ def public_origin(value):
 
 class PanelVerifier:
     def __init__(self,data):
-        self.path=data/'公网面板验证.json';self.lock=threading.RLock();self.sessions={};self.creating={};self.server=None;self.thread=None
+        self.path=data/'公网面板验证.json';self.lock=threading.RLock();self.sessions={};self.completed={};self.creating={};self.server=None;self.thread=None
         self.config={'origin':'','port':18731,'enabled':False};self.slots=threading.BoundedSemaphore(8)
         try:
             if self.path.stat().st_size<4096:self.config=self.validated(json.loads(self.path.read_text('utf-8')))
@@ -40,7 +41,10 @@ class PanelVerifier:
     def configure(self,p):
         if self.server:raise PanelError('请先停止机器人，再修改公网验证配置。')
         self.config=self.validated(p);atomic_json(self.path,self.config);return self.snapshot()
-    def snapshot(self):return {**self.config,'running':self.server is not None,'pending':len(self.sessions)}
+    def snapshot(self):
+        with self.lock:
+            self.prune()
+            return {**self.config,'running':self.server is not None,'pending':len(self.sessions)}
     def start(self):
         if not self.config['enabled'] or self.server:return
         owner=self
@@ -58,10 +62,14 @@ class PanelVerifier:
                 path=self.path[:-7] if post and self.path.endswith('/result') else self.path
                 if '?' in self.path or '#' in self.path or post and not self.path.endswith('/result'):self.response(404);return
                 with owner.lock:
-                    owner.prune();entry=owner.sessions.get(path)
+                    owner.prune();entry=owner.sessions.get(path);completed=owner.completed.get(path)
+                if post and (self.headers.get('Origin')!=owner.config['origin'] or self.headers.get('Content-Type','').split(';')[0]!='application/json' or self.headers.get('Transfer-Encoding')):self.response(403);return
+                if completed:
+                    try:completed['guard']()
+                    except Exception:self.response(410);return
+                    self.response(409 if post else 200,json.dumps(completed['result'],ensure_ascii=False).encode());return
                 if not entry:self.response(404);return
                 browser=entry['browser']
-                if post and (self.headers.get('Origin')!=owner.config['origin'] or self.headers.get('Content-Type','').split(';')[0]!='application/json' or self.headers.get('Transfer-Encoding')):self.response(403);return
                 try:length=int(self.headers.get('Content-Length','0')) if post else 0
                 except ValueError:length=0
                 if post and not 0<length<=8192:self.response(413);return
@@ -75,14 +83,27 @@ class PanelVerifier:
                         result=session.request('POST' if post else 'GET',browser.origin+self.path,headers=headers,data=content,timeout=(2,35),allow_redirects=False)
                     self.response(result.status_code,result.content,result.headers.get('Content-Type','application/json'))
                 except Exception:self.response(410)
-                finally:owner.slots.release()
-        try:self.server=ThreadingHTTPServer(('127.0.0.1',self.config['port']),Handler);self.server.daemon_threads=True
+                finally:
+                    owner.slots.release()
+                    if post:
+                        with owner.lock:owner.prune()
+        try:self.server=BoundedHTTPServer(('127.0.0.1',self.config['port']),Handler)
         except OSError:raise PanelError('本机公网验证端口不可用，请检查端口占用后重新启动机器人。') from None
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True,name='QQ panel verification');self.thread.start()
     def prune(self):
+        now=time.monotonic()
+        for route,entry in list(self.completed.items()):
+            if now-entry['created']>60:self.completed.pop(route,None)
         for route,entry in list(self.sessions.items()):
-            if entry['browser'].stop.is_set() or time.monotonic()-entry['created']>300:
-                entry['browser'].close();self.sessions.pop(route,None)
+            browser=entry['browser']
+            with browser.lock:
+                status=browser.status;error=browser.error
+            if status in ('accepted','failed'):
+                self.completed[route]={'key':entry['key'],'guard':entry['guard'],'created':now,
+                                       'result':{'ok':status=='accepted','status':status,'message':error}}
+                while len(self.completed)>32:self.completed.pop(next(iter(self.completed)))
+            if status in ('accepted','failed','expired') or browser.stop.is_set() or now-entry['created']>300:
+                browser.close();self.sessions.pop(route,None)
     def register(self,key,client,uid,guard):
         with self.lock:
             if not self.server:raise PanelError('公网米游社验证尚未部署，请管理员配置 HTTPS 地址并启动机器人后再试。')
@@ -109,10 +130,12 @@ class PanelVerifier:
     def cancel(self,key):
         with self.lock:
             self.creating.pop(key,None)
+            for route,entry in list(self.completed.items()):
+                if entry['key']==key:self.completed.pop(route,None)
             for route,entry in list(self.sessions.items()):
                 if entry['key']==key:entry['browser'].close();self.sessions.pop(route,None)
     def close(self):
         with self.lock:
             for entry in self.sessions.values():entry['browser'].close()
-            self.sessions.clear();self.creating.clear();server=self.server;self.server=None
+            self.sessions.clear();self.completed.clear();self.creating.clear();server=self.server;self.server=None
         if server:server.shutdown();server.server_close()

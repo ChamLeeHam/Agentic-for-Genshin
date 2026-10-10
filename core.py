@@ -76,17 +76,43 @@ def validate_header_change(layout,name,column,reader,max_column=16384):
     if not target:raise ValueError('所选列已不是空列，请重新读取表格后再添加。')
     return name,target
 
+MAX_WORKBOOK_BYTES = 32 * 1024**2
+MAX_WORKBOOK_ENTRIES = 2048
+MAX_WORKBOOK_PART_BYTES = 16 * 1024**2
+MAX_WORKBOOK_EXPANDED_BYTES = 64 * 1024**2
+MAX_WORKBOOK_COMPRESSION_RATIO = 200
+
+
 class WorkbookFile:
     def __init__(self,path):
         self.path=Path(path).resolve()
         if self.path.suffix.lower()!='.xlsx':
             raise ValueError('请选择 .xlsx 表格。')
-        self.content=self.path.read_bytes()
+        with self.path.open('rb') as source:
+            self.content=source.read(MAX_WORKBOOK_BYTES+1)
+        if len(self.content)>MAX_WORKBOOK_BYTES:
+            raise ValueError('表格文件过大，请选择不超过 32MB 的 XLSX 文件。')
         self.fingerprint=hashlib.sha256(self.content).hexdigest()
         import io
         with zipfile.ZipFile(io.BytesIO(self.content)) as z:
-            self.parts={n:z.read(n) for n in z.namelist()}
             self.infos=z.infolist()
+            if len(self.infos)>MAX_WORKBOOK_ENTRIES or len({i.filename for i in self.infos})!=len(self.infos):
+                raise ValueError('表格压缩包条目过多或包含重复名称。')
+            total=0
+            for info in self.infos:
+                total+=info.file_size
+                if (info.file_size>MAX_WORKBOOK_PART_BYTES or total>MAX_WORKBOOK_EXPANDED_BYTES
+                        or info.file_size>max(1,info.compress_size)*MAX_WORKBOOK_COMPRESSION_RATIO):
+                    raise ValueError('表格解压大小或压缩比例超出安全限制。')
+            self.parts={}
+            total=0
+            for info in self.infos:
+                with z.open(info) as part:
+                    value=part.read(min(MAX_WORKBOOK_PART_BYTES,MAX_WORKBOOK_EXPANDED_BYTES-total)+1)
+                total+=len(value)
+                if len(value)>MAX_WORKBOOK_PART_BYTES or total>MAX_WORKBOOK_EXPANDED_BYTES:
+                    raise ValueError('表格实际解压大小超出安全限制。')
+                self.parts[info.filename]=value
         root=ET.fromstring(self.parts['xl/workbook.xml'])
         rels=ET.fromstring(self.parts['xl/_rels/workbook.xml.rels'])
         relationships={r.attrib['Id']:r.attrib['Target'] for r in rels}

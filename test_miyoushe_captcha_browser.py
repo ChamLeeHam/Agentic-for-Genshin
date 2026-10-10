@@ -37,4 +37,10 @@ class BrowserTests(unittest.TestCase):
         self.browser.close();self.assertTrue(self.browser.stop.is_set());self.assertIsNone(self.client.pending)
         with self.assertRaises(requests.RequestException):self.http.get(self.browser.url,timeout=1)
 
+    def test_retired_browser_cannot_clear_a_new_challenge(self):
+        new_pending=('new-nonce','123456789','new-challenge',999999999)
+        self.client.pending=new_pending
+        self.browser.close()
+        self.assertIs(self.client.pending,new_pending)
+
 if __name__=='__main__':unittest.main()
