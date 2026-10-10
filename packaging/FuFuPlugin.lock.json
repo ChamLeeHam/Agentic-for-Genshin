@@ -1,0 +1,15 @@
+{
+  "name": "FuFuPlugin",
+  "dll": "FufuLauncher.UnlockerIsland.dll",
+  "version": "1.7.0.0+2610",
+  "dll_sha256": "58240c6b54a074ae6525c314b79a995ed6f614ab3626ef527ef9b88250dbbe6b",
+  "binary_url": "https://raw.githubusercontent.com/FufuLauncher/FufuLauncher.UnlockerIsland/07eb3b6c4d3f617c7b9bdbef523e1f2f476bf7b3/FuFuPlugin.zip",
+  "binary_archive_sha256": "0262cccf9842e724f24d183d9919e1c678f50272410823455b3eba7bd3a566ca",
+  "source_commit": "a306b1343320ad319c191b07b607ddd73d3857b2",
+  "source_url": "https://codeload.github.com/FufuLauncher/FufuLauncher.UnlockerIsland/zip/a306b1343320ad319c191b07b607ddd73d3857b2",
+  "source_archive_sha256": "f52a37d92a41055450da4f292a28f6e424209acc1cd5597f3cc712afa8fa2f18",
+  "license_url": "https://raw.githubusercontent.com/FufuLauncher/FufuLauncher.UnlockerIsland/a306b1343320ad319c191b07b607ddd73d3857b2/LICENSE",
+  "minhook_source_url": "https://codeload.github.com/TsudaKageyu/minhook/zip/refs/tags/v1.3.3",
+  "minhook_source_sha256": "7c20d5101b50fb83296f3a3ee3889b0fb52a969c445fe41bc6f810853cc271b7",
+  "minhook_license_url": "https://raw.githubusercontent.com/TsudaKageyu/minhook/v1.3.3/LICENSE.txt"
+}
