@@ -17,6 +17,14 @@ class NativeServiceTests(unittest.TestCase):
         self.book=self.root/'塔罗牌.xlsx';self.book.write_bytes((HERE/'assets/塔罗牌.xlsx').read_bytes())
         self.service=AssistantService(self.root/'数据',self.book)
     def tearDown(self):self.temp.cleanup()
+    def test_qq_owned_panel_settings_rpc_defaults_off_persists_and_validates(self):
+        initial=self.service.dispatch('bot_status',{})['panel_verification'];self.assertFalse(initial['enabled']);self.assertFalse(initial['running'])
+        saved=self.service.dispatch('bot_panel_configure',{'origin':'https://verify.example.test','port':18731,'enabled':False})
+        self.assertEqual(saved['origin'],'https://verify.example.test');self.assertFalse(saved['running'])
+        from qq_panel_verifier import PanelVerifier
+        self.assertEqual(PanelVerifier(self.root/'数据'/'QQ群机器人').snapshot()['origin'],saved['origin'])
+        with self.assertRaises(ValueError):self.service.dispatch('bot_panel_configure',{'origin':'http://verify.example.test','enabled':True})
+        self.assertFalse(self.service.bot.features.member_panels.verifier.server)
     def test_owned_panels_require_login_bound_uid_and_explicit_source(self):
         from unittest.mock import Mock
         from miyoushe import Role,SignError
