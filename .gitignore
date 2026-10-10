@@ -249,3 +249,12 @@ __marimo__/
 # These files are source build inputs, not generated output.
 !/packaging/assistant_service.spec
 !/native_ui/app.manifest
+
+# macOS local artifacts
+.DS_Store
+*.app/
+/macos_ui/.build/
+!/packaging/macos/service.spec
+
+# Local HTTP session trace created by development dependencies
+/:memory:.ses

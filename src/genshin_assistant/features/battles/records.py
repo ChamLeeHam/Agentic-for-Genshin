@@ -201,7 +201,8 @@ class PortraitCache:
 
 def font(size,bold=False):
     # System Chinese fonts are read in place; no fonts are installed or copied.
-    for path in (Path('C:/Windows/Fonts/msyhbd.ttc' if bold else 'C:/Windows/Fonts/msyh.ttc'),Path('C:/Windows/Fonts/simhei.ttf')):
+    from genshin_assistant.common.fonts import font_paths
+    for path in font_paths('bold' if bold else 'normal'):
         if path.exists():return ImageFont.truetype(str(path),size)
     return ImageFont.load_default(size=size)
 def fit(draw,value,typeface,width):

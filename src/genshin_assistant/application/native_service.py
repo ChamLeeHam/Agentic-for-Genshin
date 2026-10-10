@@ -1,8 +1,8 @@
-"""Local stdin/stdout service for the WinUI frontend.
+"""Local stdin/stdout service shared by WinUI and macOS SwiftUI frontends.
 
 A transient loopback listener serves human CAPTCHA pages without credentials.
 
-Credentials stay in this process and in the existing DPAPI-protected store.
+Credentials stay in this process and in the platform-protected local store.
 Only public account display fields are included in replies.
 """
 from pathlib import Path
