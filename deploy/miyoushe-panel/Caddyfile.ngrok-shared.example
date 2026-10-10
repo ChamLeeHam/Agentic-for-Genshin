@@ -1,0 +1,34 @@
+# ngrok HTTPS -> this loopback router -> verification gateway or existing n8n.
+# Set MYS_PUBLIC_HOST to the ngrok hostname (without https://).
+# Keep this router and the ngrok agent on the same Windows computer.
+{
+    admin off
+    auto_https off
+    log {
+        output discard
+    }
+}
+http://:18730 {
+    bind 127.0.0.1
+    @verification path /mys-panel/* /mys-community/*
+    handle @verification {
+        @wrong_host not host {$MYS_PUBLIC_HOST}
+        respond @wrong_host "Forbidden" 403
+        reverse_proxy 127.0.0.1:18731 {
+            header_up Host {$MYS_PUBLIC_HOST}
+            header_up X-Forwarded-Proto https
+            header_up -Cookie
+            header_up -Authorization
+            transport http {
+                dial_timeout 2s
+                response_header_timeout 40s
+                max_conns_per_host 8
+            }
+        }
+    }
+    handle {
+        reverse_proxy 127.0.0.1:5678 {
+            header_up X-Forwarded-Proto https
+        }
+    }
+}

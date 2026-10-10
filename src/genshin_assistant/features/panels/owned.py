@@ -269,8 +269,8 @@ class OwnedPanels:
         if self.browser:self.browser.close();self.browser=None
     def start_browser(self,auth,role,guard):
         self.close_browser()
-        from genshin_assistant.features.panels.captcha_browser import CaptchaBrowser
-        self.browser=CaptchaBrowser(self.client(auth),role.uid,guard)
+        from genshin_assistant.common.captcha_browser import CaptchaBrowser
+        self.browser=CaptchaBrowser(self.client(auth),role.uid,guard,error_types=(PanelError,SignError))
         return {'nonce':self.browser.nonce,'url':self.browser.url,'uid':role.uid}
     def browser_view(self,uid,nonce):
         if not self.browser or self.browser.uid!=uid or self.browser.nonce!=nonce:raise PanelError('本次浏览器验证码已关闭或不匹配。')

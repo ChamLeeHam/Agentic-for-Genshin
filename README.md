@@ -170,6 +170,27 @@ WinUI 按 `Features / Services / Models / Shell` 分类，macOS 原生前端在 
 
 ## 贡献者与反馈
 
+### 作者
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/ChamLeeHam">
+        <img src="docs/images/authors/ChamLeeHam-circle.svg" width="80" height="80" alt="ChamLeeHam 的圆形 GitHub 头像" /><br />
+        <b>Ricardo.CHEN</b><br />
+        <sub>@ChamLeeHam</sub>
+      </a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/peterpei666">
+        <img src="docs/images/authors/peterpei666-circle.svg" width="80" height="80" alt="peterpei666 的圆形 GitHub 头像" /><br />
+        <b>Peter</b><br />
+        <sub>@peterpei666</sub>
+      </a>
+    </td>
+  </tr>
+</table>
+
 感谢参与开发、测试、文档整理与问题反馈的同伴。查看[贡献者](https://github.com/ChamLeeHam/Agentic-for-Genshin/graphs/contributors)，或在 [Issues](https://github.com/ChamLeeHam/Agentic-for-Genshin/issues) 中提交问题与建议。
 
 贡献请使用功能分支，通过 Pull Request 提交；账号凭据、个人数据和构建产物不进入源码仓库。
