@@ -208,7 +208,7 @@ class OwnedClient:
     def prepare_authorization(self):
         if self.record_cookie:return
         data=self.call(TOKEN,'');token=data.get('ltoken')
-        if not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_=-]{8,4096}',token):raise PanelError('米游社未返回有效的战绩查询授权，请重新扫码登录。')
+        if not cookie_value(token) or not 8<=len(token)<=4096:raise PanelError('米游社未返回有效的战绩查询授权，请重新扫码登录。')
         if 'uid' in data and str(data['uid'])!=self.auth.account_id:raise PanelError('米游社查询授权账号不一致。')
         if token.startswith('v2_'):
             self.record_cookie=self.auth.cookie+f';ltoken_v2={token};ltuid_v2={self.auth.account_id};ltmid_v2={self.auth.mid}'

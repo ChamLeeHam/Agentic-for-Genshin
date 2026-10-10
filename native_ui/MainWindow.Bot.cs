@@ -13,7 +13,7 @@ public sealed partial class MainWindow
         if(BotStartButton==null)return;
         bool idle=ready&&busy==0&&!qrOpen;
         BotStartButton.IsEnabled=BotSaveButton.IsEnabled=BotForgetButton.IsEnabled=idle&&!botRunning;
-        BotStopButton.IsEnabled=idle&&botRunning;
+        BotStopButton.IsEnabled=ready&&botRunning;
         BotAllowButton.IsEnabled=BotDenyButton.IsEnabled=idle&&BotGroups.SelectedItem is BotGroup;
         BotPanelSaveButton.IsEnabled=BotPanelOrigin.IsEnabled=BotPanelPort.IsEnabled=BotPanelEnabled.IsEnabled=idle&&!botRunning;
     }
@@ -48,7 +48,10 @@ public sealed partial class MainWindow
         await LoadBot();ShowNotice("已保存米游社公网验证配置。",InfoBarSeverity.Success);
     });
     async void BotStart_Click(object sender,RoutedEventArgs e)=>await Run(async()=>{await SaveBot();RenderBot(await Rpc("bot_start"));botTimer.Start();});
-    async void BotStop_Click(object sender,RoutedEventArgs e)=>await Run(async()=>RenderBot(await Rpc("bot_stop")));
+    async void BotStop_Click(object sender,RoutedEventArgs e)
+    {
+        try{RenderBot(await Rpc("bot_stop"));}catch(Exception ex){ShowNotice(ex.Message,InfoBarSeverity.Error);}
+    }
     async void BotRefresh_Click(object sender,RoutedEventArgs e)=>await Run(LoadBot);
     async void BotAllow_Click(object sender,RoutedEventArgs e)=>await SetBotGroup(true);
     async void BotDeny_Click(object sender,RoutedEventArgs e)=>await SetBotGroup(false);

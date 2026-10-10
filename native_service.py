@@ -568,6 +568,9 @@ class AssistantService:
     def ai_search_test(self,p=None):return self.llm.search_test(p)
     def ai_chat(self,p):return self.llm.chat(p.get('messages'),session_id=p.get('session_id'),emit=self.emit)
     def ai_runs(self,p=None):return self.llm.runs()
+    def ai_cancel(self,p=None):
+        count=self.llm.agent.manager.cancel(origin='desktop',owner=self.llm.desktop_owner)
+        return {'cancelled':count,'message':'已请求停止 AI，正在进行的网络请求会在返回或超时后结束。' if count else '当前没有正在执行的桌面 AI 任务。'}
     def ai_reply_preview(self,p):
         text=p.get('text')
         if not isinstance(text,str) or not text.strip() or len(text)>64000:raise ValueError('请先获取一条有效 AI 回复，再查看阅读版。')
@@ -582,7 +585,7 @@ class AssistantService:
         allowed+=('panel_owned_fetch','panel_owned_verify_start','panel_owned_verify_finish','panel_owned_verify_cancel')
         allowed+=('panel_owned_verify_status',)
         allowed+=('panel_owned_login_start','panel_owned_login_query','panel_owned_login_cancel')
-        allowed+=('ai_config','ai_configure','ai_models','ai_forget','ai_test','ai_search_test','ai_chat','ai_runs','ai_reply_preview')
+        allowed+=('ai_config','ai_configure','ai_models','ai_forget','ai_test','ai_search_test','ai_chat','ai_runs','ai_cancel','ai_reply_preview')
         if method not in allowed:raise ValueError('不支持的操作。')
         if method.startswith('gacha_'):
             with archive_lock:return getattr(self,method)(params)
@@ -603,17 +606,15 @@ def main():
     if hasattr(output,'reconfigure'):output.reconfigure(encoding='utf-8')
     if hasattr(sys.stdin,'reconfigure'):sys.stdin.reconfigure(encoding='utf-8')
     def send(body):output.write(json.dumps(body,ensure_ascii=False,default=str)+'\n');output.flush()
-    request_id=None
-    service=AssistantService(args.data_dir,args.workbook,lambda value:send({'event':'progress','id':request_id,'message':value if isinstance(value,str) else value.get('target','')+'：'+value.get('status','')}))
-    for line in sys.stdin:
-        if len(line)>4_000_000:send({'id':None,'ok':False,'error':'请求过大。'});continue
-        try:
-            request=json.loads(line);request_id=request['id'];params=request.get('params') or {}
-            with contextlib.redirect_stdout(sys.stderr):result=service.dispatch(request['method'],params)
-            send({'id':request_id,'ok':True,'result':result})
-        except Exception as exc:
-            send({'id':request_id,'ok':False,'error':service.safe_error(exc,[str(params.get(k,'')) for k in ('access_token','link','api_key')] if 'params' in locals() else []),'status':getattr(exc,'status','未完成'),'code':getattr(exc,'code',None),'state':service.state()})
-        finally:request_id=None
-    service.bot.stop()
+    from native_rpc import RpcServer
+    service=AssistantService(args.data_dir,args.workbook);server=RpcServer(service,send);service.emit=server.progress
+    try:
+        # Keep diagnostics off the protocol stream for all request workers.
+        with contextlib.redirect_stdout(sys.stderr):
+            for line in sys.stdin:
+                if len(line)>4_000_000:server.send({'id':None,'ok':False,'error':'请求过大。'});continue
+                try:server.submit(json.loads(line))
+                except (ValueError,TypeError):server.send({'id':None,'ok':False,'error':'请求格式无效。'})
+    finally:server.close();service.bot.stop()
 
 if __name__=='__main__':main()

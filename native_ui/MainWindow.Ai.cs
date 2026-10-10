@@ -11,7 +11,7 @@ public sealed partial class MainWindow
     sealed record AiMessage(string role,string content);
     readonly ObservableCollection<AiLine> aiLines=new();
     readonly List<AiMessage> aiHistory=new();
-    bool aiLoaded,aiLoading,aiConfigured;
+    bool aiLoaded,aiLoading,aiConfigured,aiSending;
     readonly HashSet<string> searchKeyProviders=new();
     string SearchProvider=>AiSearchProvider.SelectedIndex==1?"brave":"tavily";
     string aiSessionId=Guid.NewGuid().ToString("N");
@@ -21,6 +21,7 @@ public sealed partial class MainWindow
         bool idle=ready&&busy==0&&!qrOpen;
         AiSaveButton.IsEnabled=AiForgetButton.IsEnabled=AiNewButton.IsEnabled=AiModelsButton.IsEnabled=idle&&aiLoaded;
         AiTestButton.IsEnabled=AiSendButton.IsEnabled=idle&&aiLoaded;
+        AiStopButton.IsEnabled=ready&&aiSending;
         AiKey.IsEnabled=AiBaseUrl.IsEnabled=AiModel.IsEnabled=AiOutputTokens.IsEnabled=AiVisionMode.IsEnabled=AiWebEnabled.IsEnabled=AiRemember.IsEnabled=AiGroupEnabled.IsEnabled=idle;
         AiInput.IsEnabled=idle;
         AiMultiAgentEnabled.IsEnabled=AiIntentModel.IsEnabled=AiReviewModel.IsEnabled=AiFormatModel.IsEnabled=AiReviewMode.IsEnabled=idle;
@@ -154,6 +155,7 @@ public sealed partial class MainWindow
         AiChatStatus.Text="正在等待 AI 回复…";
         try
         {
+            aiSending=true;AiButtons();
             var result=await Rpc("ai_chat",new{messages=outgoing,session_id=aiSessionId});
             bool commit=!result.TryGetProperty("commit_allowed",out _)||result.B("commit_allowed");
             if(commit){aiHistory.Clear();aiHistory.AddRange(outgoing);aiHistory.Add(new AiMessage("assistant",result.S("text")));}
@@ -165,7 +167,13 @@ public sealed partial class MainWindow
             AiButtons();
         }
         catch{AiChatStatus.Text="发送未完成，问题已保留；没有自动重复调用。";throw;}
+        finally{aiSending=false;AiButtons();}
     });
+    async void AiStop_Click(object sender,RoutedEventArgs e)
+    {
+        try{AiChatStatus.Text=(await Rpc("ai_cancel")).S("message");}
+        catch(Exception ex){ShowNotice(ex.Message,InfoBarSeverity.Error);}
+    }
     async Task ProbeAiUI(string path)
     {
         // Offline fixture only: exercise busy-page navigation and actual native save serialization, with no API call.

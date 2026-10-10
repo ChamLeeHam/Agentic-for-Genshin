@@ -37,7 +37,7 @@ public sealed partial class MainWindow : Window
         AppLogo.Source=Picture(Asset("app-logo.png"));CardRows.ItemsSource=rows;
         Root.SizeChanged+=(_,_)=>SizeHome();Navigation.PaneOpened+=(_,_)=>SizeHome();Navigation.PaneClosed+=(_,_)=>SizeHome();
         windowsSettings.ColorValuesChanged+=(_,_)=>DispatcherQueue.TryEnqueue(ApplyTheme);
-        AppWindow.Closing+=(_,e)=>{if(writes>0){e.Cancel=true;ShowNotice("当前操作正在提交，请完成后再关闭。",InfoBarSeverity.Warning);}};
+        AppWindow.Closing+=(_,e)=>{if(writes>0||client?.HasUnresolvedMutation==true){e.Cancel=true;ShowNotice("当前操作正在提交或结果待核对，请完成核对后再关闭。",InfoBarSeverity.Warning);}};
         Closed+=(_,_)=>{wishClosed=true;themeTimer.Stop();botTimer.Stop();weaponImages?.Dispose();client?.Dispose();};
         botTimer.Tick+=async(_,_)=>{if(ready&&busy==0&&!qrOpen&&(page=="bot"||botRunning))try{await LoadBot();}catch(Exception ex){BotStatus.Text=ex.Message;}};
         themeTimer.Tick+=async(_,_)=>{if(page=="home"&&busy==0)await RefreshTheme();};
@@ -47,6 +47,8 @@ public sealed partial class MainWindow : Window
     void Buttons()
     {
         BusyRing.IsActive=busy>0;BusyRing.Visibility=busy>0?Visibility.Visible:Visibility.Collapsed;
+        MutationRecoveryButton.Visibility=client?.HasUnresolvedMutation==true?Visibility.Visible:Visibility.Collapsed;
+        MutationRecoveryButton.IsEnabled=ready&&busy==0;
         GameSignButton.IsEnabled=ready&&loggedIn&&busy==0&&state.A("roles").Length>0;
         CommunitySignButton.IsEnabled=ReadRolesButton.IsEnabled=ready&&loggedIn&&busy==0;
         RecognizeButton.IsEnabled=TestRunButton.IsEnabled=ConnectTencentButton.IsEnabled=SaveCardsButton.IsEnabled=ready&&busy==0;
@@ -73,6 +75,21 @@ public sealed partial class MainWindow : Window
         finally {busy--;if(mutation)writes--;Buttons();}
     }
     async Task Run(Func<Task> action){if(!ready||busy>0||qrOpen)return;try{await action();}catch(Exception ex){ShowNotice(ex.Message,InfoBarSeverity.Error);StatusText.Text="操作未完成，请核对提示。";}}
+    async void MutationRecovery_Click(object sender,RoutedEventArgs e)=>await Run(async()=>
+    {
+        if(client==null)return;
+        try
+        {
+            var response=await client.RecoverMutation();
+            Render(await Rpc("state"));
+            ShowNotice(response.B("ok")?"上次操作已完成，未重复提交。":response.S("error","上次操作未完成，请核对数据。"),response.B("ok")?InfoBarSeverity.Success:InfoBarSeverity.Warning);
+        }
+        catch(MutationOutcomeUnknownException ex) when(ex.CanAcknowledge)
+        {
+            var dialog=new ContentDialog{XamlRoot=Root.XamlRoot,Title="请人工核对上次操作",Content="结果记录已不可用。请检查表格、在线保存记录或对应账号数据，确认上次操作结果后再继续。此确认不会重新提交操作。",PrimaryButtonText="已人工核对",CloseButtonText="稍后核对"};
+            if(await dialog.ShowAsync()==ContentDialogResult.Primary){client.AcknowledgeMutationChecked();Buttons();}
+        }
+    });
     async void Root_Loaded(object sender,RoutedEventArgs e)
     {
         if(ready)return;

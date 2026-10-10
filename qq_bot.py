@@ -435,6 +435,7 @@ class QQBot:
         self.lock=threading.RLock();self.stop_event=threading.Event();self.thread=None;self.worker=None;self.workers=[];self.login_worker=None;self.notice_worker=None;self.ws=None;self.api=None
         self.config={'app_id':'','secret':'','groups':[],'remember':True};self.groups=OrderedDict();self.logs=deque(maxlen=100);self.pending={};self.seen=OrderedDict()
         self.jobs=CommandQueue();self.notices=queue.Queue(maxsize=256);self.status='未启动';self.online=False
+        self.login_jobs=queue.Queue(maxsize=4);self.login_workers=[];self.login_active=set()
         self.heartbeat_sent=0;self.heartbeat_acks=0;self.message_events=0;self.mention_events=0;self.bot_user_id=''
         if self.path.exists():
             try:
@@ -446,7 +447,7 @@ class QQBot:
         for group in self.config['groups']:self.groups[group]=True
     def log(self,text):
         with self.lock:self.logs.appendleft(datetime.now().strftime('%H:%M:%S')+'  '+text[:600])
-    def active(self):return any(t and t.is_alive() for t in [self.thread,self.login_worker,self.notice_worker,*self.workers])
+    def active(self):return any(t and t.is_alive() for t in [self.thread,self.login_worker,self.notice_worker,*self.workers,*self.login_workers])
     def snapshot(self):
         with self.lock:
             return {'app_id':self.config['app_id'],'saved':bool(self.config['secret']),'remember':self.config['remember'],
@@ -496,12 +497,19 @@ class QQBot:
             self.workers=[threading.Thread(target=self._process,args=(i<2,),daemon=True,name='QQ command '+str(i+1)) for i in range(8)]
             self.worker=self.workers[0]
             self.login_worker=threading.Thread(target=self._poll_loop,daemon=True,name='QQ login')
+            self.login_workers=[threading.Thread(target=self._login_process,daemon=True,name='QQ login poll '+str(i+1)) for i in range(4)]
             self.notice_worker=threading.Thread(target=self._notify_loop,daemon=True,name='QQ queue notices')
             self.thread=threading.Thread(target=self._connect,daemon=True,name='QQ gateway')
-            for thread in [*self.workers,self.login_worker,self.notice_worker,self.thread]:thread.start()
+            for thread in [*self.workers,*self.login_workers,self.login_worker,self.notice_worker,self.thread]:thread.start()
             return self.snapshot()
     def stop(self):
         self.stop_event.set()
+        with self.lock:
+            self.pending.clear()
+            while True:
+                try:_,p=self.login_jobs.get_nowait()
+                except queue.Empty:break
+                p['polling']=False;self.login_active.discard(p['key']);self.login_jobs.task_done()
         self.features.member_panels.close()
         cancelled=self.jobs.clear()
         if cancelled:self.log('机器人已停止，取消 '+str(cancelled)+' 条尚未执行的排队指令。')
@@ -712,8 +720,14 @@ class QQBot:
             finally:self.notices.task_done()
     def _poll_loop(self):
         while not self.stop_event.wait(.5):
-            if self.online:self.poll_login()
+            if self.online:self.poll_login(background=True)
         with self.lock:self.pending.clear()
+    def _login_process(self):
+        while not self.stop_event.is_set():
+            try:code,p=self.login_jobs.get(timeout=.3)
+            except queue.Empty:continue
+            try:self._poll_login_one(code,p)
+            finally:self.login_jobs.task_done()
     def handle(self,m):
         automatic=m.get('auto_image',bool(m['group'] and m['attachments'] and not m['content'].strip()))
         cutoff=min(m.get('deadline',m['received']+240)-25,m['received']+210)
@@ -875,44 +889,64 @@ class QQBot:
                 if self.pending.get(code) is p:self.pending.pop(code,None)
             if kind=='panel-auth':self.features.member_panels.cancel_authorization(p['key'])
             raise
-    def poll_login(self):
+    def poll_login(self,background=False):
         now=time.monotonic()
         with self.lock:
+            if self.stop_event.is_set():return
             eligible=[]
             for code,p in list(self.pending.items()):
                 if p['until']<now or p['group'] not in self.config['groups']:
                     self.pending.pop(code,None)
                     if p.get('kind')=='panel-auth':self.features.member_panels.cancel_authorization(p['key'])
                     continue
-                if p['stage']=='scan' and p['next_poll']<=now and not p.get('polling'):
+                if p['stage']=='scan' and p['next_poll']<=now and not p.get('polling') and p['key'] not in self.login_active:
                     eligible.append((code,p))
             if not eligible:return
-            code,p=min(eligible,key=lambda row:row[1]['next_poll']);p['next_poll']=now+3;p['polling']=True
+            for code,p in sorted(eligible,key=lambda row:row[1]['next_poll']):
+                if p['key'] in self.login_active:continue
+                p['next_poll']=now+3;p['polling']=True;self.login_active.add(p['key'])
+                if not background:break
+                try:self.login_jobs.put_nowait((code,p))
+                except queue.Full:
+                    p['polling']=False;self.login_active.discard(p['key']);p['next_poll']=now;break
+            if background:return
+        self._poll_login_one(code,p)
+    def _poll_current(self,code,p):
+        return (self.pending.get(code) is p and p['until']>=time.monotonic()
+                and p['group'] in self.config['groups'] and not self.stop_event.is_set()
+                and p.get('app',self.config['app_id'])==self.config['app_id'])
+    def _poll_login_one(self,code,p):
         try:
+            def permission():
+                with self.lock:
+                    if not self._poll_current(code,p):raise PanelError('本次成员登录已过期或取消。')
+            permission()
             if p.get('kind')=='panel-auth':
-                status=self.features.member_panels.auth_poll(p['key'],p['panel_auth'],p['nonce'],self._panel_permission(p['group'],p['app']))
+                status=self.features.member_panels.auth_poll(p['key'],p['panel_auth'],p['nonce'],permission)
                 if status=='Confirmed':
                     with self.lock:
-                        if self.pending.get(code) is not p:return
+                        if not self._poll_current(code,p):return
                         self.pending.pop(code,None)
                     self.reply(p['private'],'米游社完整角色查询授权已保存。请回原群发送“米游社角色”或“米游社面板 角色名”。需要验证码时，会引导你在此私聊获取 HTTPS 验证链接。',sequence=2)
                 return
             status,auth=p['qr'].query()
+            permission()
             if status=='Confirmed':
                 roles=MiyousheClient(auth).roles()
                 if not roles:raise BotError('扫码账号没有绑定国服原神角色。')
                 with self.lock:
-                    if self.pending.get(code) is not p or p['group'] not in self.config['groups'] or self.stop_event.is_set():return
+                    if not self._poll_current(code,p):return
                     p.update(stage='confirm',auth=auth,roles=roles,until=time.monotonic()+300);p.pop('qr',None)
                 self.reply(p['private'],'扫码完成。请回原来的群，用发起绑定的 QQ 发送“确认绑定 你的UID”。\n'+'\n'.join(r.nickname+' · '+r.uid for r in roles),sequence=2)
         except Exception as exc:
             with self.lock:
-                current=self.pending.get(code) is p
-                if current:self.pending.pop(code,None)
-            if p.get('kind')=='panel-auth':self.features.member_panels.cancel_authorization(p['key'])
+                current=self._poll_current(code,p)
+                present=self.pending.get(code) is p
+                if present:self.pending.pop(code,None)
+            if present and p.get('kind')=='panel-auth':self.features.member_panels.cancel_authorization(p['key'])
             self.log('成员扫码未完成。')
             if current:
                 try:self.reply(p['private'],private_error(exc),sequence=2)
                 except Exception:pass
         finally:
-            with self.lock:p['polling']=False
+            with self.lock:p['polling']=False;self.login_active.discard(p['key'])
