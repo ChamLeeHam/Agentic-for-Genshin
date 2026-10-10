@@ -11,4 +11,5 @@
  <ItemGroup><PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250606001" /></ItemGroup>
  <ItemGroup><Content Include="Assets\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content></ItemGroup>
  <ItemGroup><Compile Remove="checks\**\*.cs"/></ItemGroup>
+ <ItemGroup><Compile Include="../native_injector/WindowsTrust.cs" Link="Services/WindowsTrust.cs"/><Compile Include="../native_injector/InjectionRequest.cs" Link="Services/InjectionRequest.cs"/></ItemGroup>
 </Project>
