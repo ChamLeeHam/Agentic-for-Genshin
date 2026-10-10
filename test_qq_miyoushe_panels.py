@@ -172,4 +172,78 @@ class GatewayTests(unittest.TestCase):
             with self.assertRaises(PanelError):job.result(timeout=3)
         self.assertFalse(self.verifier.sessions);self.assertFalse(self.verifier.creating)
 
+    def test_finished_challenges_release_member_without_replaying_old_proof(self):
+        self.start()
+        for failed in (False,True):
+            with self.subTest(failed=failed):
+                self.verifier.cancel('member')
+                client=self.client()
+                if failed:client.verification_finish.side_effect=PanelError('fixture rejection')
+                old=self.verifier.register('member',client,'123456789',lambda:None)
+                route=old.split(self.verifier.config['origin'])[1]
+                headers={**self.headers,'Origin':self.verifier.config['origin'],'Content-Type':'application/json'}
+                result=self.http.post(self.address+route+'/result',headers=headers,json={},timeout=5)
+                self.assertEqual(result.json()['ok'],not failed)
+                new=self.verifier.register('member',self.client(),'123456789',lambda:None)
+                self.assertNotEqual(old,new)
+                self.assertEqual(len(self.verifier.sessions),1)
+                self.assertEqual(self.http.post(self.address+route+'/result',headers=headers,json={},timeout=5).status_code,409)
+                self.assertEqual(client.verification_finish.call_count,1)
+                wrong={**headers,'Origin':'https://wrong.example'}
+                self.assertEqual(self.http.post(self.address+route+'/result',headers=wrong,json={},timeout=5).status_code,403)
+                self.verifier.cancel('member')
+                self.assertEqual(self.http.get(self.address+route,headers=self.headers,timeout=5).status_code,404)
+
+    def test_waiting_and_submitting_still_reserve_member(self):
+        self.start();url=self.verifier.register('member',self.client(),'123456789',lambda:None)
+        browser=self.verifier.sessions[url.split(self.verifier.config['origin'])[1]]['browser']
+        for status in ('waiting','submitting'):
+            with browser.lock:browser.status=status
+            with self.assertRaises(PanelError):self.verifier.register('member',self.client(),'123456789',lambda:None)
+        self.assertEqual(len(self.verifier.sessions),1)
+
+    def test_terminal_results_expire_and_remain_bounded(self):
+        self.start()
+        for i in range(40):
+            browser=Mock(lock=threading.RLock(),status='accepted',error='',stop=threading.Event())
+            self.verifier.sessions[str(i)]={'browser':browser,'key':str(i),'guard':lambda:None,'created':time.monotonic()}
+            self.verifier.prune()
+        self.assertFalse(self.verifier.sessions);self.assertEqual(len(self.verifier.completed),32)
+        for entry in self.verifier.completed.values():entry['created']=time.monotonic()-61
+        self.verifier.prune();self.assertFalse(self.verifier.completed)
+
+    def test_excess_slow_headers_do_not_create_extra_handlers_and_slots_recover(self):
+        self.start();sockets=[]
+        def handlers():return sum('process_request_thread' in t.name for t in threading.enumerate())
+        initial=handlers()
+        try:
+            for _ in range(8):
+                connection=socket.create_connection(self.verifier.server.server_address,timeout=2)
+                sockets.append(connection);connection.sendall(b'GET / HTTP/1.1\r\n')
+            deadline=time.monotonic()+2
+            while handlers()<initial+8 and time.monotonic()<deadline:time.sleep(.01)
+            self.assertEqual(handlers(),initial+8)
+            for _ in range(4):
+                connection=socket.create_connection(self.verifier.server.server_address,timeout=2)
+                sockets.append(connection)
+                try:closed=connection.recv(1)==b''
+                except ConnectionResetError:closed=True
+                except socket.timeout:self.fail('Excess slow connection was retained')
+                self.assertTrue(closed,'Excess connection must close before parsing headers')
+            self.assertLessEqual(handlers(),initial+8)
+        finally:
+            for connection in sockets:connection.close()
+        deadline=time.monotonic()+2
+        while handlers()>initial and time.monotonic()<deadline:time.sleep(.01)
+        self.assertEqual(self.http.get(self.address+'/missing',headers=self.headers,timeout=3).status_code,404)
+
+    def test_terminal_result_checks_revoked_permission(self):
+        self.start();guard=Mock()
+        url=self.verifier.register('member',self.client(),'123456789',guard)
+        route=url.split(self.verifier.config['origin'])[1]
+        headers={**self.headers,'Origin':self.verifier.config['origin'],'Content-Type':'application/json'}
+        self.assertTrue(self.http.post(self.address+route+'/result',headers=headers,json={},timeout=5).json()['ok'])
+        self.verifier.prune();guard.side_effect=PanelError('revoked')
+        self.assertEqual(self.http.get(self.address+route,headers=self.headers,timeout=5).status_code,410)
+
 if __name__=='__main__':unittest.main()

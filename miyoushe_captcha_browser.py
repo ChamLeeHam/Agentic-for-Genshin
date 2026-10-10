@@ -4,7 +4,8 @@ Only public widget configuration enters the browser; cookies and the issuer's
 verification request stay in Python. Stop/expiry closes the listener.
 """
 import json,secrets,threading,time
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from verification_http import BoundedHTTPServer
 from miyoushe import SignError
 from character_panel import PanelError
 
@@ -13,7 +14,7 @@ class CaptchaBrowser:
         self.client=client;self.uid=uid;self.guard=guard or (lambda:None)
         self.lock=threading.RLock();self.status='waiting';self.error='';self.code=None
         self.created=time.monotonic();self.stop=threading.Event();self.submitted=False
-        start=client.verification_start(uid);self.nonce=start['nonce'];self.route=('/mys-panel/' if public_origin else '/')+secrets.token_urlsafe(32)
+        start=client.verification_start(uid);self.pending=client.pending;self.nonce=start['nonce'];self.route=('/mys-panel/' if public_origin else '/')+secrets.token_urlsafe(32)
         config={**start['config'],'product':'bind','https':True,'lang':'zh-cn'}
         config.pop('version',None)
         config_json=json.dumps(config).replace('<','\\u003c')
@@ -67,7 +68,7 @@ catch(_){status.textContent='验证结果提交未确认，请返回软件查看
                     with owner.lock:owner.status='failed';owner.error='验证码结果提交未确认，没有自动重复提交。'
                     result={'ok':False,'message':owner.error}
                 self.respond(200,json.dumps(result,ensure_ascii=False).encode())
-        self.server=ThreadingHTTPServer(('127.0.0.1',0),Handler);self.server.daemon_threads=True
+        self.server=BoundedHTTPServer(('127.0.0.1',0),Handler,max_connections=4)
         self.host='127.0.0.1:'+str(self.server.server_port);self.origin='http://'+self.host;self.expected_origin=public_origin or self.origin;self.url=self.expected_origin+self.route
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
         self.watcher=threading.Thread(target=self.watch,daemon=True);self.watcher.start()
@@ -80,6 +81,9 @@ catch(_){status.textContent='验证结果提交未确认，请返回软件查看
         self.guard()
         with self.lock:return {'status':self.status,'message':self.error,'code':self.code,'uid':self.uid}
     def close(self):
-        if self.stop.is_set():return
-        self.stop.set();self.client.pending=None
+        with self.lock:
+            if self.stop.is_set():return
+            self.stop.set()
+            # A retired page must never clear a newer challenge on the same client.
+            if self.client.pending is self.pending:self.client.pending=None
         self.server.shutdown();self.server.server_close();self.html=b''
