@@ -47,8 +47,8 @@ public sealed partial class MainWindow
             var presets=value.A("presets").Select(p=>new LauncherPreset(p.S("id"),p.S("name"))).ToArray();
             LauncherPresets.ItemsSource=presets;LauncherPresets.SelectedItem=presets.FirstOrDefault(p=>p.Id==launcherPresetId);
             LauncherPresetName.Text=value.S("preset_name");
-            var plugin=value.GetProperty("plugin");LauncherPlugin.Text=value.B("plugin_ready")?$"{plugin.S("Name")} · {plugin.S("Version")}":"主插件暂不可用";
-            LauncherMessage.Text=value.S("message");
+            var plugin=value.GetProperty("plugin");LauncherPlugin.Text=value.B("plugin_ready")?$"插件版本 · {plugin.S("Version")}":"主插件暂不可用";
+            LauncherMessage.Text=value.S("message").Replace("独立运行，不需要芙芙启动器。","").Trim();
             launcherFields.Clear();LauncherVisualFields.Children.Clear();LauncherRewardFields.Children.Clear();
             var values=value.GetProperty("values");
             foreach(var field in value.A("fields"))
