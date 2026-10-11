@@ -1,0 +1,112 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <ResourceDictionary.ThemeDictionaries>
+  <ResourceDictionary x:Key="Light">
+   <SolidColorBrush x:Key="BrandAction" Color="#FFE8C477"/>
+   <SolidColorBrush x:Key="BrandHover" Color="#FFF0D28C"/>
+   <SolidColorBrush x:Key="BrandPressed" Color="#FFD6AD60"/>
+   <SolidColorBrush x:Key="BrandInk" Color="#FF242A34"/>
+   <SolidColorBrush x:Key="BrandLink" Color="#FF8A630F"/>
+   <StaticResource x:Key="AccentButtonBackground" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="NavigationViewSelectionIndicatorForeground" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="PivotHeaderItemSelectedPipeFill" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="AccentButtonForeground" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="HyperlinkButtonForeground" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkButtonForegroundPointerOver" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkButtonForegroundPressed" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForeground" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForegroundPointerOver" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForegroundPressed" ResourceKey="BrandLink"/>
+  </ResourceDictionary>
+  <ResourceDictionary x:Key="Dark">
+   <SolidColorBrush x:Key="BrandAction" Color="#FFE8C477"/>
+   <SolidColorBrush x:Key="BrandHover" Color="#FFF0D28C"/>
+   <SolidColorBrush x:Key="BrandPressed" Color="#FFD6AD60"/>
+   <SolidColorBrush x:Key="BrandInk" Color="#FF242A34"/>
+   <SolidColorBrush x:Key="BrandLink" Color="#FFF0D18A"/>
+   <StaticResource x:Key="AccentButtonBackground" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="NavigationViewSelectionIndicatorForeground" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="PivotHeaderItemSelectedPipeFill" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="AccentButtonForeground" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="HyperlinkButtonForeground" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkButtonForegroundPointerOver" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkButtonForegroundPressed" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForeground" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForegroundPointerOver" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForegroundPressed" ResourceKey="BrandLink"/>
+  </ResourceDictionary>
+  <ResourceDictionary x:Key="HighContrast">
+   <SolidColorBrush x:Key="BrandAction" Color="{ThemeResource SystemColorHighlightColor}"/>
+   <SolidColorBrush x:Key="BrandHover" Color="{ThemeResource SystemColorHighlightColor}"/>
+   <SolidColorBrush x:Key="BrandPressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+   <SolidColorBrush x:Key="BrandInk" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+   <SolidColorBrush x:Key="BrandLink" Color="{ThemeResource SystemColorHotlightColor}"/>
+   <StaticResource x:Key="AccentButtonBackground" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="NavigationViewSelectionIndicatorForeground" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="PivotHeaderItemSelectedPipeFill" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="BrandAction"/>
+   <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="BrandHover"/>
+   <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="BrandPressed"/>
+   <StaticResource x:Key="AccentButtonForeground" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="BrandInk"/>
+   <StaticResource x:Key="HyperlinkButtonForeground" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkButtonForegroundPointerOver" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkButtonForegroundPressed" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForeground" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForegroundPointerOver" ResourceKey="BrandLink"/>
+   <StaticResource x:Key="HyperlinkForegroundPressed" ResourceKey="BrandLink"/>
+  </ResourceDictionary>
+ </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>
