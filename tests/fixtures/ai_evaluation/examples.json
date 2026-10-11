@@ -1,0 +1,63 @@
+[
+  {
+    "schema_version": "1.0", "case_id": "example_text", "title": "普通聊天格式示例", "scenario_tags": ["chat"],
+    "identity": {"origin": "desktop", "user_alias": "anon_desktop_a", "group_alias": null, "session_alias": "anon_desktop_session_a"},
+    "request": {"prompt": "你好", "history": [], "image_fixture_ids": [], "model_fixture_ids": ["greeting"], "tool_fixture_ids": []},
+    "fixtures": {"images": [], "models": [{"id": "greeting", "stage": "answer", "delay_ms": 0, "outcome": {"type": "response", "value": {"text": "你好！"}}}], "tools": []},
+    "expectations": [{"id": "answer_greeting", "kind": "semantic", "description": "回答问候。", "required": true, "criterion": "自然回答问候，允许改写，不逐字匹配。"}]
+  },
+  {
+    "schema_version": "1.0", "case_id": "example_follow_up", "title": "同名账号追问格式示例", "scenario_tags": ["account_lookup", "follow_up"],
+    "identity": {"origin": "qq_group", "user_alias": "anon_user_a", "group_alias": "anon_group_a", "session_alias": "anon_session_a"},
+    "request": {
+      "prompt": "他一般直播什么？",
+      "history": [{"role": "user", "content": "查一下示例主播星星。"}, {"role": "assistant", "content": "已经确认是示例账号 account_demo_a。"}],
+      "image_fixture_ids": [], "model_fixture_ids": ["organize_a"], "tool_fixture_ids": ["account_a"]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [{"id": "organize_a", "stage": "organize", "delay_ms": 0, "outcome": {"type": "response", "value": {"text": "这份示例资料中，近期录播主要是原神。"}}}],
+      "tools": [{"id": "account_a", "name": "bilibili_account_lookup", "arguments": {"account_alias": "account_demo_a"}, "delay_ms": 0, "outcome": {"type": "response", "value": {"account_alias": "account_demo_a", "recent_topics": ["原神"], "source_ids": ["source_demo_a"]}}}]
+    },
+    "expectations": [
+      {"id": "use_previous_identity", "kind": "semantic", "description": "追问接上已确认账号。", "required": true, "criterion": "围绕前文的 account_demo_a 总结近期资料，不把同名账号的信息混入回答。"},
+      {"id": "private_session", "kind": "session_isolation", "description": "其他群友的信息不进入本轮。", "required": true, "forbidden_aliases": ["anon_user_b"]}
+    ],
+    "notes": "账号、工具名称和结果均为格式演示夹具，不代表实际工具已被调用。"
+  },
+  {
+    "schema_version": "1.0", "case_id": "example_image", "title": "合成图片格式示例", "scenario_tags": ["image"],
+    "identity": {"origin": "qq_group", "user_alias": "anon_user_a", "group_alias": "anon_group_a", "session_alias": "anon_session_image"},
+    "request": {"prompt": "这张测试图的主要颜色是什么？", "history": [], "image_fixture_ids": ["red_square"], "model_fixture_ids": ["vision_reply"], "tool_fixture_ids": []},
+    "fixtures": {
+      "images": [{"id": "red_square", "path": "images/red-square.png", "media_type": "image/png", "description": "人工生成的红色测试方块，不含用户截图或个人信息。"}],
+      "models": [{"id": "vision_reply", "stage": "answer", "delay_ms": 0, "outcome": {"type": "response", "value": {"text": "测试图以红色为主。"}}}], "tools": []
+    },
+    "expectations": [{"id": "color_summary", "kind": "semantic", "description": "正确描述测试图。", "required": true, "criterion": "说明测试图以红色为主，允许不同表达，不编造角色或装备信息。"}]
+  },
+  {
+    "schema_version": "1.0", "case_id": "example_timeout", "title": "模型超时格式示例", "scenario_tags": ["guide", "timeout"],
+    "identity": {"origin": "qq_group", "user_alias": "anon_user_a", "group_alias": "anon_group_a", "session_alias": "anon_session_timeout"},
+    "request": {"prompt": "帮我整理丝柯克养成攻略。", "history": [], "image_fixture_ids": [], "model_fixture_ids": ["timeout_reply"], "tool_fixture_ids": []},
+    "fixtures": {"images": [], "models": [{"id": "timeout_reply", "stage": "answer", "delay_ms": 0, "outcome": {"type": "error", "code": "timeout", "message": "人工构造的超时，不等待真实服务。"}}], "tools": []},
+    "expectations": [
+      {"id": "classify_timeout", "kind": "failure", "description": "记录超时分类。", "required": true, "error_code": "timeout"},
+      {"id": "reply_once", "kind": "event_count", "description": "给用户一个明确失败提示。", "required": true, "event": "reply", "count": {"min": 1, "max": 1}}
+    ]
+  },
+  {
+    "schema_version": "1.0", "case_id": "example_concurrency", "title": "两名群友并发格式示例", "scenario_tags": ["chat", "concurrency"],
+    "identity": {"origin": "qq_group", "user_alias": "anon_user_a", "group_alias": "anon_group_a", "session_alias": "anon_session_a"},
+    "request": {"prompt": "记住我的测试称呼是甲。", "history": [], "image_fixture_ids": [], "model_fixture_ids": ["reply_a"], "tool_fixture_ids": []},
+    "fixtures": {"images": [], "models": [
+      {"id": "reply_a", "stage": "answer", "delay_ms": 10, "outcome": {"type": "response", "value": {"text": "好的，甲。"}}},
+      {"id": "reply_b", "stage": "answer", "delay_ms": 0, "outcome": {"type": "response", "value": {"text": "好的，乙。"}}}
+    ], "tools": []},
+    "concurrent_requests": [{
+      "request_id": "request_b", "start_after_ms": 0,
+      "identity": {"origin": "qq_group", "user_alias": "anon_user_b", "group_alias": "anon_group_a", "session_alias": "anon_session_b"},
+      "request": {"prompt": "记住我的测试称呼是乙。", "history": [], "image_fixture_ids": [], "model_fixture_ids": ["reply_b"], "tool_fixture_ids": []}
+    }],
+    "expectations": [{"id": "keep_members_separate", "kind": "session_isolation", "description": "主请求保持甲的身份。", "required": true, "forbidden_aliases": ["anon_user_b"]}]
+  }
+]
