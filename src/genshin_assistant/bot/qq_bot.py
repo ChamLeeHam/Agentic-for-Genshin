@@ -732,7 +732,7 @@ class QQBot:
             if result is not None:
                 self.reply(m,result);self.log('已回复自动识别的圣牌截图。')
             return
-        if not parts and m['attachments']:return
+        if not parts and m['attachments'] and not m.get('image_ai'):return
         key=key_for(self.config['app_id'],m['group'],m['member'])
         if m.get('direct_ai'):command='AI';argument=text
         if command in ('帮助','菜单','help'):

@@ -151,6 +151,33 @@ class VisionRoutingTests(unittest.TestCase):
             self.bot.handle(m);fetch.assert_called_once_with(self.attachment)
         self.assertEqual(self.bot.api.replies[-1][1],'<qqbot-at-user id="memberA" />\n看到了测试图片。')
         self.assertNotIn('gchat.qpic.cn',json.dumps(http.post.call_args.kwargs['json']))
+    def test_visual_description_reaches_original_image_despite_business_misclassification(self):
+        client=self.bot.features.llm
+        client.configure({**client.config,'multi_agent_enabled':True,'intent_model':'intent-only','review_model':'organizer'})
+        for text in ('描述一下图片',''):
+            with self.subTest(text=text):
+                self.bot.seen.clear();client.sessions.clear();m=self.receive(text)
+                http=Mock();http.__enter__=Mock(return_value=http);http.__exit__=Mock(return_value=False)
+                http.post.side_effect=[llm_fixture.response('{"intent":"business","confidence":0.95}'),
+                                       llm_fixture.response('图中是一只竖起大拇指的卡通猫。'),
+                                       llm_fixture.response('本次没有收到图片。')]
+                client.session_factory=lambda:http
+                with patch('genshin_assistant.bot.qq_bot.download_image',return_value=picture()) as fetch,patch.object(self.bot.features,'recognize',side_effect=AssertionError('no holy-card OCR')):
+                    self.bot.handle(m)
+                fetch.assert_called_once_with(self.attachment)
+                bodies=[call.kwargs['json'] for call in http.post.call_args_list]
+                self.assertEqual(len(bodies),2)
+                self.assertTrue(json.loads(bodies[0]['messages'][-1]['content'])['has_images'])
+                content=bodies[1]['messages'][-1]['content']
+                self.assertEqual(content[0]['text'],text or '请描述这些图片里的内容；如果有文字，请一并说明。')
+                self.assertEqual(content[1]['type'],'image_url')
+                self.assertTrue(content[1]['image_url']['url'].startswith('data:image/jpeg;base64,'))
+                self.assertNotIn('tools',bodies[1])
+                self.assertNotIn('image_url',json.dumps(bodies[0]))
+                self.assertEqual(self.bot.api.replies[-1][1],'<qqbot-at-user id="memberA" />\n图中是一只竖起大拇指的卡通猫。')
+                self.assertNotIn('organize',client.runs()['recent'][-1]['stage_calls'])
+                self.assertEqual(client.runs()['recent'][-1]['intent'],'answer')
+                self.bot.jobs.task_done(m)
     def test_bad_formats_and_too_many_images_fail_before_download(self):
         for images in ([self.attachment]*4,[{'content_type':'image/gif','url':'https://gchat.qpic.cn/gif'}]):
             self.bot.seen.clear();m=self.receive('看图',attachments=images)

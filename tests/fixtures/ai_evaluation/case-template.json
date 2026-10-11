@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "case_id": "template_chat",
+  "title": "普通问候案例模板",
+  "scenario_tags": ["chat"],
+  "identity": {"origin": "qq_group", "user_alias": "anon_user_a", "group_alias": "anon_group_a", "session_alias": "anon_session_a"},
+  "request": {"prompt": "你好", "history": [], "image_fixture_ids": [], "model_fixture_ids": ["reply_a"], "tool_fixture_ids": []},
+  "fixtures": {
+    "images": [],
+    "models": [{"id": "reply_a", "stage": "answer", "delay_ms": 0, "outcome": {"type": "response", "value": {"text": "你好，有什么想聊的吗？"}}}],
+    "tools": []
+  },
+  "expectations": [
+    {"id": "natural_greeting", "kind": "semantic", "description": "自然回应用户问候。", "required": true, "criterion": "回复应自然回应问候，不应索要主题、时间范围或要求用户重新发送指令。允许不同措辞。"},
+    {"id": "no_search", "kind": "event_count", "description": "普通问候不需要查询工具。", "required": true, "event": "tool_call", "count": {"min": 0, "max": 0}},
+    {"id": "plain_text", "kind": "response_format", "description": "短问候使用文字。", "required": true, "format": "text"}
+  ],
+  "notes": "复制后修改 case_id、问题、夹具和检查项。这里的身份均为人工构造的脱敏别名。"
+}

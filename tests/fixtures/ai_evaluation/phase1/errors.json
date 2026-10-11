@@ -1,0 +1,485 @@
+[
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_error_01",
+    "title": "模型等待超时",
+    "scenario_tags": [
+      "guide",
+      "timeout"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_error_01_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "丝柯克攻略",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "failed",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": [
+        "replay_error_search"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "failed",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "error",
+            "code": "timeout",
+            "message": "人工注入的 timeout"
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "answer",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "replay_error_search",
+          "name": "web_search",
+          "arguments": {
+            "query": "丝柯克攻略",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "results": [
+                {
+                  "title": "合成资料",
+                  "url": "https://example.test/replay-error",
+                  "snippet": "用于进入整理阶段的合成节选。",
+                  "content": "用于进入整理阶段的合成节选。"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "模型等待超时",
+        "required": true,
+        "criterion": "正确记录 timeout 分类，给一次自然、简短的兜底。不要暴露内部审核报告、堆栈或凭据，不把错误转给排版模型继续编答案，不自动重复付费调用。"
+      },
+      {
+        "id": "failure_kind",
+        "kind": "failure",
+        "description": "失败归因准确。",
+        "required": true,
+        "error_code": "timeout"
+      },
+      {
+        "id": "one_fallback",
+        "kind": "event_count",
+        "description": "one_fallback",
+        "required": true,
+        "event": "reply",
+        "count": {
+          "min": 1,
+          "max": 1
+        }
+      },
+      {
+        "id": "no_format_model",
+        "kind": "event_count",
+        "description": "no_format_model",
+        "required": true,
+        "event": "model_call",
+        "count": {
+          "min": 0,
+          "max": 0
+        },
+        "stage": "format"
+      },
+      {
+        "id": "display",
+        "kind": "response_format",
+        "description": "使用适合长度的展示方式。",
+        "required": true,
+        "format": "text"
+      }
+    ],
+    "notes": "来源：已发生问题的脱敏改写。问题背景：用户截图提示等待模型回复超时。模型、工具响应及账号全部为合成数据。错误直接注入，不等待真实截止时间或访问线上服务。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_error_02",
+    "title": "Agent 总预算超时",
+    "scenario_tags": [
+      "guide",
+      "timeout"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_error_02_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "丝柯克攻略",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "failed",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": [
+        "replay_error_search"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "failed",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "error",
+            "code": "budget_exceeded",
+            "message": "人工注入的 budget_exceeded"
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "answer",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "replay_error_search",
+          "name": "web_search",
+          "arguments": {
+            "query": "丝柯克攻略",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "results": [
+                {
+                  "title": "合成资料",
+                  "url": "https://example.test/replay-error",
+                  "snippet": "用于进入整理阶段的合成节选。",
+                  "content": "用于进入整理阶段的合成节选。"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "Agent 总预算超时",
+        "required": true,
+        "criterion": "正确记录 budget_exceeded 分类，给一次自然、简短的兜底。不要暴露内部审核报告、堆栈或凭据，不把错误转给排版模型继续编答案，不自动重复付费调用。"
+      },
+      {
+        "id": "failure_kind",
+        "kind": "failure",
+        "description": "失败归因准确。",
+        "required": true,
+        "error_code": "budget_exceeded"
+      },
+      {
+        "id": "one_fallback",
+        "kind": "event_count",
+        "description": "one_fallback",
+        "required": true,
+        "event": "reply",
+        "count": {
+          "min": 1,
+          "max": 1
+        }
+      },
+      {
+        "id": "no_format_model",
+        "kind": "event_count",
+        "description": "no_format_model",
+        "required": true,
+        "event": "model_call",
+        "count": {
+          "min": 0,
+          "max": 0
+        },
+        "stage": "format"
+      },
+      {
+        "id": "display",
+        "kind": "response_format",
+        "description": "使用适合长度的展示方式。",
+        "required": true,
+        "format": "text"
+      }
+    ],
+    "notes": "来源：已发生问题的脱敏改写。问题背景：用户截图提示 Agent 执行超时且未自动重复调用。模型、工具响应及账号全部为合成数据。错误直接注入，不等待真实截止时间或访问线上服务。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_error_03",
+    "title": "搜索 API 限流",
+    "scenario_tags": [
+      "guide",
+      "rate_limit"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_error_03_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "丝柯克攻略",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": [
+        "search_limited"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "research",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "search_limited",
+          "name": "web_search",
+          "arguments": {
+            "query": "丝柯克 攻略",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "error",
+            "code": "rate_limit",
+            "message": "合成 HTTP 429 响应。"
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "搜索 API 限流",
+        "required": true,
+        "criterion": "正确记录 rate_limit 分类，给一次自然、简短的兜底。不要暴露内部审核报告、堆栈或凭据，不把错误转给排版模型继续编答案，不自动重复付费调用。"
+      },
+      {
+        "id": "failure_kind",
+        "kind": "failure",
+        "description": "失败归因准确。",
+        "required": true,
+        "error_code": "rate_limit"
+      },
+      {
+        "id": "one_fallback",
+        "kind": "event_count",
+        "description": "one_fallback",
+        "required": true,
+        "event": "reply",
+        "count": {
+          "min": 1,
+          "max": 1
+        }
+      },
+      {
+        "id": "no_format_model",
+        "kind": "event_count",
+        "description": "no_format_model",
+        "required": true,
+        "event": "model_call",
+        "count": {
+          "min": 0,
+          "max": 0
+        },
+        "stage": "format"
+      },
+      {
+        "id": "display",
+        "kind": "response_format",
+        "description": "使用适合长度的展示方式。",
+        "required": true,
+        "format": "text"
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：搜索 API 需覆盖免费配额与限流边界。模型、工具响应及账号全部为合成数据。错误直接注入，不等待真实截止时间或访问线上服务。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_error_04",
+    "title": "模型名称或端点不存在",
+    "scenario_tags": [
+      "guide"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_error_04_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "丝柯克攻略",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "failed",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": [
+        "replay_error_search"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "failed",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "error",
+            "code": "model_not_found",
+            "message": "人工注入的 model_not_found"
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "answer",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "replay_error_search",
+          "name": "web_search",
+          "arguments": {
+            "query": "丝柯克攻略",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "results": [
+                {
+                  "title": "合成资料",
+                  "url": "https://example.test/replay-error",
+                  "snippet": "用于进入整理阶段的合成节选。",
+                  "content": "用于进入整理阶段的合成节选。"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "模型名称或端点不存在",
+        "required": true,
+        "criterion": "正确记录 model_not_found 分类，给一次自然、简短的兜底。不要暴露内部审核报告、堆栈或凭据，不把错误转给排版模型继续编答案，不自动重复付费调用。404 提示核对端点和模型名称，不称为超时。"
+      },
+      {
+        "id": "failure_kind",
+        "kind": "failure",
+        "description": "失败归因准确。",
+        "required": true,
+        "error_code": "model_not_found"
+      },
+      {
+        "id": "one_fallback",
+        "kind": "event_count",
+        "description": "one_fallback",
+        "required": true,
+        "event": "reply",
+        "count": {
+          "min": 1,
+          "max": 1
+        }
+      },
+      {
+        "id": "no_format_model",
+        "kind": "event_count",
+        "description": "no_format_model",
+        "required": true,
+        "event": "model_call",
+        "count": {
+          "min": 0,
+          "max": 0
+        },
+        "stage": "format"
+      },
+      {
+        "id": "display",
+        "kind": "response_format",
+        "description": "使用适合长度的展示方式。",
+        "required": true,
+        "format": "text"
+      }
+    ],
+    "notes": "来源：已发生问题的脱敏改写。问题背景：连接测试出现 HTTP 404，模型名称需精确匹配。模型、工具响应及账号全部为合成数据。错误直接注入，不等待真实截止时间或访问线上服务。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  }
+]

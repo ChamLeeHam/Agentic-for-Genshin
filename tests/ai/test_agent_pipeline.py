@@ -34,6 +34,18 @@ class PipelineTests(unittest.TestCase):
         payload=json.loads(self.http.post.call_args.kwargs['json']['messages'][-1]['content'])
         self.assertEqual(payload['draft'],'草稿');self.assertEqual(payload['task'],'answer')
         self.assertTrue(result['commit_allowed']);self.assertEqual(result['turns'],1)
+    def test_previous_image_does_not_override_current_business_request(self):
+        from tests.ai.test_llm_vision import picture
+        from genshin_assistant.ai.vision import prepare_image
+        self.client.configure({**self.client.config,'vision_mode':'enabled'})
+        self.http.post.side_effect=[intent('answer'),fixture.response('图片描述')]
+        self.client.group_chat_images('A','描述图片',[prepare_image(picture())])
+        self.http.post.reset_mock();self.http.post.side_effect=[intent('business')]
+        result=self.client.group_chat('A','帮我执行游戏签到')
+        self.assertEqual(result['intent'],'business');self.assertIn('明确群指令',result['text'])
+        self.assertEqual(result['stage_calls'],{'intent':1})
+        payload=json.loads(self.http.post.call_args.kwargs['json']['messages'][-1]['content'])
+        self.assertFalse(payload['has_images']);self.search.search.assert_not_called()
     def bind_bilibili_fixture(self,recent='ok'):
         from unittest.mock import Mock
         from tests.tools.test_bilibili_accounts import fixture as account_fixture
@@ -355,11 +367,30 @@ class PipelineTests(unittest.TestCase):
         import tests.ai.test_llm_vision as vision_fixture
         from genshin_assistant.ai.vision import prepare_image
         self.client.configure({**self.client.config,'vision_mode':'enabled'})
-        self.http.post.side_effect=[intent(),fixture.response('文字草稿'),fixture.response('文字说明')]
+        self.http.post.side_effect=[intent(),fixture.response('文字草稿'),fixture.response('本次没有收到图片')]
         result=self.client.group_chat_images('A','描述画面',[prepare_image(vision_fixture.picture())])
         bodies=[c.kwargs['json'] for c in self.http.post.call_args_list]
-        self.assertNotIn('data:image',json.dumps(bodies[0]));self.assertIn('data:image',json.dumps(bodies[1]));self.assertNotIn('data:image',json.dumps(bodies[2]))
-        self.assertTrue(json.loads(bodies[2]['messages'][-1]['content'])['has_images']);self.assertTrue(result['commit_allowed'])
+        self.assertEqual(len(bodies),2)
+        self.assertNotIn('data:image',json.dumps(bodies[0]));self.assertIn('data:image',json.dumps(bodies[1]))
+        self.assertEqual(result['text'],'文字草稿');self.assertTrue(result['commit_allowed'])
+        self.assertNotIn('organize',result['stage_calls'])
+    def test_image_followup_and_layout_preserve_vision_answer_even_in_all_review_mode(self):
+        import tests.ai.test_llm_vision as vision_fixture
+        from genshin_assistant.ai.vision import prepare_image
+        self.client.configure({**self.client.config,'vision_mode':'enabled','review_mode':'all','format_model':'template'})
+        def layout(text):return structured({'blocks':[{'id':'B1','kind':'heading'},{'id':'B2','kind':'paragraph'}]})
+        self.http.post.side_effect=[intent(),fixture.response('画面描述\n\n蓝色三角形和红色圆形。'),layout(None)]
+        result=self.client.group_chat_images('A','分析这张图',[prepare_image(vision_fixture.picture())])
+        self.assertEqual(result['text'],'## 画面描述\n\n蓝色三角形和红色圆形。')
+        self.assertEqual(result['stage_calls'],{'intent':1,'answer':1,'format':1})
+        bodies=[c.kwargs['json'] for c in self.http.post.call_args_list]
+        self.assertNotIn('data:image',json.dumps(bodies[2]))
+        self.http.post.reset_mock();self.http.post.side_effect=[intent(),fixture.response('图形颜色\n\n左边蓝色，右边红色。'),layout(None)]
+        result=self.client.group_chat('A','左边是什么颜色？')
+        self.assertEqual(result['text'],'## 图形颜色\n\n左边蓝色，右边红色。')
+        self.assertEqual(result['stage_calls'],{'intent':1,'answer':1,'format':1})
+        answer_body=self.http.post.call_args_list[1].kwargs['json']
+        self.assertIn('data:image',json.dumps(answer_body))
 
     def test_parallel_organizers_keep_context_isolated(self):
         barrier=threading.Barrier(2);inputs=[]
