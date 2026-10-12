@@ -12,6 +12,7 @@ from genshin_assistant.ai.pipeline import PipelineOptions
 from genshin_assistant.ai.stream import ChatStream,StreamError
 from genshin_assistant.tools.providers.search import PROVIDERS,SearchError
 from genshin_assistant.ai.vision import capability,advertised_vision,image_blocks,messages_cost,MAX_IMAGES,MAX_HISTORY_IMAGE_CHARS
+from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
 
 class LLMError(ValueError):
     def __init__(self,message,*,code='llm_error'):
@@ -196,6 +197,23 @@ class LLMClient:
         except requests.RequestException:raise LLMError('无法读取模型，请核对网络、证书和 Base URL。') from None
         finally:self.slots.release()
     def chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None,pipeline=None,emit=None):
+        if session_id is not None and (not isinstance(session_id,str) or not re.fullmatch(r'[0-9a-f]{32}',session_id)):
+            raise LLMError('会话标识无效，请开始新对话。')
+        scope=(RUN_SCOPE.get() if group else None) or RunScope('group' if group else 'desktop',self.desktop_owner,session_id or self.desktop_session)
+        trace=CURRENT_REQUEST.get();owned=trace is None
+        if owned:trace=self.agent.manager.traces.begin(scope.origin,scope.owner)
+        try:
+            trace.bind(scope)
+            with request_context(trace):
+                result=self._chat(messages,group,expected_epoch,web,session_id,pipeline,emit)
+            if result.get('commit_allowed') is False:trace.status='fallback'
+            trace.event('answer_ready',stage='answer')
+            return {**result,'request_id':trace.request_id}
+        except Exception as exc:
+            trace.fail(getattr(exc,'code','backend_error'));raise
+        finally:
+            if owned:trace.finish()
+    def _chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None,pipeline=None,emit=None):
         # Only this member's conversation and explicitly requested image data. No QQ URLs/IDs or game authorization.
         with self.guard:
             if expected_epoch is not None and expected_epoch!=self.epoch:raise LLMError('AI 配置已改变，本次未发送问题，请重新提问。')
@@ -359,4 +377,4 @@ class LLMClient:
         if not isinstance(key,str) or not key or len(key)>256:raise LLMError('会话标识无效。')
         count=self.agent.manager.cancel(origin='group',owner=owner_key(key))
         return {'cancelled':count,'message':'已请求停止你的 AI 任务；正在进行的网络请求会在返回或超时后结束。' if count else '你当前没有正在执行的 AI 任务。'}
-    def runs(self):return self.agent.manager.snapshot()
+    def runs(self):return {**self.agent.manager.snapshot(),'requests':self.agent.manager.traces.snapshot()}

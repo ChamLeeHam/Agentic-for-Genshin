@@ -1,6 +1,7 @@
 """Per-run policy, lifecycle, bounded context and LangChain execution middleware."""
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
+from contextlib import contextmanager
 import copy, json, re, threading, time, uuid
 from pathlib import Path
 from langchain.agents.middleware import AgentMiddleware
@@ -8,6 +9,7 @@ from langchain_core.messages import HumanMessage, ToolMessage, AIMessage
 from langchain.agents.middleware.types import ModelResponse
 from genshin_assistant.ai.context import (AGENT_DEADLINE, AgentError, BudgetExceeded, RunCancelled,
                            RunInvalidated, RunScope, owner_key)
+from genshin_assistant.ai.telemetry import CURRENT_REQUEST,TraceStore
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,22 @@ class RunContext:
     failure_code: str = ''
     failure_stage: str = ''
     search_error_code: str = ''
+    trace: object = field(default=None,repr=False)
+    stage_depths: dict = field(default_factory=dict,repr=False)
+
+    @contextmanager
+    def stage_span(self, stage):
+        self.stage=stage
+        outer=not self.stage_depths.get(stage,0)
+        self.stage_depths[stage]=self.stage_depths.get(stage,0)+1
+        if outer:self.event('stage_started')
+        try:yield
+        except BaseException:
+            if outer:self.event('stage_failed')
+            raise
+        else:
+            if outer:self.event('stage_finished')
+        finally:self.stage_depths[stage]-=1
 
     def check_cancelled(self):
         if self.cancelled.is_set():
@@ -105,6 +123,9 @@ class RunContext:
             if self.stage in ('intent','answer','research','organize','format'): item['stage']=self.stage
             if tool in self.allowed_tools: item['tool'] = tool
             if type(http_status) is int and 400<=http_status<=599:item['http_status']=http_status
+            if self.trace:
+                traced=self.trace.event(kind,stage=self.stage,tool=tool,http_status=http_status)
+                item.update({k:traced[k] for k in ('request_id','stage_id','call_id') if k in traced})
             self.events.append(item)
 
 
@@ -112,12 +133,15 @@ class RunManager:
     def __init__(self, directory=None, retain=100):
         self.directory = Path(directory) if directory else None
         self.retain = retain; self.lock = threading.RLock(); self.active = {}; self.records = deque(maxlen=retain)
+        self.traces=TraceStore(directory,retain)
         # Summaries are observational only. No replay, auto-resume or persistent chat state.
 
     def begin(self, scope, tools, guard=None, limits=None):
         if scope.origin not in ('desktop','group') or not re.fullmatch(r'[0-9a-f]{64}',scope.owner) or not re.fullmatch(r'[0-9a-f]{32}',scope.session_id):
             raise AgentError('运行身份无效。')
         run = RunContext(scope, frozenset(tools), ExecutionBudget(limits), guard)
+        run.trace=CURRENT_REQUEST.get()
+        if run.trace:run.trace.bind(scope)
         with self.lock: self.active[run.run_id] = run
         run.event('started')
         return run
@@ -149,7 +173,7 @@ class RunManager:
     @staticmethod
     def summary(run):
         with run.lock, run.budget.lock:
-            return {'run_id':run.run_id, 'session_hash':owner_key(run.scope.session_id),
+            return {'run_id':run.run_id, 'request_id':run.trace.request_id if run.trace else run.run_id, 'session_hash':owner_key(run.scope.session_id),
                     'owner':run.scope.owner, 'origin':run.scope.origin,
                     'status':'cancelling' if run.cancelled.is_set() else 'running',
                     'elapsed_ms':round((time.monotonic()-run.started)*1000),
@@ -219,10 +243,13 @@ class HarnessMiddleware(AgentMiddleware):
         run.event('model_started')
         tools = [t for t in request.tools if getattr(t,'name',None) in run.allowed_tools]
         if run.budget.calls >= run.budget.limits.model_calls or run.stage_counts[run.stage] >= run.stage_limits.get(run.stage,1): tools = []
-        result = handler(request.override(messages=messages, tools=tools))
-        run.check()
-        for message in result.result:
-            run.budget.usage(getattr(message,'usage_metadata',None))
+        try:
+            result = handler(request.override(messages=messages, tools=tools))
+            run.check()
+            for message in result.result:
+                run.budget.usage(getattr(message,'usage_metadata',None))
+        except BaseException:
+            run.event('model_failed');raise
         run.event('model_finished')
         return result
 
@@ -250,9 +277,12 @@ class HarnessMiddleware(AgentMiddleware):
                 run.budget.failed_search = True; return failure('已达到本次工具次数上限，请依据已有资料回答。')
             run.stage_tool_counts[run.stage]=run.stage_tool_counts.get(run.stage,0)+1
             run.event('tool_started', name)
-            result = handler(request)
-            run.check()
-            if not isinstance(result, ToolMessage): raise AgentError('只读工具返回格式无效。')
+            try:
+                result = handler(request)
+                run.check()
+                if not isinstance(result, ToolMessage): raise AgentError('只读工具返回格式无效。')
+            except BaseException:
+                run.event('tool_failed',name);raise
             content = result.content
             if not isinstance(content,str) or len(content) > run.budget.limits.tool_result_chars:
                 result = result.model_copy(update={'content':json.dumps({'status':'truncated','notice':'工具结果过大，已省略多余内容。'}, ensure_ascii=False)})
