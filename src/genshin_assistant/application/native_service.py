@@ -660,6 +660,7 @@ class AssistantService:
         return message[:1800] or '操作未完成，请重新读取状态。'
 
 def main():
+    from genshin_assistant.ai.telemetry import CURRENT_REQUEST
     parser=argparse.ArgumentParser();parser.add_argument('--data-dir',required=True);parser.add_argument('--workbook')
     args=parser.parse_args();output=sys.stdout
     if sys.platform == "darwin":
@@ -672,13 +673,24 @@ def main():
     service=AssistantService(args.data_dir,args.workbook,lambda value:send({'event':'progress','id':request_id,'message':value if isinstance(value,str) else value.get('target','')+'：'+value.get('status','')}))
     for line in sys.stdin:
         if len(line)>4_000_000:send({'id':None,'ok':False,'error':'请求过大。'});continue
+        trace=None;context_token=None
         try:
             request=json.loads(line);request_id=request['id'];params=request.get('params') or {}
+            if request['method'] in ('ai_chat','ai_test'):
+                trace=service.llm.agent.manager.traces.begin('desktop',service.llm.desktop_owner)
+                context_token=CURRENT_REQUEST.set(trace)
             with contextlib.redirect_stdout(sys.stderr):result=service.dispatch(request['method'],params)
+            if trace:trace.event('send_started',stage='send')
             send({'id':request_id,'ok':True,'result':result})
+            if trace:trace.event('send_finished',stage='send')
         except Exception as exc:
-            send({'id':request_id,'ok':False,'error':service.safe_error(exc,[str(params.get(k,'')) for k in ('access_token','link','api_key')] if 'params' in locals() else []),'status':getattr(exc,'status','未完成'),'code':getattr(exc,'code',None),'state':service.state()})
-        finally:request_id=None
+            if trace:trace.fail(getattr(exc,'code','backend_error'));trace.event('send_started',stage='send')
+            send({'id':request_id,'ok':False,'error':service.safe_error(exc,[str(params.get(k,'')) for k in ('access_token','link','api_key')] if 'params' in locals() else []),'status':getattr(exc,'status','未完成'),'code':getattr(exc,'code',None),'state':service.state(),**({'request_id':trace.request_id} if trace else {})})
+            if trace:trace.event('send_finished',stage='send')
+        finally:
+            if context_token is not None:CURRENT_REQUEST.reset(context_token)
+            if trace:trace.finish()
+            request_id=None
     service.community_verify_cancel();service.bot.stop()
 
 if __name__=='__main__':main()

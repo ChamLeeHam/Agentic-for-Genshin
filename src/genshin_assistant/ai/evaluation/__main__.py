@@ -30,8 +30,35 @@ def main(argv=None):
     check.add_argument('--output', required=True, type=Path)
     check.add_argument('--reviews', type=Path)
     check.add_argument('--review-template', type=Path)
+    freeze = commands.add_parser('baseline', help='冻结回放与质量检查为不可覆盖的基线')
+    freeze.add_argument('--report', required=True, type=Path)
+    freeze.add_argument('--quality', required=True, type=Path)
+    freeze.add_argument('--label', required=True)
+    freeze.add_argument('--output', required=True, type=Path)
+    comparison = commands.add_parser('compare', help='对比同案例的两个冻结基线')
+    comparison.add_argument('--baseline', required=True, type=Path)
+    comparison.add_argument('--candidate', required=True, type=Path)
+    comparison.add_argument('--output', required=True, type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.command in ('baseline', 'compare'):
+            from genshin_assistant.ai.evaluation.baseline import snapshot, write_snapshot, compare
+            inputs = [args.report, args.quality] if args.command == 'baseline' else [args.baseline, args.candidate]
+            if args.output.resolve() in {p.resolve() for p in inputs}: raise ValueError('输出不能覆盖输入或冻结基线。')
+            if args.command == 'baseline':
+                value = snapshot(args.report, args.quality, label=args.label)
+                write_snapshot(args.output, value)
+                print(f"已冻结 {len(value['cases'])} 条案例；未复核结论保持待复核，未知 token 不记为零。")
+                print('基线：' + str(args.output)); return 0
+            value = compare(args.baseline, args.candidate)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            temporary = args.output.with_name(args.output.name + '.tmp')
+            temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            temporary.replace(args.output)
+            counts = value['summary']
+            print(f"对比完成：{counts['comparable_cases']} 条可比，{counts['incomparable_cases']} 条不可比，新增失败 {counts['new_failed_checks']} 项。")
+            print('报告：' + str(args.output))
+            return 1 if value['new_failures'] or value['execution_regressions'] or value['incomplete'] else 0
         if args.command == 'check':
             from genshin_assistant.ai.evaluation.checks import evaluate
             inputs = {p.resolve() for p in [*args.paths, args.report, *([args.reviews] if args.reviews else [])]}
@@ -98,7 +125,7 @@ def main(argv=None):
         print('离线资源或输出无法读取、写入，请检查文件和输出位置。', file=sys.stderr)
         return 2
     except ValueError as exc:
-        if args.command in ('replay', 'check'):
+        if args.command in ('replay', 'check', 'baseline', 'compare'):
             print('离线输入或执行失败：' + str(exc), file=sys.stderr)
             return 2
         raise

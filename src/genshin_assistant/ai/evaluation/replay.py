@@ -165,6 +165,7 @@ class ReplayHTTP:
         fixture = state.take('models', lambda f: f['stage'] == run.stage)
         body = kwargs['json']
         state.event('model_call', stage=run.stage, fixture_id=fixture['id'],
+                    model=body['model'],
                     messages=input_text(body['messages']),
                     image_count=sum(block.get('type') == 'image_url' for row in body['messages']
                                     if isinstance(row.get('content'), list) for block in row['content']))
@@ -181,7 +182,11 @@ class ReplayHTTP:
         # Explicit wire messages may include tool_calls for single-Agent cases.
         message = value.get('message') if isinstance(value.get('message'), dict) else {
             'content': value['text'] if isinstance(value.get('text'), str) else json.dumps(value, ensure_ascii=False)}
-        return ReplayResponse({'choices': [{'message': message, 'finish_reason': value.get('finish_reason', 'stop')}]})
+        usage = value.get('usage')
+        state.event('model_usage', stage=run.stage, fixture_id=fixture['id'], usage=usage)
+        response = {'choices': [{'message': message, 'finish_reason': value.get('finish_reason', 'stop')}]}
+        if usage is not None: response['usage'] = usage
+        return ReplayResponse(response)
 
 
 class ReplaySearch:
@@ -404,7 +409,9 @@ def run_replay(paths, *, case_ids=None, previous=None, work_root, pipeline=True)
         for case, root in entries:
             with tempfile.TemporaryDirectory(prefix='replay-', dir=work_root) as temporary:
                 results.append(replay_case(case, root, Path(temporary), pipeline=pipeline))
+    from genshin_assistant.ai.evaluation.baseline import replay_metadata
     return {'report_version': REPORT_VERSION, 'mode': 'offline', 'pipeline': pipeline, 'quality_checks_executed': False,
+            'metadata': replay_metadata(entries, results, pipeline),
             'selected_cases': len(results), 'completed_cases': sum(r['replay_status'] == 'completed' for r in results),
             'fixture_errors': sum(r['replay_status'] != 'completed' for r in results),
             'retryable_cases': sum(r['retryable'] for r in results), 'cases': results}

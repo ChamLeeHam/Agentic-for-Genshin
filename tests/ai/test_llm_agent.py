@@ -65,6 +65,13 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn('tools',body);self.assertEqual(body['messages'],[{'role':'user','content':'hi'}]);self.assertTrue(result['agent'])
     def test_connection_test_never_exposes_tools_or_searches(self):
         self.client.test();self.assertNotIn('tools',self.http.post.call_args.kwargs['json']);self.search.search.assert_not_called();self.http.post.assert_called_once()
+    def test_single_agent_respects_per_request_no_web_without_changing_setting(self):
+        result=self.client.group_chat('A','写圣遗物入门指南，不要联网')
+        self.assertEqual(result['web_queries'],0);self.assertEqual(result['sources'],[])
+        body=self.http.post.call_args.kwargs['json'];self.assertNotIn('tools',body)
+        self.search.search.assert_not_called();self.assertTrue(self.client.snapshot()['web_enabled'])
+        self.http.post.reset_mock();self.client.group_chat('A','现在可以联网了')
+        self.assertIn('tools',self.http.post.call_args.kwargs['json'])
     def test_run_limits_prevent_endless_tool_loop_or_fourth_paid_call(self):
         self.http.post.side_effect=lambda *a,**k:tool_response(identity='call_'+str(self.http.post.call_count))
         with self.assertRaisesRegex(LLMError,'执行上限'):self.client.group_chat('A','无限查询')

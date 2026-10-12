@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Content-free AI request journal v1.1 (v1.0 compatible)",
+  "type": "array",
+  "maxItems": 100,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "allOf": [{"if": {"properties": {"trace_version": {"const": "1.1"}}}, "then": {"required": ["timings"]}}],
+    "required": ["trace_version", "request_id", "origin", "owner", "user_hash", "group_hash", "session_hash", "status", "error_code", "elapsed_ms", "dropped_events", "events"],
+    "properties": {
+      "trace_version": {"enum": ["1.0", "1.1"]},
+      "request_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+      "origin": {"enum": ["desktop", "group", "private"]},
+      "owner": {"$ref": "#/$defs/hash"},
+      "user_hash": {"$ref": "#/$defs/hash"},
+      "group_hash": {"anyOf": [{"$ref": "#/$defs/hash"}, {"type": "null"}]},
+      "session_hash": {"anyOf": [{"$ref": "#/$defs/hash"}, {"type": "null"}]},
+      "status": {"enum": ["active", "completed", "failed", "fallback"]},
+      "error_code": {"anyOf": [{"type": "string", "enum": ["agent_error", "llm_error", "backend_error", "budget_exceeded", "cancelled", "config_changed", "permission_changed", "model_timeout", "http_error", "network_error", "invalid_response", "queue_rejected", "send_failed"]}, {"type": "null"}]},
+      "elapsed_ms": {"type": "integer", "minimum": 0},
+      "timings": {"$ref": "#/$defs/timings"},
+      "dropped_events": {"type": "integer", "minimum": 0},
+      "events": {"type": "array", "maxItems": 192, "items": {"$ref": "#/$defs/event"}}
+    }
+  },
+  "$defs": {
+    "nullable_ms": {"type": ["integer", "null"], "minimum": 0},
+    "duration": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "duration_ms", "occurrences"],
+      "properties": {
+        "status": {"enum": ["not_executed", "running", "completed", "interrupted"]},
+        "duration_ms": {"$ref": "#/$defs/nullable_ms"},
+        "occurrences": {"type": "integer", "minimum": 0}
+      }
+    },
+    "timings": {
+      "type": "object", "additionalProperties": false,
+      "required": ["metrics", "first_model_content_ms", "first_reply_ms", "complete_reply_ms"],
+      "properties": {
+        "first_model_content_ms": {"$ref": "#/$defs/nullable_ms"},
+        "first_reply_ms": {"$ref": "#/$defs/nullable_ms"},
+        "complete_reply_ms": {"$ref": "#/$defs/nullable_ms"},
+        "metrics": {
+          "type": "object", "additionalProperties": false,
+          "required": ["queue_wait", "execution", "route", "intent", "answer", "research", "organize", "format", "presentation", "model", "tools", "send"],
+          "properties": {
+            "queue_wait": {"$ref": "#/$defs/duration"}, "execution": {"$ref": "#/$defs/duration"},
+            "route": {"$ref": "#/$defs/duration"}, "intent": {"$ref": "#/$defs/duration"},
+            "answer": {"$ref": "#/$defs/duration"}, "research": {"$ref": "#/$defs/duration"},
+            "organize": {"$ref": "#/$defs/duration"}, "format": {"$ref": "#/$defs/duration"},
+            "presentation": {"$ref": "#/$defs/duration"}, "model": {"$ref": "#/$defs/duration"},
+            "tools": {"$ref": "#/$defs/duration"}, "send": {"$ref": "#/$defs/duration"}
+          }
+        }
+      }
+    },
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "event": {
+      "type": "object", "additionalProperties": false,
+      "required": ["request_id", "sequence", "kind", "stage", "stage_id", "elapsed_ms"],
+      "properties": {
+        "request_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "sequence": {"type": "integer", "minimum": 1},
+        "kind": {"type": "string", "maxLength": 40, "pattern": "^[a-z_]+$"},
+        "stage": {"enum": ["receive", "queue", "route", "intent", "answer", "research", "organize", "format", "presentation", "send"]},
+        "stage_id": {"type": "string", "pattern": "^[0-9a-f]{32}:[a-z]+:[1-9][0-9]*$"},
+        "call_id": {"type": "string", "pattern": "^[0-9a-f]{32}:(model|tool):[1-9][0-9]*$"},
+        "elapsed_ms": {"type": "integer", "minimum": 0},
+        "duration_ms": {"type": "integer", "minimum": 0},
+        "tool": {"enum": ["web_search", "bilibili_account"]},
+        "http_status": {"type": "integer", "minimum": 400, "maximum": 599}
+      }
+    }
+  }
+}
