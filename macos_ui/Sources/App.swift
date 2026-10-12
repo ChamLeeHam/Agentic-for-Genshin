@@ -18,6 +18,7 @@ import UniformTypeIdentifiers
 
 @MainActor final class AppModel: ObservableObject {
     let backend = Backend()
+    lazy var publicContent = PublicContentModel(directory: backend.data)
     @Published var state: Object = [:]
     @Published var busy = false
     @Published var ready = false
