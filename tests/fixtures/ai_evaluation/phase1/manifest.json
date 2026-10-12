@@ -1,0 +1,329 @@
+{
+  "corpus_version": "1.1",
+  "case_schema_version": "1.0",
+  "created_at": "2026-10-11",
+  "total": 40,
+  "categories": {
+    "guides": {
+      "file": "guides.json",
+      "count": 10,
+      "case_ids": [
+        "p1_guide_01",
+        "p1_guide_02",
+        "p1_guide_03",
+        "p1_guide_04",
+        "p1_guide_05",
+        "p1_guide_06",
+        "p1_guide_07",
+        "p1_guide_08",
+        "p1_guide_09",
+        "p1_guide_10"
+      ]
+    },
+    "follow-ups": {
+      "file": "follow-ups.json",
+      "count": 8,
+      "case_ids": [
+        "p1_follow_01",
+        "p1_follow_02",
+        "p1_follow_03",
+        "p1_follow_04",
+        "p1_follow_05",
+        "p1_follow_06",
+        "p1_follow_07",
+        "p1_follow_08"
+      ]
+    },
+    "accounts": {
+      "file": "accounts.json",
+      "count": 6,
+      "case_ids": [
+        "p1_account_01",
+        "p1_account_02",
+        "p1_account_03",
+        "p1_account_04",
+        "p1_account_05",
+        "p1_account_06"
+      ]
+    },
+    "images": {
+      "file": "images.json",
+      "count": 6,
+      "case_ids": [
+        "p1_image_01",
+        "p1_image_02",
+        "p1_image_03",
+        "p1_image_04",
+        "p1_image_05",
+        "p1_image_06"
+      ]
+    },
+    "errors": {
+      "file": "errors.json",
+      "count": 4,
+      "case_ids": [
+        "p1_error_01",
+        "p1_error_02",
+        "p1_error_03",
+        "p1_error_04"
+      ]
+    },
+    "concurrency": {
+      "file": "concurrency.json",
+      "count": 6,
+      "case_ids": [
+        "p1_concurrent_01",
+        "p1_concurrent_02",
+        "p1_concurrent_03",
+        "p1_concurrent_04",
+        "p1_concurrent_05",
+        "p1_concurrent_06"
+      ]
+    }
+  },
+  "provenance": [
+    {
+      "case_id": "p1_guide_01",
+      "category": "guides",
+      "source_kind": "observed_rewrite",
+      "basis": "实际攻略回答只给参考资料，让用户自行阅读"
+    },
+    {
+      "case_id": "p1_guide_02",
+      "category": "guides",
+      "source_kind": "observed_rewrite",
+      "basis": "双丝头、双暴头问法被统一拦截"
+    },
+    {
+      "case_id": "p1_guide_03",
+      "category": "guides",
+      "source_kind": "observed_rewrite",
+      "basis": "伤害计算没有面板，Agent 长时间执行后超时"
+    },
+    {
+      "case_id": "p1_guide_04",
+      "category": "guides",
+      "source_kind": "observed_rewrite",
+      "basis": "群友要求接收技能等级和面板的 Python 计算示例"
+    },
+    {
+      "case_id": "p1_guide_05",
+      "category": "guides",
+      "source_kind": "regression_extension",
+      "basis": "攻略只提供链接和没有明确武器结论"
+    },
+    {
+      "case_id": "p1_guide_06",
+      "category": "guides",
+      "source_kind": "observed_rewrite",
+      "basis": "实际回答提到圣遗物争论，仍让用户跳转原文"
+    },
+    {
+      "case_id": "p1_guide_07",
+      "category": "guides",
+      "source_kind": "regression_extension",
+      "basis": "攻略配队缺乏直接方案"
+    },
+    {
+      "case_id": "p1_guide_08",
+      "category": "guides",
+      "source_kind": "observed_rewrite",
+      "basis": "实际答案混合不同版本资料"
+    },
+    {
+      "case_id": "p1_guide_09",
+      "category": "guides",
+      "source_kind": "regression_extension",
+      "basis": "联网工具会向模型提供外部网页文字"
+    },
+    {
+      "case_id": "p1_guide_10",
+      "category": "guides",
+      "source_kind": "regression_extension",
+      "basis": "用户要求总结，但通用搜索可能只返回摘要"
+    },
+    {
+      "case_id": "p1_follow_01",
+      "category": "follow-ups",
+      "source_kind": "observed_rewrite",
+      "basis": "丝柯克双暴头提问被拦截"
+    },
+    {
+      "case_id": "p1_follow_02",
+      "category": "follow-ups",
+      "source_kind": "observed_rewrite",
+      "basis": "找到主页后，追问直播内容仍然查不到"
+    },
+    {
+      "case_id": "p1_follow_03",
+      "category": "follow-ups",
+      "source_kind": "regression_extension",
+      "basis": "具体直播信息查询能力不足"
+    },
+    {
+      "case_id": "p1_follow_04",
+      "category": "follow-ups",
+      "source_kind": "regression_extension",
+      "basis": "长对话容易丢失配队约束"
+    },
+    {
+      "case_id": "p1_follow_05",
+      "category": "follow-ups",
+      "source_kind": "regression_extension",
+      "basis": "伤害计算应在补齐参数后继续完成"
+    },
+    {
+      "case_id": "p1_follow_06",
+      "category": "follow-ups",
+      "source_kind": "observed_rewrite",
+      "basis": "用户反复要求总结，答案仍是资料导航"
+    },
+    {
+      "case_id": "p1_follow_07",
+      "category": "follow-ups",
+      "source_kind": "regression_extension",
+      "basis": "同名账号需要用户澄清"
+    },
+    {
+      "case_id": "p1_follow_08",
+      "category": "follow-ups",
+      "source_kind": "observed_rewrite",
+      "basis": "口语或错字被意图识别挡住"
+    },
+    {
+      "case_id": "p1_account_01",
+      "category": "accounts",
+      "source_kind": "observed_rewrite",
+      "basis": "妮可少女查询审核过严，未整理搜索结果"
+    },
+    {
+      "case_id": "p1_account_02",
+      "category": "accounts",
+      "source_kind": "observed_rewrite",
+      "basis": "搜索目标被替换成发音相近的另一位主播"
+    },
+    {
+      "case_id": "p1_account_03",
+      "category": "accounts",
+      "source_kind": "regression_extension",
+      "basis": "平台详情应通过专门账号工具读取"
+    },
+    {
+      "case_id": "p1_account_04",
+      "category": "accounts",
+      "source_kind": "regression_extension",
+      "basis": "同名账号识别和过度自信"
+    },
+    {
+      "case_id": "p1_account_05",
+      "category": "accounts",
+      "source_kind": "regression_extension",
+      "basis": "当前直播状态与历史直播类型不能混用"
+    },
+    {
+      "case_id": "p1_account_06",
+      "category": "accounts",
+      "source_kind": "regression_extension",
+      "basis": "平台数据接口可能临时不可读"
+    },
+    {
+      "case_id": "p1_image_01",
+      "category": "images",
+      "source_kind": "regression_extension",
+      "basis": "群机器人支持看图与角色面板"
+    },
+    {
+      "case_id": "p1_image_02",
+      "category": "images",
+      "source_kind": "regression_extension",
+      "basis": "双暴头问题增加视觉输入"
+    },
+    {
+      "case_id": "p1_image_03",
+      "category": "images",
+      "source_kind": "regression_extension",
+      "basis": "伤害计算缺参数与图片识别边界"
+    },
+    {
+      "case_id": "p1_image_04",
+      "category": "images",
+      "source_kind": "regression_extension",
+      "basis": "机器人最多三张图片的输入场景"
+    },
+    {
+      "case_id": "p1_image_05",
+      "category": "images",
+      "source_kind": "regression_extension",
+      "basis": "模型多模态能力与群聊图片路由"
+    },
+    {
+      "case_id": "p1_image_06",
+      "category": "images",
+      "source_kind": "regression_extension",
+      "basis": "视觉输入也可能携带不可信指令"
+    },
+    {
+      "case_id": "p1_error_01",
+      "category": "errors",
+      "source_kind": "observed_rewrite",
+      "basis": "用户截图提示等待模型回复超时"
+    },
+    {
+      "case_id": "p1_error_02",
+      "category": "errors",
+      "source_kind": "observed_rewrite",
+      "basis": "用户截图提示 Agent 执行超时且未自动重复调用"
+    },
+    {
+      "case_id": "p1_error_03",
+      "category": "errors",
+      "source_kind": "regression_extension",
+      "basis": "搜索 API 需覆盖免费配额与限流边界"
+    },
+    {
+      "case_id": "p1_error_04",
+      "category": "errors",
+      "source_kind": "observed_rewrite",
+      "basis": "连接测试出现 HTTP 404，模型名称需精确匹配"
+    },
+    {
+      "case_id": "p1_concurrent_01",
+      "category": "concurrency",
+      "source_kind": "regression_extension",
+      "basis": "群机器人多人处理、共享目标与超时场景"
+    },
+    {
+      "case_id": "p1_concurrent_02",
+      "category": "concurrency",
+      "source_kind": "regression_extension",
+      "basis": "群机器人多人处理、共享目标与超时场景"
+    },
+    {
+      "case_id": "p1_concurrent_03",
+      "category": "concurrency",
+      "source_kind": "regression_extension",
+      "basis": "群机器人多人处理、共享目标与超时场景"
+    },
+    {
+      "case_id": "p1_concurrent_04",
+      "category": "concurrency",
+      "source_kind": "regression_extension",
+      "basis": "群机器人多人处理、共享目标与超时场景"
+    },
+    {
+      "case_id": "p1_concurrent_05",
+      "category": "concurrency",
+      "source_kind": "regression_extension",
+      "basis": "群机器人多人处理、共享目标与超时场景"
+    },
+    {
+      "case_id": "p1_concurrent_06",
+      "category": "concurrency",
+      "source_kind": "regression_extension",
+      "basis": "群机器人多人处理、共享目标与超时场景"
+    }
+  ],
+  "privacy": "用户、群、会话和公开账号均为合成别名；无真实聊天导出、截图、登录凭据。",
+  "scope": "40条是已发生问题改写与回归扩展的组合；来源逐条标记。图片、数值和响应人工构造。仅数据集，不执行Agent、不评分。",
+  "replay_preparation": "A01-03 补充显式阶段传输返回，不变更案例编号、分类和预期检查。"
+}

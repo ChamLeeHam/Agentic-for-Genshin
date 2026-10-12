@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
- <ItemGroup><Compile Include="../../WeaponIcons.cs" Link="WeaponIcons.cs"/><Compile Include="../../NativeClient.cs" Link="NativeClient.cs"/></ItemGroup>
+ <ItemGroup><Compile Include="../../Features/Gacha/WeaponIcons.cs" Link="WeaponIcons.cs"/><Compile Include="../../Services/NativeClient.cs" Link="NativeClient.cs"/><Compile Include="../../Services/RuntimePaths.cs" Link="RuntimePaths.cs"/></ItemGroup>
 </Project>

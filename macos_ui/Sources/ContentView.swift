@@ -1,0 +1,165 @@
+import SwiftUI
+import AppKit
+
+enum Page: String, CaseIterable, Identifiable {
+    case home = "首页签到", gacha = "抽卡记录", panel = "角色面板", battles = "战绩图片", cards = "圣牌管理", test = "识图测试", tencent = "腾讯文档", launcher = "游戏启动与插件", bot = "QQ群机器人", ai = "AI 助手", faq = "常见问题"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .home: return "house"; case .gacha: return "star.circle"; case .panel: return "person.crop.rectangle"; case .battles: return "trophy"; case .cards: return "rectangle.stack"; case .test: return "viewfinder"; case .tencent: return "tablecells"; case .launcher: return "gamecontroller"; case .bot: return "bubble.left.and.bubble.right"; case .ai: return "sparkles"; case .faq: return "questionmark.circle"
+        }
+    }
+}
+struct ContentView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var page: Page? = .home
+    @State private var login = false
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $page) {
+                Section { ForEach(Page.allCases) { item in Label(item.rawValue, systemImage: item.icon).tag(item) } }
+            }.listStyle(.sidebar).navigationTitle("原神小助手").navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
+            Text("macOS · 原生界面").font(.caption).foregroundStyle(.secondary).padding()
+        } detail: {
+            ZStack {
+                if !model.background.isEmpty { Picture(path: model.background).opacity(0.16).ignoresSafeArea() }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        switch page ?? .home {
+                        case .home: HomePage()
+                        case .gacha: GachaPage()
+                        case .panel: PanelPage()
+                        case .battles: BattlesPage()
+                        case .cards: CardsPage()
+                        case .test: RecognitionPage()
+                        case .tencent: TencentPage()
+                        case .bot: BotPage()
+                        case .ai: AIPage()
+                        case .faq: FAQPage()
+                        case .launcher: Card("游戏启动与插件") {
+                            Label("Windows 专用功能", systemImage: "desktopcomputer").font(.headline)
+                            Text("当前游戏启动和插件注入依赖 Windows 游戏程序、DLL 与系统接口，macOS 版不提供注入操作。签到、查询、圣牌、机器人和 AI 功能可通过左侧页面使用。").foregroundStyle(.secondary)
+                        }
+                        }
+                    }.padding(24).frame(maxWidth: 1400, alignment: .leading)
+                    .disabled(model.busy || !model.ready)
+                }
+            }
+            .navigationTitle((page ?? .home).rawValue)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("扫码登录") { login = true }
+                        Button("读取角色") { model.perform("roles_refresh") }
+                        Button("退出登录", role: .destructive) { model.perform("logout") }
+                    } label: { Label(model.state.object("account").text("nickname", "未登录"), systemImage: "person.crop.circle") }
+                    .disabled(model.busy || !model.ready)
+                }
+            }
+            .safeAreaInset(edge: .bottom) { StatusBar() }
+        }
+        .sheet(isPresented: $login) { LoginSheet().environmentObject(model).interactiveDismissDisabled() }
+        .alert("操作提示", isPresented: Binding(get: { !model.error.isEmpty }, set: { if !$0 { model.error = "" } })) { Button("知道了") { model.error = "" } } message: { Text(model.error) }
+    }
+}
+struct StatusBar: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View { StatusContent(backend: model.backend) }
+}
+struct StatusContent: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var backend: Backend
+    var body: some View {
+        HStack(spacing: 10) {
+            if model.busy { ProgressView().controlSize(.small) }
+            Text(model.busy ? backend.progress : model.notice).font(.caption).lineLimit(2)
+            Spacer()
+            if backend.unresolved != nil { Button("核对上次操作") { model.recover() }.disabled(model.busy) }
+            Button { NSWorkspace.shared.open(backend.data) } label: { Image(systemName: "folder") }.help("打开本机数据目录")
+        }.padding(10).background(.bar)
+    }
+}
+struct HomePage: View {
+    @EnvironmentObject var model: AppModel
+    @State private var uid = ""
+    var body: some View {
+        Card("你好，旅行者") {
+            Text("把签到、角色养成和日常工具放在一起。").font(.title3).foregroundStyle(.secondary)
+            HStack { RolePicker(uid: $uid); Button("读取角色") { model.perform("roles_refresh") } }
+            HStack {
+                Button("一键游戏签到") { model.perform("sign", ["kind": "game", "role_index": model.roles.firstIndex(where: { $0.text("uid") == uid }) ?? -1]) }.buttonStyle(.borderedProminent)
+                Button("一键社区签到") { model.perform("sign", ["kind": "community"]) }
+            }.disabled(!model.state.object("account").flag("logged_in"))
+        }
+        Card("签到记录") {
+            if model.state.rows("results").isEmpty { ContentPlaceholder(title: "登录并签到后，在这里查看结果", symbol: "checkmark.seal") }
+            ForEach(model.state.rows("results").indices, id: \.self) { i in
+                let row = model.state.rows("results")[i]
+                HStack { Text(row.text("kind")); Text(row.text("target")); Spacer(); Text(row.text("status")).bold(); Text(row.text("detail")).foregroundStyle(.secondary) }
+                Divider()
+            }
+        }
+        Card("本机设置") {
+            Text("授权与配置使用本机文件密钥保存，不调用 macOS 钥匙串；账号数据保存在当前用户的 Application Support 目录。").foregroundStyle(.secondary)
+            HStack {
+                Button("更新启动器背景") { model.perform("theme_refresh") { model.background = ($0 as? Object)?.text("image") ?? "" } }
+                Button("打开数据目录") { NSWorkspace.shared.open(model.backend.data) }
+            }
+        }
+    }
+}
+struct LoginSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State private var image = ""
+    @State private var status = "正在获取二维码…"
+    @State private var identity = 0
+    @State private var finished = false
+    @State private var loading = true
+    @State private var polling: Task<Void, Never>?
+    var ownedUID: String? = nil
+    var body: some View {
+        VStack(spacing: 20) {
+            Text(ownedUID == nil ? "米游社扫码登录" : "授权完整角色查询").font(.title2.bold())
+            Picture(path: image).frame(width: 240, height: 240)
+            Text(status).multilineTextAlignment(.center)
+            Button(finished ? "完成" : "取消") {
+                polling?.cancel()
+                Task {
+                    if !finished {
+                        do { model.accept(try await model.backend.call(ownedUID == nil ? "qr_cancel" : "panel_owned_login_cancel", ["login_id": identity])) }
+                        catch { model.error = error.localizedDescription }
+                    }
+                    dismiss()
+                }
+            }.disabled(loading)
+        }.padding(32).frame(width: 420)
+        .task {
+            polling = Task {
+                defer { loading = false }
+                do {
+                    let first = try await model.backend.call(ownedUID == nil ? "qr_start" : "panel_owned_login_start", ownedUID.map { ["uid": $0] } ?? [:]) as? Object ?? [:]
+                    image = first.text("image"); identity = first["login_id"] as? Int ?? 0; status = "请使用米游社 App 扫码确认。"; loading = false
+                    for _ in 0..<150 {
+                        try await Task.sleep(nanoseconds: 2_000_000_000)
+                        let params: Object = ownedUID.map { ["uid": $0, "nonce": first.text("nonce")] } ?? ["login_id": identity]
+                        let result = try await model.backend.call(ownedUID == nil ? "qr_query" : "panel_owned_login_query", params) as? Object ?? [:]
+                        switch result.text("status") {
+                        case "Confirmed":
+                            if ownedUID == nil {
+                                model.accept(try await model.backend.call("qr_commit", ["login_id": identity]))
+                                model.accept(try await model.backend.call("profile_refresh"))
+                                model.accept(try await model.backend.call("roles_refresh"))
+                            }
+                            finished = true; status = "授权成功"; return
+                        case "Expired", "Canceled": status = "二维码已失效，请关闭后重新打开。"; return
+                        default: break
+                        }
+                    }
+                    status = "二维码等待超时，请关闭后重新打开。"
+                } catch is CancellationError {} catch { status = error.localizedDescription }
+            }
+        }
+        .onDisappear { polling?.cancel() }
+    }
+}

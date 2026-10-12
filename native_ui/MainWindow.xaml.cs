@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
         Root.SizeChanged+=(_,_)=>SizeHome();Navigation.PaneOpened+=(_,_)=>SizeHome();Navigation.PaneClosed+=(_,_)=>SizeHome();
         windowsSettings.ColorValuesChanged+=(_,_)=>DispatcherQueue.TryEnqueue(ApplyTheme);
         AppWindow.Closing+=(_,e)=>{if(writes>0){e.Cancel=true;ShowNotice("当前操作正在提交，请完成后再关闭。",InfoBarSeverity.Warning);}};
-        Closed+=(_,_)=>{wishClosed=true;themeTimer.Stop();botTimer.Stop();weaponImages?.Dispose();client?.Dispose();};
+        Closed+=(_,_)=>{wishClosed=true;themeTimer.Stop();botTimer.Stop();StopHomeNews();StopDataCenter();weaponImages?.Dispose();client?.Dispose();};
         botTimer.Tick+=async(_,_)=>{if(ready&&busy==0&&!qrOpen&&(page=="bot"||botRunning))try{await LoadBot();}catch(Exception ex){BotStatus.Text=ex.Message;}};
         themeTimer.Tick+=async(_,_)=>{if(page=="home"&&busy==0)await RefreshTheme();};
     }
@@ -48,7 +48,7 @@ public sealed partial class MainWindow : Window
     {
         BusyRing.IsActive=busy>0;BusyRing.Visibility=busy>0?Visibility.Visible:Visibility.Collapsed;
         GameSignButton.IsEnabled=ready&&loggedIn&&busy==0&&state.A("roles").Length>0;
-        CommunitySignButton.IsEnabled=ReadRolesButton.IsEnabled=ready&&loggedIn&&busy==0;
+        CommunitySignButton.IsEnabled=CommunityVerifyButton.IsEnabled=ReadRolesButton.IsEnabled=ready&&loggedIn&&busy==0&&!qrOpen;
         RecognizeButton.IsEnabled=TestRunButton.IsEnabled=ConnectTencentButton.IsEnabled=SaveCardsButton.IsEnabled=ready&&busy==0;
         LoginMenu.IsEnabled=LogoutMenu.IsEnabled=ready&&busy==0&&!qrOpen;LogoutMenu.Visibility=loggedIn?Visibility.Visible:Visibility.Collapsed;
         WishButtons();
@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window
         BattleButtons();
         PanelButtons();
         AiButtons();
+        LauncherButtons();
     }
     async Task<JsonElement> Rpc(string method,object? parameters=null,bool mutation=false)
     {
@@ -87,12 +88,19 @@ public sealed partial class MainWindow : Window
             string[] args=Environment.GetCommandLineArgs();
             Navigate(args.Contains("--open-gacha")?"gacha":args.Contains("--open-test")?"test":args.Contains("--open-tencent")?"tencent":args.Contains("--open-cards")?"cards":"home");
             await RefreshTheme(!args.Contains("--offline-preview"));
+            InitializeHomeNews();
             if(args.Contains("--open-gacha"))await LoadWishes();
             if(args.Contains("--open-bot")){Navigate("bot");await LoadBot();}
+            if(args.Contains("--bot-panel-ui-probe")&&args.Contains("--offline-preview")){await ProbeBotPanelUI(args[Array.IndexOf(args,"--bot-panel-ui-probe")+1]);Close();return;}
             if(args.Contains("--open-battles")){Navigate("battles");await LoadBattle();}
             if(args.Contains("--open-panel")){Navigate("panel");await LoadPanel();}
             if(args.Contains("--panel-ui-probe")&&args.Contains("--offline-preview")){await ProbeOwnedPanelUI(args[Array.IndexOf(args,"--panel-ui-probe")+1]);Close();return;}
             if(args.Contains("--open-ai")){Navigate("ai");await LoadAi();}
+            if(args.Contains("--open-launcher")){Navigate("launcher");await LoadLauncher();}
+            if(args.Contains("--open-data")){Navigate("data");await LoadDataCenter();}
+            if(args.Contains("--data-ui-probe")&&args.Contains("--offline-preview")){Navigate("data");await LoadDataCenter();await ProbeDataCenter(args[Array.IndexOf(args,"--data-ui-probe")+1]);Close();return;}
+            if(args.Contains("--data-timeline-ui-probe")&&args.Contains("--offline-preview")){Navigate("data");await LoadDataCenter();await ProbeDataTimeline(args[Array.IndexOf(args,"--data-timeline-ui-probe")+1]);Close();return;}
+            if(args.Contains("--launcher-ui-probe")&&args.Contains("--offline-preview")){Navigate("launcher");await LoadLauncher();await ProbeLauncherUI(args[Array.IndexOf(args,"--launcher-ui-probe")+1]);Close();return;}
             if(args.Contains("--ai-ui-probe")&&args.Contains("--offline-preview")){await ProbeAiUI(args[Array.IndexOf(args,"--ai-ui-probe")+1]);Close();return;}
             if(args.Contains("--verification-ui-probe")&&args.Contains("--offline-preview"))
             {await ProbeVerificationUI(args[Array.IndexOf(args,"--verification-ui-probe")+1]);Close();return;}
@@ -169,20 +177,25 @@ public sealed partial class MainWindow : Window
     static void SelectStrings(ComboBox box,IEnumerable<string> values,string selected){box.ItemsSource=values.ToArray();box.SelectedItem=selected;if(box.IsEditable)box.Text=selected;}
     void Navigate(string target)
     {
+        bool pageChanged=page!=target;
         page=target;
-        foreach(var item in new (FrameworkElement control,string name)[]{(HomePage,"home"),(CardsPage,"cards"),(TestPage,"test"),(TencentPage,"tencent"),(GachaPage,"gacha"),(BotPage,"bot"),(BattlesPage,"battles"),(PanelPage,"panel"),(AiPage,"ai"),(FaqPage,"faq"),(SettingsPage,"settings")})item.control.Visibility=item.name==target?Visibility.Visible:Visibility.Collapsed;
+        foreach(var item in new (FrameworkElement control,string name)[]{(HomePage,"home"),(CardsPage,"cards"),(TestPage,"test"),(TencentPage,"tencent"),(GachaPage,"gacha"),(BotPage,"bot"),(BattlesPage,"battles"),(PanelPage,"panel"),(AiPage,"ai"),(LauncherPage,"launcher"),(DataCenterPage,"data"),(FaqPage,"faq"),(SettingsPage,"settings")})item.control.Visibility=item.name==target?Visibility.Visible:Visibility.Collapsed;
         var selected=Navigation.MenuItems.Concat(Navigation.FooterMenuItems).OfType<NavigationViewItem>().FirstOrDefault(v=>v.Tag?.ToString()==target);
         object? nav=target=="settings"?Navigation.SettingsItem:selected;if(nav!=null&&!ReferenceEquals(Navigation.SelectedItem,nav))Navigation.SelectedItem=nav;
+        UpdateWorkspaceLayout();
+        if(pageChanged)AnimatePageEntrance();
     }
     async void Navigation_SelectionChanged(NavigationView sender,NavigationViewSelectionChangedEventArgs e)
     {
         if(HomePage==null)return;string target=e.IsSettingsSelected?"settings":(e.SelectedItem as NavigationViewItem)?.Tag?.ToString()??"home";Navigate(target);
+        if(ready&&target=="data")await LoadDataCenter();
         if(ready&&target=="home"&&busy==0&&DateTime.UtcNow-themeUpdated>TimeSpan.FromMinutes(1))await RefreshTheme();
         if(ready&&target=="gacha"&&busy==0)await Run(async()=>await LoadWishes());
         if(ready&&target=="bot"&&busy==0)await Run(LoadBot);
         if(ready&&target=="battles"&&busy==0)await Run(LoadBattle);
         if(ready&&target=="panel"&&busy==0)await Run(LoadPanel);
         if(ready&&target=="ai")try{await LoadAi();}catch(Exception ex){ShowNotice(ex.Message,InfoBarSeverity.Error);}
+        if(ready&&target=="launcher"&&busy==0)await Run(async()=>await LoadLauncher());
     }
     async Task RefreshTheme(bool network=true)
     {
@@ -201,9 +214,10 @@ public sealed partial class MainWindow : Window
     {
         if(HomeDashboard==null)return;
         double pane=Navigation.IsPaneOpen?Navigation.OpenPaneLength:Navigation.CompactPaneLength;
-        HomeDashboard.Width=Math.Max(420,Math.Min(710,Root.ActualWidth-pane-64));
-        HomeSceneSpace.Height=Math.Clamp(Root.ActualHeight-575,100,230);
+        HomeDashboard.Width=Math.Max(0,Math.Min(880,Root.ActualWidth-pane-64));
+        HomeSceneSpace.Height=Math.Clamp(Root.ActualHeight-720,92,160);
         SidebarSignature.Visibility=Navigation.IsPaneOpen?Visibility.Visible:Visibility.Collapsed;
+        UpdateWorkspaceLayout();
     }
     void ThemeChoice_Changed(object sender,SelectionChangedEventArgs e)
     {

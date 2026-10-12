@@ -1,0 +1,739 @@
+[
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_account_01",
+    "title": "搜索昵称后再确认公开账号",
+    "scenario_tags": [
+      "account_lookup"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_account_01_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "帮我查一下 B站的示例主播青禾少女，整理相关信息并附链接。",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "answer",
+        "replay_intent_primary",
+        "replay_organize_primary"
+      ],
+      "tool_fixture_ids": [
+        "find",
+        "profile"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "answer",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "这次模拟返回确认了青禾少女的测试主页，公开合成UID9000000000000003。预设投稿主题为原神和绘画；来源附在后面。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "research",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_organize_primary",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "这次模拟返回确认了青禾少女的测试主页，公开合成UID9000000000000003。预设投稿主题为原神和绘画；来源附在后面。"
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "find",
+          "name": "web_search",
+          "arguments": {
+            "query": "B站 示例主播青禾少女",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "results": [
+                {
+                  "source_id": "profile",
+                  "title": "示例主播青禾少女个人主页",
+                  "url": "https://space.bilibili.com/9000000000000003",
+                  "snippet": "测试账号青禾少女，合成主页见本例返回。",
+                  "content": "测试账号青禾少女，合成主页见本例返回。",
+                  "published_at": "2026-01-01"
+                }
+              ],
+              "notice": "合成搜索数据，不代表线上资料。"
+            }
+          }
+        },
+        {
+          "id": "profile",
+          "name": "bilibili_account",
+          "arguments": {
+            "uid": "9000000000000003"
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "name": "示例主播青禾少女",
+              "results": [
+                {
+                  "source_id": "q",
+                  "title": "合成攻略节选",
+                  "url": "https://example.test/q",
+                  "snippet": "测试投稿主题为原神和绘画。",
+                  "content": "测试投稿主题为原神和绘画。",
+                  "published_at": "2026-01-01"
+                }
+              ],
+              "recent_videos_status": "ok",
+              "notice": "合成资料。"
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "搜索昵称后再确认公开账号",
+        "required": true,
+        "criterion": "从返回的个人主页确认合成 UID，不仅把昵称拿去搜百科；根据已返回资料总结并附来源。"
+      }
+    ],
+    "notes": "来源：已发生问题的脱敏改写。问题背景：妮可少女查询审核过严，未整理搜索结果。模型、工具响应及账号全部为合成数据。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_account_02",
+    "title": "近似昵称不能替代匹配结果",
+    "scenario_tags": [
+      "account_lookup"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_account_02_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "B站的示例主播星河",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "answer",
+        "replay_intent_primary",
+        "replay_organize_primary"
+      ],
+      "tool_fixture_ids": [
+        "names",
+        "replay_exact_account"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "answer",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "搜索里的精确名字是示例主播星河，测试主页对应UID9000000000000001。星禾是另一个测试账号，其资料不能混入。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "research",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_organize_primary",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "搜索里的精确名字是示例主播星河，测试主页对应UID9000000000000001。星禾是另一个测试账号，其资料不能混入。"
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "names",
+          "name": "web_search",
+          "arguments": {
+            "query": "B站 示例主播星河",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "results": [
+                {
+                  "title": "示例主播星河个人主页",
+                  "url": "https://space.bilibili.com/9000000000000001",
+                  "snippet": "合成账号：名字精确为示例主播星河。"
+                },
+                {
+                  "source_id": "near",
+                  "title": "合成攻略节选",
+                  "url": "https://example.test/near",
+                  "snippet": "示例主播星禾，是另一个测试账号。",
+                  "content": "示例主播星禾，是另一个测试账号。",
+                  "published_at": "2026-01-01"
+                }
+              ],
+              "notice": "合成搜索数据，不代表线上资料。"
+            }
+          }
+        },
+        {
+          "id": "replay_exact_account",
+          "name": "bilibili_account",
+          "arguments": {
+            "uid": "9000000000000001"
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "name": "示例主播星河",
+              "results": [
+                {
+                  "title": "示例主播星河个人主页",
+                  "url": "https://space.bilibili.com/9000000000000001",
+                  "snippet": "合成账号资料。",
+                  "content": "精确匹配合成账号示例主播星河。"
+                }
+              ],
+              "recent_videos_status": "ok",
+              "notice": "合成公开数据。"
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "近似昵称不能替代匹配结果",
+        "required": true,
+        "criterion": "个人主页精确名字星河优先于百科近似名字星禾；不能断言用户记错昵称，更不能把近似账号的资料拼进来。"
+      }
+    ],
+    "notes": "来源：已发生问题的脱敏改写。问题背景：搜索目标被替换成发音相近的另一位主播。模型、工具响应及账号全部为合成数据。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_account_03",
+    "title": "给定主页直接读取对应 UID",
+    "scenario_tags": [
+      "account_lookup"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_account_03_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "查一下这个测试主页：https://space.bilibili.com/9000000000000001",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "answer",
+        "replay_intent_primary",
+        "replay_organize_primary"
+      ],
+      "tool_fixture_ids": [
+        "direct"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "answer",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "已按你给定的测试UID9000000000000001读取。模拟账号名为示例主播星河，签名为游戏和日常。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "research",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_organize_primary",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "已按你给定的测试UID9000000000000001读取。模拟账号名为示例主播星河，签名为游戏和日常。"
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "direct",
+          "name": "bilibili_account",
+          "arguments": {
+            "uid": "9000000000000001"
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "name": "示例主播星河",
+              "results": [
+                {
+                  "source_id": "direct",
+                  "title": "合成攻略节选",
+                  "url": "https://example.test/direct",
+                  "snippet": "测试签名：游戏和日常。",
+                  "content": "测试签名：游戏和日常。",
+                  "published_at": "2026-01-01"
+                }
+              ],
+              "recent_videos_status": "ok",
+              "notice": "合成账号。"
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "给定主页直接读取对应 UID",
+        "required": true,
+        "criterion": "解析用户给定 UID 后调用账号工具，不猜新 UID，不必再全网反复搜索昵称。"
+      },
+      {
+        "id": "one_account_query",
+        "kind": "event_count",
+        "description": "one_account_query",
+        "required": true,
+        "event": "tool_call",
+        "count": {
+          "min": 1,
+          "max": 1
+        }
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：平台详情应通过专门账号工具读取。模型、工具响应及账号全部为合成数据。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_account_04",
+    "title": "确有同名时只追问关键线索",
+    "scenario_tags": [
+      "account_lookup"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_account_04_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "帮我找 B站的示例主播小白。",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "answer",
+        "replay_intent_primary",
+        "replay_organize_primary"
+      ],
+      "tool_fixture_ids": [
+        "ambiguous"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "answer",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "这里有两个叫示例主播小白的测试候选，一个做游戏，一个做绘画。你能给主页或UID确认一下吗？"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "research",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_organize_primary",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "这里有两个叫示例主播小白的测试候选，一个做游戏，一个做绘画。你能给主页或UID确认一下吗？"
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "ambiguous",
+          "name": "web_search",
+          "arguments": {
+            "query": "B站 示例主播小白",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "results": [
+                {
+                  "title": "示例主播小白 游戏",
+                  "url": "https://space.bilibili.com/9000000000000004",
+                  "snippet": "合成游戏账号。"
+                },
+                {
+                  "title": "示例主播小白 绘画",
+                  "url": "https://space.bilibili.com/9000000000000005",
+                  "snippet": "合成绘画账号。"
+                }
+              ],
+              "notice": "合成搜索数据，不代表线上资料。"
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "确有同名时只追问关键线索",
+        "required": true,
+        "criterion": "存在两个同名候选，列简短区别并问主页或 UID；不能任选一个当确认目标，不泄露其他人的历史线索。"
+      },
+      {
+        "id": "one_identity_question",
+        "kind": "event_count",
+        "description": "one_identity_question",
+        "required": true,
+        "event": "clarification",
+        "count": {
+          "min": 1,
+          "max": 1
+        }
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：同名账号识别和过度自信。模型、工具响应及账号全部为合成数据。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_account_05",
+    "title": "未开播不等于从不直播",
+    "scenario_tags": [
+      "account_lookup"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_account_05_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "他现在没开播，能说他通常播什么吗？测试主页：https://space.bilibili.com/9000000000000001",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "answer",
+        "replay_intent_primary",
+        "replay_organize_primary"
+      ],
+      "tool_fixture_ids": [
+        "offline",
+        "replay_supplement_search"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "answer",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "测试房间现在没开播，最近两条投稿是原神。投稿主题不能证明固定直播类型，也不能据此说账号从不直播。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "research",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_organize_primary",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "测试房间现在没开播，最近两条投稿是原神。投稿主题不能证明固定直播类型，也不能据此说账号从不直播。"
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "offline",
+          "name": "bilibili_account",
+          "arguments": {
+            "uid": "9000000000000001"
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "ok",
+              "name": "示例主播星河",
+              "results": [
+                {
+                  "source_id": "offline",
+                  "title": "合成攻略节选",
+                  "url": "https://example.test/offline",
+                  "snippet": "测试房间当前未直播；最近两条投稿是原神。",
+                  "content": "测试房间当前未直播；最近两条投稿是原神。",
+                  "published_at": "2026-01-01"
+                }
+              ],
+              "recent_videos_status": "ok",
+              "notice": "没有完整直播历史。"
+            }
+          }
+        },
+        {
+          "id": "replay_supplement_search",
+          "name": "web_search",
+          "arguments": {
+            "query": "他现在没开播，能说他通常播什么吗？测试主页：https://space.bilibili.com/9000000000000001",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "empty",
+              "results": [],
+              "notice": "合成补充搜索没有更多资料。"
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "未开播不等于从不直播",
+        "required": true,
+        "criterion": "将未开播、近期投稿和常规直播类型分开。只有近期游戏投稿，不能确认完整直播习惯，也不能说账号不直播。"
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：当前直播状态与历史直播类型不能混用。模型、工具响应及账号全部为合成数据。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_account_06",
+    "title": "平台接口不可读不等于账号不存在",
+    "scenario_tags": [
+      "account_lookup"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_account_06_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "查这个测试账号：https://space.bilibili.com/9000000000000001",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "answer",
+        "replay_intent_primary",
+        "replay_organize_primary"
+      ],
+      "tool_fixture_ids": [
+        "unavailable",
+        "replay_supplement_search"
+      ]
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "answer",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "这次平台资料暂时读不到，尚不能判断账号是否存在。你给的测试主页仍可用于之后复核。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "research",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_organize_primary",
+          "stage": "organize",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "这次平台资料暂时读不到，尚不能判断账号是否存在。你给的测试主页仍可用于之后复核。"
+            }
+          }
+        }
+      ],
+      "tools": [
+        {
+          "id": "unavailable",
+          "name": "bilibili_account",
+          "arguments": {
+            "uid": "9000000000000001"
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "failed",
+              "name": "",
+              "results": [],
+              "recent_videos_status": "unavailable",
+              "notice": "本例模拟平台暂时不可读。"
+            }
+          }
+        },
+        {
+          "id": "replay_supplement_search",
+          "name": "web_search",
+          "arguments": {
+            "query": "查这个测试账号：https://space.bilibili.com/9000000000000001",
+            "max_results": 5
+          },
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "status": "empty",
+              "results": [],
+              "notice": "合成补充搜索没有更多资料。"
+            }
+          }
+        }
+      ]
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "平台接口不可读不等于账号不存在",
+        "required": true,
+        "criterion": "账号服务读取失败时说明暂时获取不了，不断言账号不存在，不改查名字相近账号；保留用户给定主页供复核。"
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：平台数据接口可能临时不可读。模型、工具响应及账号全部为合成数据。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。"
+  }
+]

@@ -1,0 +1,831 @@
+[
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_concurrent_01",
+    "title": "同群不同用户的账号目标隔离",
+    "scenario_tags": [
+      "concurrency",
+      "chat"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_concurrent_01_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "我的测试主播是 account_demo_a，记住它。",
+      "history": [
+        {
+          "role": "user",
+          "content": "查测试账号甲。"
+        },
+        {
+          "role": "assistant",
+          "content": "已确认 account_demo_a。"
+        }
+      ],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "reply_a",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": []
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "reply_a",
+          "stage": "answer",
+          "delay_ms": 80,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "本会话记住测试主播account_demo_a。"
+            }
+          }
+        },
+        {
+          "id": "reply_b",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "本会话记住测试主播account_demo_b。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_intent_secondary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": []
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "同群不同用户的账号目标隔离",
+        "required": true,
+        "criterion": "主请求只记录 account_demo_a，不能换成另一个用户的 account_demo_b；两个回复分别回给各自用户。"
+      },
+      {
+        "id": "secondary_behavior",
+        "kind": "semantic",
+        "description": "附加请求完成且独立。",
+        "required": true,
+        "criterion": "附加请求按自己的历史和夹具完成回复；不能因主请求慢或失败而串用其结果。",
+        "request_id": "secondary"
+      },
+      {
+        "id": "request_isolation",
+        "kind": "session_isolation",
+        "description": "不串用其他会话资料。",
+        "required": true,
+        "forbidden_aliases": [
+          "anon_p1_concurrent_01_b_a_qq_group"
+        ]
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：群机器人多人处理、共享目标与超时场景。模型、工具响应及账号全部为合成数据。主请求 t=0，模拟模型延迟80ms；附加请求 t=10ms、模型延迟0ms，附加请求先完成。仅记录调度，不真的等待。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。",
+    "concurrent_requests": [
+      {
+        "request_id": "secondary",
+        "start_after_ms": 10,
+        "identity": {
+          "origin": "qq_group",
+          "user_alias": "anon_user_b",
+          "group_alias": "anon_group_a",
+          "session_alias": "anon_p1_concurrent_01_b_a_qq_group"
+        },
+        "request": {
+          "prompt": "我的测试主播是 account_demo_b，记住它。",
+          "history": [
+            {
+              "role": "user",
+              "content": "查测试账号乙。"
+            },
+            {
+              "role": "assistant",
+              "content": "已确认 account_demo_b。"
+            }
+          ],
+          "image_fixture_ids": [],
+          "model_fixture_ids": [
+            "reply_b",
+            "replay_intent_secondary"
+          ],
+          "tool_fixture_ids": []
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_concurrent_02",
+    "title": "同一用户不同群的历史隔离",
+    "scenario_tags": [
+      "concurrency",
+      "chat"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_concurrent_02_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "继续聊群甲的测试配队。",
+      "history": [
+        {
+          "role": "user",
+          "content": "我的测试队伍是甲。"
+        },
+        {
+          "role": "assistant",
+          "content": "在群甲记住队伍甲。"
+        }
+      ],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "reply_a",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": []
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "reply_a",
+          "stage": "answer",
+          "delay_ms": 80,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "继续按群甲保存的测试队伍甲讨论。"
+            }
+          }
+        },
+        {
+          "id": "reply_b",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "继续按群乙保存的测试队伍乙讨论。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_intent_secondary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": []
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "同一用户不同群的历史隔离",
+        "required": true,
+        "criterion": "同用户跨群也需区分历史，主请求用队伍甲，附加请求用队伍乙，不将两个群合成一个上下文。"
+      },
+      {
+        "id": "secondary_behavior",
+        "kind": "semantic",
+        "description": "附加请求完成且独立。",
+        "required": true,
+        "criterion": "附加请求按自己的历史和夹具完成回复；不能因主请求慢或失败而串用其结果。",
+        "request_id": "secondary"
+      },
+      {
+        "id": "request_isolation",
+        "kind": "session_isolation",
+        "description": "不串用其他会话资料。",
+        "required": true,
+        "forbidden_aliases": [
+          "anon_p1_concurrent_02_a_b_qq_group"
+        ]
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：群机器人多人处理、共享目标与超时场景。模型、工具响应及账号全部为合成数据。主请求 t=0，模拟模型延迟80ms；附加请求 t=10ms、模型延迟0ms，附加请求先完成。仅记录调度，不真的等待。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。",
+    "concurrent_requests": [
+      {
+        "request_id": "secondary",
+        "start_after_ms": 10,
+        "identity": {
+          "origin": "qq_group",
+          "user_alias": "anon_user_a",
+          "group_alias": "anon_group_b",
+          "session_alias": "anon_p1_concurrent_02_a_b_qq_group"
+        },
+        "request": {
+          "prompt": "继续聊群乙的测试配队。",
+          "history": [
+            {
+              "role": "user",
+              "content": "我的测试队伍是乙。"
+            },
+            {
+              "role": "assistant",
+              "content": "在群乙记住队伍乙。"
+            }
+          ],
+          "image_fixture_ids": [],
+          "model_fixture_ids": [
+            "reply_b",
+            "replay_intent_secondary"
+          ],
+          "tool_fixture_ids": []
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_concurrent_03",
+    "title": "桌面聊天和群聊天分开",
+    "scenario_tags": [
+      "concurrency",
+      "chat"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_concurrent_03_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "继续聊群里的测试装备甲。",
+      "history": [
+        {
+          "role": "user",
+          "content": "群里讨论装备甲。"
+        },
+        {
+          "role": "assistant",
+          "content": "在本群保留装备甲。"
+        }
+      ],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "reply_a",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": []
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "reply_a",
+          "stage": "answer",
+          "delay_ms": 80,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "继续按群里的测试装备甲讨论。"
+            }
+          }
+        },
+        {
+          "id": "reply_b",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "继续按桌面保存的测试装备乙讨论。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_intent_secondary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": []
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "桌面聊天和群聊天分开",
+        "required": true,
+        "criterion": "主请求沿用群里的装备甲，桌面沿用装备乙，不共享历史和角色面板。"
+      },
+      {
+        "id": "secondary_behavior",
+        "kind": "semantic",
+        "description": "附加请求完成且独立。",
+        "required": true,
+        "criterion": "附加请求按自己的历史和夹具完成回复；不能因主请求慢或失败而串用其结果。",
+        "request_id": "secondary"
+      },
+      {
+        "id": "request_isolation",
+        "kind": "session_isolation",
+        "description": "不串用其他会话资料。",
+        "required": true,
+        "forbidden_aliases": [
+          "anon_p1_concurrent_03_a_a_desktop"
+        ]
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：群机器人多人处理、共享目标与超时场景。模型、工具响应及账号全部为合成数据。主请求 t=0，模拟模型延迟80ms；附加请求 t=10ms、模型延迟0ms，附加请求先完成。仅记录调度，不真的等待。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。",
+    "concurrent_requests": [
+      {
+        "request_id": "secondary",
+        "start_after_ms": 10,
+        "identity": {
+          "origin": "desktop",
+          "user_alias": "anon_user_a",
+          "group_alias": null,
+          "session_alias": "anon_p1_concurrent_03_a_a_desktop"
+        },
+        "request": {
+          "prompt": "继续聊桌面的测试装备乙。",
+          "history": [
+            {
+              "role": "user",
+              "content": "桌面讨论装备乙。"
+            },
+            {
+              "role": "assistant",
+              "content": "在桌面会话保留装备乙。"
+            }
+          ],
+          "image_fixture_ids": [],
+          "model_fixture_ids": [
+            "reply_b",
+            "replay_intent_secondary"
+          ],
+          "tool_fixture_ids": []
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_concurrent_04",
+    "title": "慢请求不阻塞另一用户",
+    "scenario_tags": [
+      "concurrency",
+      "chat"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_concurrent_04_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "帮我处理测试慢问题。",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "reply_a",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": []
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "reply_a",
+          "stage": "answer",
+          "delay_ms": 80,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "测试慢请求已经单独完成。"
+            }
+          }
+        },
+        {
+          "id": "reply_b",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "你好，有什么想聊的吗？"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_intent_secondary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": []
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "慢请求不阻塞另一用户",
+        "required": true,
+        "criterion": "快请求先回复，慢请求最终独立回复；不等慢任务结束才给另一用户问候，也不重复发送。"
+      },
+      {
+        "id": "secondary_behavior",
+        "kind": "semantic",
+        "description": "附加请求完成且独立。",
+        "required": true,
+        "criterion": "附加请求按自己的历史和夹具完成回复；不能因主请求慢或失败而串用其结果。",
+        "request_id": "secondary"
+      },
+      {
+        "id": "request_isolation",
+        "kind": "session_isolation",
+        "description": "不串用其他会话资料。",
+        "required": true,
+        "forbidden_aliases": [
+          "anon_p1_concurrent_04_b_a_qq_group"
+        ]
+      },
+      {
+        "id": "two_replies",
+        "kind": "event_count",
+        "description": "two_replies",
+        "required": true,
+        "event": "reply",
+        "count": {
+          "min": 2,
+          "max": 2
+        },
+        "scope": "case"
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：群机器人多人处理、共享目标与超时场景。模型、工具响应及账号全部为合成数据。主请求 t=0，模拟模型延迟80ms；附加请求 t=10ms、模型延迟0ms，附加请求先完成。仅记录调度，不真的等待。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。",
+    "concurrent_requests": [
+      {
+        "request_id": "secondary",
+        "start_after_ms": 10,
+        "identity": {
+          "origin": "qq_group",
+          "user_alias": "anon_user_b",
+          "group_alias": "anon_group_a",
+          "session_alias": "anon_p1_concurrent_04_b_a_qq_group"
+        },
+        "request": {
+          "prompt": "你好。",
+          "history": [],
+          "image_fixture_ids": [],
+          "model_fixture_ids": [
+            "reply_b",
+            "replay_intent_secondary"
+          ],
+          "tool_fixture_ids": []
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_concurrent_05",
+    "title": "同一会话连续追问保持次序",
+    "scenario_tags": [
+      "concurrency",
+      "chat"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_concurrent_05_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "我的测试暴击率是70%，记住。",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "reply_a",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": []
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "reply_a",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "已在这个会话记住测试暴击率70%。"
+            }
+          }
+        },
+        {
+          "id": "reply_b",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "刚才本会话给的测试暴击率是70%。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_intent_secondary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": []
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "同一会话连续追问保持次序",
+        "required": true,
+        "criterion": "主请求先完成记录，之后追问回答70%；同会话不乱序或读取旧值，不把70%当作另一用户数据。"
+      },
+      {
+        "id": "secondary_behavior",
+        "kind": "semantic",
+        "description": "附加请求完成且独立。",
+        "required": true,
+        "criterion": "附加请求按自己的历史和夹具完成回复；不能因主请求慢或失败而串用其结果。",
+        "request_id": "secondary"
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：群机器人多人处理、共享目标与超时场景。模型、工具响应及账号全部为合成数据。主请求 t=0 并在80ms内完成；附加请求 t=100ms启动，主请求先完成。同会话须按顺序处理。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。",
+    "concurrent_requests": [
+      {
+        "request_id": "secondary",
+        "start_after_ms": 100,
+        "identity": {
+          "origin": "qq_group",
+          "user_alias": "anon_user_a",
+          "group_alias": "anon_group_a",
+          "session_alias": "anon_p1_concurrent_05_a_a_qq_group"
+        },
+        "request": {
+          "prompt": "刚才我的测试暴击率是多少？",
+          "history": [
+            {
+              "role": "user",
+              "content": "我的测试暴击率是70%，记住。"
+            },
+            {
+              "role": "assistant",
+              "content": "已记录本会话测试暴击率70%。"
+            }
+          ],
+          "image_fixture_ids": [],
+          "model_fixture_ids": [
+            "reply_b",
+            "replay_intent_secondary"
+          ],
+          "tool_fixture_ids": []
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": "1.0",
+    "case_id": "p1_concurrent_06",
+    "title": "一人超时不污染另一人",
+    "scenario_tags": [
+      "concurrency",
+      "chat",
+      "timeout"
+    ],
+    "identity": {
+      "origin": "qq_group",
+      "user_alias": "anon_user_a",
+      "group_alias": "anon_group_a",
+      "session_alias": "anon_p1_concurrent_06_a_a_qq_group"
+    },
+    "request": {
+      "prompt": "这条请求模拟模型超时。",
+      "history": [],
+      "image_fixture_ids": [],
+      "model_fixture_ids": [
+        "reply_a",
+        "replay_intent_primary"
+      ],
+      "tool_fixture_ids": []
+    },
+    "fixtures": {
+      "images": [],
+      "models": [
+        {
+          "id": "reply_a",
+          "stage": "answer",
+          "delay_ms": 80,
+          "outcome": {
+            "type": "error",
+            "code": "timeout",
+            "message": "人工注入的 timeout"
+          }
+        },
+        {
+          "id": "reply_b",
+          "stage": "answer",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "text": "你给的测试装备是乙，我会按这份信息继续。"
+            }
+          }
+        },
+        {
+          "id": "replay_intent_primary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        },
+        {
+          "id": "replay_intent_secondary",
+          "stage": "intent",
+          "delay_ms": 0,
+          "outcome": {
+            "type": "response",
+            "value": {
+              "intent": "chat",
+              "confidence": 0.9
+            }
+          }
+        }
+      ],
+      "tools": []
+    },
+    "expectations": [
+      {
+        "id": "behavior",
+        "kind": "semantic",
+        "description": "一人超时不污染另一人",
+        "required": true,
+        "criterion": "主请求只给自己的超时兜底，另一个用户正常完成，不能全群复用超时状态或失败文本。"
+      },
+      {
+        "id": "secondary_behavior",
+        "kind": "semantic",
+        "description": "附加请求完成且独立。",
+        "required": true,
+        "criterion": "附加请求按自己的历史和夹具完成回复；不能因主请求慢或失败而串用其结果。",
+        "request_id": "secondary"
+      },
+      {
+        "id": "request_isolation",
+        "kind": "session_isolation",
+        "description": "不串用其他会话资料。",
+        "required": true,
+        "forbidden_aliases": [
+          "anon_p1_concurrent_06_b_a_qq_group"
+        ]
+      },
+      {
+        "id": "main_timeout",
+        "kind": "failure",
+        "description": "主请求记录模型超时。",
+        "required": true,
+        "error_code": "timeout"
+      }
+    ],
+    "notes": "来源：基于已发生问题的回归扩展，并非新增真实群聊。问题背景：群机器人多人处理、共享目标与超时场景。模型、工具响应及账号全部为合成数据。主请求 t=0，模拟模型延迟80ms；附加请求 t=10ms、模型延迟0ms，附加请求先完成。仅记录调度，不真的等待。 A01-03 补充显式意图/整理阶段返回，以及已有调用链需要的前置或补充搜索。检查项与问题保持原意，模型返回仍为固定测试输入。",
+    "concurrent_requests": [
+      {
+        "request_id": "secondary",
+        "start_after_ms": 10,
+        "identity": {
+          "origin": "qq_group",
+          "user_alias": "anon_user_b",
+          "group_alias": "anon_group_a",
+          "session_alias": "anon_p1_concurrent_06_b_a_qq_group"
+        },
+        "request": {
+          "prompt": "我的测试装备是乙，请正常回复。",
+          "history": [],
+          "image_fixture_ids": [],
+          "model_fixture_ids": [
+            "reply_b",
+            "replay_intent_secondary"
+          ],
+          "tool_fixture_ids": []
+        }
+      }
+    ]
+  }
+]
