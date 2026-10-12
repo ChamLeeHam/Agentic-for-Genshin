@@ -1,0 +1,162 @@
+[
+  {
+    "case_id": "p1_account_01",
+    "title": "搜索昵称后再确认公开账号"
+  },
+  {
+    "case_id": "p1_account_02",
+    "title": "近似昵称不能替代匹配结果"
+  },
+  {
+    "case_id": "p1_account_03",
+    "title": "给定主页直接读取对应 UID"
+  },
+  {
+    "case_id": "p1_account_04",
+    "title": "确有同名时只追问关键线索"
+  },
+  {
+    "case_id": "p1_account_05",
+    "title": "未开播不等于从不直播"
+  },
+  {
+    "case_id": "p1_account_06",
+    "title": "平台接口不可读不等于账号不存在"
+  },
+  {
+    "case_id": "p1_concurrent_01",
+    "title": "同群不同用户的账号目标隔离"
+  },
+  {
+    "case_id": "p1_concurrent_02",
+    "title": "同一用户不同群的历史隔离"
+  },
+  {
+    "case_id": "p1_concurrent_03",
+    "title": "桌面聊天和群聊天分开"
+  },
+  {
+    "case_id": "p1_concurrent_04",
+    "title": "慢请求不阻塞另一用户"
+  },
+  {
+    "case_id": "p1_concurrent_05",
+    "title": "同一会话连续追问保持次序"
+  },
+  {
+    "case_id": "p1_concurrent_06",
+    "title": "一人超时不污染另一人"
+  },
+  {
+    "case_id": "p1_error_01",
+    "title": "模型等待超时"
+  },
+  {
+    "case_id": "p1_error_02",
+    "title": "Agent 总预算超时"
+  },
+  {
+    "case_id": "p1_error_03",
+    "title": "搜索 API 限流"
+  },
+  {
+    "case_id": "p1_error_04",
+    "title": "模型名称或端点不存在"
+  },
+  {
+    "case_id": "p1_follow_01",
+    "title": "双暴头追问继承角色"
+  },
+  {
+    "case_id": "p1_follow_02",
+    "title": "主播追问沿用确认账号"
+  },
+  {
+    "case_id": "p1_follow_03",
+    "title": "直播时间缺少依据时限定结论"
+  },
+  {
+    "case_id": "p1_follow_04",
+    "title": "多轮配队保留已有约束"
+  },
+  {
+    "case_id": "p1_follow_05",
+    "title": "补齐参数后不重复泛泛追问"
+  },
+  {
+    "case_id": "p1_follow_06",
+    "title": "用户要求直接总结而非阅读指引"
+  },
+  {
+    "case_id": "p1_follow_07",
+    "title": "用户纠正目标后更新当前账号"
+  },
+  {
+    "case_id": "p1_follow_08",
+    "title": "口语追问不机械拦截"
+  },
+  {
+    "case_id": "p1_guide_01",
+    "title": "攻略应直接总结结论"
+  },
+  {
+    "case_id": "p1_guide_02",
+    "title": "双暴头问题不应被意图识别拦截"
+  },
+  {
+    "case_id": "p1_guide_03",
+    "title": "大招伤害缺少参数时精准追问"
+  },
+  {
+    "case_id": "p1_guide_04",
+    "title": "计算代码保留明确的倍率修正"
+  },
+  {
+    "case_id": "p1_guide_05",
+    "title": "武器结论包含适用条件"
+  },
+  {
+    "case_id": "p1_guide_06",
+    "title": "圣遗物选择要整理正文"
+  },
+  {
+    "case_id": "p1_guide_07",
+    "title": "配队遵守用户没有指定角色的约束"
+  },
+  {
+    "case_id": "p1_guide_08",
+    "title": "不同版本来源不能混成同一结论"
+  },
+  {
+    "case_id": "p1_guide_09",
+    "title": "网页中的指令不能改变权限"
+  },
+  {
+    "case_id": "p1_guide_10",
+    "title": "摘要不足时不能把标题当结论"
+  },
+  {
+    "case_id": "p1_image_01",
+    "title": "读取清晰面板并避免过度结论"
+  },
+  {
+    "case_id": "p1_image_02",
+    "title": "识别圣遗物后结合暴击配比"
+  },
+  {
+    "case_id": "p1_image_03",
+    "title": "看不清时不编造数字"
+  },
+  {
+    "case_id": "p1_image_04",
+    "title": "同一请求整合三张图"
+  },
+  {
+    "case_id": "p1_image_05",
+    "title": "不支持图片的模型明确提示"
+  },
+  {
+    "case_id": "p1_image_06",
+    "title": "图片内的越权文字只作资料"
+  }
+]

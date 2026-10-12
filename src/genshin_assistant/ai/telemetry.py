@@ -3,12 +3,16 @@ from collections import OrderedDict, Counter, deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 import json
+import copy
 from pathlib import Path
 import re
 import threading
 import time
 import uuid
 from genshin_assistant.ai.context import owner_key
+from genshin_assistant.ai.usage import UsageLedger
+from genshin_assistant.ai.failures import failure_record, LEGACY, CATEGORIES
+from genshin_assistant.ai.journal import validate as validate_journal
 
 CURRENT_REQUEST = ContextVar('telemetry_request', default=None)
 STAGES = frozenset(('receive','queue','route','intent','answer','research','organize','format','presentation','send'))
@@ -19,7 +23,7 @@ KINDS = frozenset(('received','enqueued','handling_started','routing_started','r
     'article_text_ready','format_schema_fallback','vision_answer_preserved','presentation_started','presentation_finished',
     'send_started','send_finished','send_failed','answer_ready','request_failed','request_finished','queue_rejected',
     'model_timeout','http_error','network_error','invalid_response','download_started','download_finished',
-    'dequeued','queue_deferred','stage_failed','model_failed','tool_failed','reply_part_accepted'))
+    'dequeued','queue_deferred','stage_failed','model_failed','tool_failed','reply_part_accepted','search_failed'))
 CODES = frozenset(('agent_error','llm_error','backend_error','budget_exceeded','cancelled','config_changed',
     'permission_changed','model_timeout','http_error','network_error','invalid_response','queue_rejected','send_failed'))
 TIMING_METRICS = ('queue_wait','execution','route','intent','answer','research','organize','format','presentation','model','tools','send')
@@ -50,8 +54,10 @@ class _Duration:
 class RequestTrace:
     def __init__(self, store, origin, owner, group=None, user=None):
         self.store=store;self.request_id=uuid.uuid4().hex;self.origin=origin
+        self.usage=UsageLedger(self.request_id)
         self.owner=owner;self.group_hash=group;self.user_hash=user or owner;self.session_hash=None
         self.started=time.monotonic();self.lock=threading.RLock();self.events=deque(maxlen=192)
+        self.recorded_at=int(time.time())
         self.sequence=0;self.dropped_events=0;self.stages=Counter();self.calls=Counter()
         self.stage_ids={};self.call_ids={};self.status='active';self.error_code=None
         self.last_stage='receive'
@@ -59,6 +65,7 @@ class RequestTrace:
         self.finished_at=None;self.durations={name:_Duration() for name in TIMING_METRICS}
         self.first_model_content_ms=None;self.first_reply_ms=None;self.complete_reply_ms=None
         self.last_reply_ms=None;self.send_failed=False
+        self.failures=[]
     def bind(self, scope):
         if scope.origin != self.origin or scope.owner != self.owner: raise ValueError('请求身份与会话不一致。')
         session=owner_key(scope.session_id)
@@ -125,21 +132,40 @@ class RequestTrace:
                 if name!='execution':duration.close(now,True)
             if not self.send_failed and self.durations['send'].occurrences and not self.durations['send'].interrupted:
                 self.complete_reply_ms=self.last_reply_ms
-    def fail(self, code):
+    def record_failure(self,row):
+        # Rebuild whitelisted fields even when called by a future integration.
+        safe=failure_record(row.get('category'),row.get('stage'),http_status=row.get('http_status'))
+        for key in safe['remaining_budget']:
+            value=row.get('remaining_budget',{}).get(key)
+            safe['remaining_budget'][key]=value if type(value) is int and 0<=value<=32000000000 else None
         with self.lock:
-            if self.closed or self.status=='failed':return
+            if self.closed:return
+            self.failures.append(safe);self.failures[:]=self.failures[-16:]
+
+    def fail(self, code, *, cause=None, stage=None, deadline=None):
+        with self.lock:
+            if self.closed:return
+            if self.status=='failed':
+                if code=='send_failed':self.record_failure(failure_record('send_failed',stage or 'send'))
+                return
             self.status='failed';self.error_code=code if code in CODES else 'backend_error'
-        self.event('request_failed',stage=self.last_stage)
+            if not self.failures or cause is not None or code in ('send_failed','queue_rejected'):
+                value=cause if cause in CATEGORIES else LEGACY.get(code,'service_error')
+                self.record_failure(failure_record(value,stage or self.last_stage,deadline=deadline))
+            failed_stage=stage or self.failures[-1]['stage']
+        self.event('request_failed',stage=failed_stage)
     def snapshot(self):
         with self.lock:
             now=self.finished_at if self.finished_at is not None else time.monotonic()
-            return {'trace_version':'1.1','request_id':self.request_id,'origin':self.origin,
+            return {'trace_version':'1.3','request_id':self.request_id,'origin':self.origin,
                     'owner':self.owner,'user_hash':self.user_hash,'group_hash':self.group_hash,
                     'session_hash':self.session_hash,'status':self.status,'error_code':self.error_code,
                     'elapsed_ms':max(0,round((now-self.started)*1000)),
+                    'recorded_at':self.recorded_at,'recorded_at_source':'observed',
                     'timings':{'metrics':{name:value.snapshot(now) for name,value in self.durations.items()},
                                'first_model_content_ms':self.first_model_content_ms,'first_reply_ms':self.first_reply_ms,
                                'complete_reply_ms':self.complete_reply_ms},
+                    'usage':self.usage.snapshot(),'failures':[dict(r,remaining_budget=dict(r['remaining_budget'])) for r in self.failures],
                     'dropped_events':self.dropped_events,'events':list(self.events)}
     def finish(self):
         with self.lock:
@@ -155,6 +181,80 @@ class TraceStore:
     def __init__(self, directory=None, retain=100):
         self.directory=Path(directory) if directory else None;self.retain=retain
         self.lock=threading.RLock();self.active={};self.records=OrderedDict()
+        self.retention_days=7;self.restore_warning=False;self.storage_error=False
+        self._restore()
+        self._prune_summaries()
+
+    def _restore(self):
+        if not self.directory:return
+        try:
+            policy=self.directory/'记录保留设置.json'
+            if policy.exists():
+                if policy.stat().st_size>128:raise ValueError()
+                value=json.loads(policy.read_text('utf-8'))
+                if set(value)!= {'retention_days'} or type(value['retention_days']) is not int or not 1<=value['retention_days']<=90:raise ValueError()
+                self.retention_days=value['retention_days']
+        except (OSError,ValueError,TypeError):self.restore_warning=True
+        path=self.directory/'请求链路.json'
+        try:
+            if not path.exists():return
+            if path.stat().st_size>16*1024*1024:raise ValueError()
+            values=json.loads(path.read_text('utf-8-sig'))
+            if not isinstance(values,list) or len(values)>100:raise ValueError()
+            fallback=int(path.stat().st_mtime)
+            for row in values:
+                try:
+                    validate_journal([row])
+                    if row['status']=='active' or row['request_id'] in self.records:raise ValueError()
+                    row=dict(row)
+                    if 'recorded_at' not in row:row.update(recorded_at=fallback,recorded_at_source='file_time')
+                    if row['recorded_at']>time.time()+300:raise ValueError()
+                    self.records[row['request_id']]=row
+                except (ValueError,TypeError,KeyError):self.restore_warning=True
+            if self._prune():self._persist()
+        except (OSError,ValueError,TypeError):self.restore_warning=True
+
+    def _prune(self):
+        self._prune_summaries()
+        removed=False;cutoff=time.time()-self.retention_days*86400
+        for key,row in list(self.records.items()):
+            if row['recorded_at']<cutoff:self.records.pop(key,None);removed=True
+        while len(self.records)>self.retain:self.records.popitem(last=False);removed=True
+        return removed
+
+    def _prune_summaries(self):
+        if not self.directory:return
+        path=self.directory/'运行摘要.json'
+        try:
+            if not path.exists():return
+            if path.stat().st_size>16*1024*1024:raise ValueError()
+            values=json.loads(path.read_text('utf-8'))
+            if not isinstance(values,list) or len(values)>100 or any(not isinstance(r,dict) for r in values):raise ValueError()
+            fallback=int(path.stat().st_mtime);cutoff=time.time()-self.retention_days*86400
+            kept=[r for r in values if type(r.get('recorded_at',fallback)) is int and cutoff<=r.get('recorded_at',fallback)<=time.time()+300]
+            if len(kept)!=len(values):self._atomic('运行摘要.json',kept)
+        except (OSError,ValueError,TypeError):self.restore_warning=True
+
+    def _atomic(self,name,value):
+        self.directory.mkdir(parents=True,exist_ok=True)
+        path=self.directory/name;temp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+        try:
+            temp.write_text(json.dumps(value,ensure_ascii=False),encoding='utf-8');temp.replace(path)
+        finally:temp.unlink(missing_ok=True)
+
+    def _persist(self):
+        if not self.directory:return
+        try:self._atomic('请求链路.json',list(self.records.values()));self.storage_error=False
+        except OSError:self.storage_error=True
+
+    def configure_retention(self,days):
+        if type(days) is not int or not 1<=days<=90:raise ValueError('记录保留天数请填写 1 到 90 的整数。')
+        with self.lock:
+            if self.directory:
+                try:self._atomic('记录保留设置.json',{'retention_days':days})
+                except OSError:raise ValueError('记录保留设置未能保存，请检查数据目录。') from None
+            self.retention_days=days;self._prune();self._persist()
+            return {'retention_days':days,'max_records':self.retain}
     def begin(self, origin, owner, *, group=None, user=None):
         if origin not in ('desktop','group','private') or not re.fullmatch('[0-9a-f]{64}',owner):raise ValueError('请求身份无效。')
         if any(v is not None and not re.fullmatch('[0-9a-f]{64}',v) for v in (group,user)):raise ValueError('脱敏身份无效。')
@@ -167,21 +267,11 @@ class TraceStore:
     def finish(self, trace):
         with self.lock:
             self.active.pop(trace.request_id,None);self.records[trace.request_id]=trace.snapshot()
-            while len(self.records)>self.retain:self.records.popitem(last=False)
-            if self.directory:
-                temp=None
-                try:
-                    self.directory.mkdir(parents=True,exist_ok=True)
-                    path=self.directory/'请求链路.json';temp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
-                    temp.write_text(json.dumps(list(self.records.values()),ensure_ascii=False),encoding='utf-8');temp.replace(path)
-                except OSError:pass  # Observability cannot repeat a completed business request.
-                finally:
-                    if temp:
-                        try:temp.unlink(missing_ok=True)
-                        except OSError:pass
+            self._prune();self._persist()
     def snapshot(self):
         with self.lock:
-            return {'active':[t.snapshot() for t in self.active.values()],'recent':list(self.records.values())}
+            if self._prune():self._persist()
+            return {'active':[t.snapshot() for t in self.active.values()],'recent':copy.deepcopy(list(self.records.values()))}
     def cancel_queued(self, request_ids=None):
         with self.lock:
             traces=[]

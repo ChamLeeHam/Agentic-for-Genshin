@@ -38,6 +38,7 @@
 - **QQ 群机器人**：支持签到、抽卡、角色面板、战绩、识图与 AI 指令；按群和成员隔离账号与会话，并行处理不同成员的请求，回复 `@` 原发起人。
 - **AI 助手与群看图**：自行填写 API Key、Base URL、Model，支持多轮聊天、模型列表、图片输入和长回复阅读图片；看图需使用支持图片输入的模型。
 - **联网与多 Agent**：可选 Tavily 或 Brave 搜索 API、B站账号与直播查询；支持意图识别、资料整理和模板排版，未配置模板模型时使用本地程序排版。
+- **AI 运行记录**：Windows 内置请求编号查找、阶段耗时与服务商用量查看、失败归因和脱敏诊断导出；支持评测案例关联、保留天数设置与重启恢复。
 - **界面与维护**：Windows WinUI 3 与 macOS SwiftUI、系统主题、启动器主题背景；业务、Agent 工具、测试、构建与文档按目录分类，便于后续扩充。
 
 详细操作与群指令见[功能使用指南](docs/功能使用指南.md)。
@@ -142,7 +143,7 @@ WinUI 按 `Features / Services / Models / Shell` 分类，macOS 原生前端在 
 
 新增 Agent 工具，在 `tools/` 定义参数与工厂，将平台接口放入 `providers/`，再在 `catalog.py` 显式注册。标准 Agent 取得本次允许的工具；多 Agent 的专用意图或固定流程仍需接入对应路由。
 
-[项目结构](docs/项目结构.md) · [工具扩展与示例](docs/工具扩展.md) · [开发、测试与打包](docs/开发说明.md) · [Harness 架构](docs/HarnessAgent规划.md) · [模块说明](docs/模块说明.md)
+[新成员本地启动指南](docs/新成员本地启动指南.md) · [项目结构](docs/项目结构.md) · [工具扩展与示例](docs/工具扩展.md) · [开发、测试与打包](docs/开发说明.md) · [Harness 架构](docs/HarnessAgent规划.md) · [模块说明](docs/模块说明.md)
 
 <details>
 <summary>查看整体项目流程图</summary>

@@ -41,6 +41,15 @@ public sealed partial class MainWindow
         Grid.SetColumn(AiChatCard, stackedAi ? 0 : 1);
         Grid.SetColumnSpan(AiConfigCard, stackedAi ? 2 : 1);
         Grid.SetColumnSpan(AiChatCard, stackedAi ? 2 : 1);
+        if(AiRecordsBody!=null)
+        {
+            bool stackedRecords=available>0&&available<700;
+            AiRecordsListColumn.Width=stackedRecords?new GridLength(1,GridUnitType.Star):new GridLength(Math.Clamp(available*.33,260,350));
+            AiRecordsDetailColumn.Width=stackedRecords?new GridLength(0):new GridLength(1,GridUnitType.Star);
+            AiRecordsBody.RowDefinitions[0].Height=stackedRecords?new GridLength(150):new GridLength(1,GridUnitType.Star);
+            AiRecordsBody.RowDefinitions[1].Height=stackedRecords?new GridLength(1,GridUnitType.Star):new GridLength(0);
+            Grid.SetRow(AiRecordsDetailCard,stackedRecords?1:0);Grid.SetColumn(AiRecordsDetailCard,stackedRecords?0:1);
+        }
     }
 
     void Workspace_SizeChanged(object sender, SizeChangedEventArgs e) => SizeHome();

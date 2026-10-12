@@ -628,6 +628,11 @@ class AssistantService:
     def ai_search_test(self,p=None):return self.llm.search_test(p)
     def ai_chat(self,p):return self.llm.chat(p.get('messages'),session_id=p.get('session_id'),emit=self.emit)
     def ai_runs(self,p=None):return self.llm.runs()
+    def ai_records(self,p=None):return self.llm.diagnostics.list(p)
+    def ai_record(self,p):return self.llm.diagnostics.get(p)
+    def ai_record_link(self,p):return self.llm.diagnostics.link(p)
+    def ai_record_export(self,p):return self.llm.diagnostics.export(p)
+    def ai_record_settings(self,p):return self.llm.diagnostics.configure(p)
     def ai_reply_preview(self,p):
         text=p.get('text')
         if not isinstance(text,str) or not text.strip() or len(text)>64000:raise ValueError('请先获取一条有效 AI 回复，再查看阅读版。')
@@ -644,6 +649,7 @@ class AssistantService:
         allowed+=('community_verify_start','community_verify_status','community_verify_cancel')
         allowed+=('panel_owned_login_start','panel_owned_login_query','panel_owned_login_cancel')
         allowed+=('ai_config','ai_configure','ai_models','ai_forget','ai_test','ai_search_test','ai_chat','ai_runs','ai_reply_preview')
+        allowed+=('ai_records','ai_record','ai_record_link','ai_record_export','ai_record_settings')
         allowed+=('launcher_view','launcher_save','launcher_delete','launcher_apply','launcher_plan')
         if method not in allowed:raise ValueError('不支持的操作。')
         if method.startswith('gacha_'):

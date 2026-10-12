@@ -112,7 +112,8 @@ class LLMTests(unittest.TestCase):
         args,kwargs=self.transport.post.call_args
         self.assertEqual(args[0],'https://api.example.com/v1/chat/completions')
         self.assertEqual(kwargs['headers']['Authorization'],'Bearer '+KEY);self.assertFalse(kwargs['allow_redirects']);self.assertEqual(kwargs['timeout'],(10,120))
-        self.assertEqual(set(kwargs['json']),{'model','messages','max_tokens','stream'})
+        self.assertEqual(set(kwargs['json']),{'model','messages','max_tokens','stream','stream_options'})
+        self.assertEqual(kwargs['json']['stream_options'],{'include_usage':True})
         self.assertEqual(kwargs['json']['messages'],[{'role':'user','content':'原神怎么配队？'}])
         for secret in ('Cookie','UID','member','auth','stoken'):self.assertNotIn(secret,json.dumps(kwargs['json']))
         self.assertNotIn(KEY,json.dumps(result))

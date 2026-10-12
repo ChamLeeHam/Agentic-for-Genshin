@@ -182,7 +182,7 @@ class PipelineTests(unittest.TestCase):
         self.client.configure({**self.client.config,'format_model':'template'})
         self.http.post.side_effect=[intent(),fixture.response('PRIVATE_DRAFT'),Response({'error':'private error'},status=500)]
         result=self.client.group_chat('A','解释原理')
-        self.assertIn('暂时出了点问题',result['text']);self.assertNotIn('PRIVATE',result['text'])
+        self.assertIn('暂时未接受请求',result['text']);self.assertNotIn('PRIVATE',result['text'])
         self.assertFalse(result['commit_allowed']);self.assertEqual(result['turns'],0)
         self.assertEqual(self.http.post.call_count,3);self.assertNotIn('format',result['stage_calls'])
 
@@ -312,7 +312,7 @@ class PipelineTests(unittest.TestCase):
         self.search.search.assert_not_called();self.http.post.assert_not_called()
         self.assertFalse(result['commit_allowed']);self.assertEqual(result['web_queries'],0)
         record=self.client.runs()['recent'][-1]
-        self.assertEqual(record['tool_calls'],1)
+        self.assertEqual(record['tool_calls'],0)
         self.assertNotIn(fixture.KEY,json.dumps(record))
 
     def test_cancel_during_direct_search_stops_all_model_stages(self):
@@ -332,7 +332,7 @@ class PipelineTests(unittest.TestCase):
         self.client.configure({**self.client.config,'format_model':'template'})
         self.http.post.side_effect=[requests.ReadTimeout(fixture.KEY+' PRIVATE ERROR')]
         result=self.client.group_chat('A','查一下公开资料')
-        self.assertIn('等待模型回复超时',result['text']);self.assertFalse(result['commit_allowed'])
+        self.assertIn('回复等待超时',result['text']);self.assertFalse(result['commit_allowed'])
         self.assertNotIn('format',result['stage_calls']);self.assertEqual(self.http.post.call_count,1)
         self.assertEqual(self.http.post.call_args.kwargs['timeout'][1],60)
         record=self.client.runs()['recent'][-1]

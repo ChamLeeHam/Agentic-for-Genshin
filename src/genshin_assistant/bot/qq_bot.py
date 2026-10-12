@@ -101,6 +101,9 @@ def identifier(value):
 def key_for(app,group,member):
     return hashlib.sha256(json.dumps([app,group,member],separators=(',',':')).encode()).hexdigest()
 def private_error(exc):
+    if isinstance(exc,LLMError) and getattr(exc,'failure_category',None):
+        from genshin_assistant.ai.failures import public_hint
+        return public_hint(exc.failure_category)
     if isinstance(exc,(BotError,SignError,GachaError,BattleError,PanelError,LLMError)):
         # Known domain exceptions contain instructions, never request/response bodies.
         return str(exc)[:500]
@@ -781,6 +784,8 @@ class QQBot:
         automatic=m.get('auto_image',bool(m['group'] and m['attachments'] and not m['content'].strip()))
         cutoff=min(m.get('deadline',m['received']+240)-25,m['received']+210)
         if time.monotonic()>cutoff:
+            trace=CURRENT_REQUEST.get()
+            if trace:trace.fail('budget_exceeded',cause='queue_timeout',stage='queue',deadline=cutoff)
             if automatic:return
             self.log('指令等待超时，未执行签到或更新。')
             self.reply(m,'这条指令排队时间过长，本次未执行。请重新发送指令。');return
