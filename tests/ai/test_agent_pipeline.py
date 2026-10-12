@@ -225,6 +225,54 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result['intent'],'research');self.assertNotIn('intent',result['stage_calls']);self.assertNotIn('answer',result['stage_calls'])
         self.assertEqual(result['text'].split('\n')[0],'具体攻略总结')
 
+    def test_explicit_no_web_guide_uses_answer_without_any_external_tool(self):
+        self.http.post.side_effect=[fixture.response('圣遗物草稿'),fixture.response('圣遗物入门指南')]
+        result=self.client.group_chat('A','写一份约800字的圣遗物入门指南，不要联网。')
+        self.assertEqual(result['intent'],'answer');self.assertEqual(result['web_queries'],0)
+        self.assertEqual(result['stage_calls'],{'answer':1,'organize':1})
+        self.assertTrue(result['commit_allowed']);self.assertEqual(result['sources'],[])
+        self.search.search.assert_not_called()
+        for call in self.http.post.call_args_list:self.assertNotIn('tools',call.kwargs['json'])
+        summary=self.client.runs()['recent'][-1]
+        self.assertEqual(summary['tool_calls'],0)
+        self.assertIn('intent_offline_rule',[e['kind'] for e in summary['events']])
+
+    def test_no_web_phrases_override_freshness_and_account_rules(self):
+        from unittest.mock import Mock
+        self.client.agent.bilibili=Mock()
+        for n,question in enumerate(('最新配队攻略，不用联网','今天的新闻，不要搜索',
+                                     'B站 UID 123 当前直播情况，不要联网',
+                                     '解释元素反应，不要调用搜索',
+                                     'Write a guide without web search.',
+                                     "Explain this, don't browse.")):
+            with self.subTest(question=question):
+                self.http.post.reset_mock();self.http.post.side_effect=[fixture.response('草稿'),fixture.response('离线回答')]
+                result=self.client.group_chat('offline-'+str(n),question)
+                self.assertEqual(result['intent'],'answer');self.assertEqual(result['web_queries'],0)
+                self.assertEqual(result['sources'],[]);self.assertTrue(result['commit_allowed'])
+                self.search.search.assert_not_called();self.client.agent.bilibili.query.assert_not_called()
+                for call in self.http.post.call_args_list:self.assertNotIn('tools',call.kwargs['json'])
+
+    def test_no_web_restriction_does_not_disable_next_search_or_change_config(self):
+        self.http.post.side_effect=[fixture.response('草稿'),fixture.response('离线回答')]
+        self.client.group_chat('A','写圣遗物指南，不要联网')
+        self.assertTrue(self.client.snapshot()['web_enabled'])
+        self.http.post.reset_mock();self.http.post.side_effect=[fixture.response('实际检索结果')]
+        result=self.client.group_chat('A','现在联网搜索圣遗物攻略')
+        self.search.search.assert_called_once();self.assertEqual(result['intent'],'research')
+        self.assertEqual(result['web_queries'],1);self.assertTrue(result['sources'])
+
+    def test_no_web_image_keeps_original_image_and_skips_organizer(self):
+        from tests.ai.test_llm_vision import picture
+        from genshin_assistant.ai.vision import prepare_image
+        self.client.configure({**self.client.config,'vision_mode':'enabled'})
+        self.http.post.side_effect=[fixture.response('蓝色三角形和红色圆形')]
+        result=self.client.group_chat_images('A','描述图片，不要联网',[prepare_image(picture())])
+        body=self.http.post.call_args.kwargs['json']
+        self.assertIn('image_url',json.dumps(body));self.assertNotIn('tools',body)
+        self.assertEqual(result['stage_calls'],{'answer':1});self.assertEqual(result['web_queries'],0)
+        self.assertEqual(result['text'],'蓝色三角形和红色圆形');self.search.search.assert_not_called()
+
     def test_ambiguous_followup_still_uses_intent_model(self):
         self.http.post.side_effect=[intent('research'),fixture.response('整理内容')]
         result=self.client.group_chat('A','那个账号呢')

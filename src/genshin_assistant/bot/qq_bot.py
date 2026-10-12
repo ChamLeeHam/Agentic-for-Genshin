@@ -26,7 +26,8 @@ from genshin_assistant.ai.client import LLMClient,LLMError
 from genshin_assistant.presentation.reply_layout import wants_image,plain_reply,render_reply
 from genshin_assistant.ai.vision import prepare_image,MAX_IMAGES
 from genshin_assistant.ai.agent import AGENT_DEADLINE
-from genshin_assistant.ai.context import RUN_AUTH_GUARD,PermissionChanged,RunCancelled
+from genshin_assistant.ai.context import RUN_AUTH_GUARD,PermissionChanged,RunCancelled,owner_key
+from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
 
 archive_lock=threading.RLock()
 BATTLE_COMMANDS={'危战':'onslaught','幽境危战':'onslaught','剧诗':'theater','幻想真境剧诗':'theater'}
@@ -163,7 +164,10 @@ class QQApi:
         if before_request is not None:before_request()
         token=self.access_token()
         if before_request is not None:before_request()
-        return self._request(method,'https://api.sgroup.qq.com'+path,headers={'Authorization':'QQBot '+token,'X-Union-Appid':self.app_id},**({'json':payload} if payload is not None else {}))
+        result=self._request(method,'https://api.sgroup.qq.com'+path,headers={'Authorization':'QQBot '+token,'X-Union-Appid':self.app_id},**({'json':payload} if payload is not None else {}))
+        trace=CURRENT_REQUEST.get()
+        if trace and method=='POST' and path.endswith('/messages'):trace.event('reply_part_accepted',stage='send')
+        return result
     def invalidate_token(self):
         with self.lock:self.token='';self.expires=0
     @staticmethod
@@ -508,7 +512,10 @@ class QQBot:
         self.stop_event.set()
         self.features.community_signs.close()
         self.features.member_panels.close()
-        cancelled=self.jobs.clear()
+        with self.jobs.condition:
+            queued_ids={m.get('_request_id') for lane in self.jobs.lanes.values() for m in lane}
+            cancelled=self.jobs.clear()
+        self.features.llm.agent.manager.traces.cancel_queued(queued_ids)
         if cancelled:self.log('机器人已停止，取消 '+str(cancelled)+' 条尚未执行的排队指令。')
         if self.ws:
             try:self.ws.close()
@@ -646,18 +653,43 @@ class QQBot:
                 if event_key in self.seen:return
                 self.seen[event_key]=True
                 while len(self.seen)>8192:self.seen.popitem(last=False)
-                try:self.jobs.put_nowait(message)
-                except queue.Full:full=True
+                trace=self.features.llm.agent.manager.traces.begin('group' if group else 'private',owner_key(key_for(self.config['app_id'],group,member)),
+                    group=owner_key(json.dumps([self.config['app_id'],group])) if group else None,
+                    user=owner_key(json.dumps([self.config['app_id'],member])))
+                message['_request_id']=trace.request_id
+                try:
+                    with self.jobs.condition:
+                        self.jobs.put_nowait(message);trace.event('enqueued',stage='queue')
+                except queue.Full:
+                    full=True;trace.event('queue_rejected',stage='queue');trace.fail('queue_rejected')
             if not full and mentioned:self.log('收到群 @消息（'+name+'），已排队：'+('AI 看图' if image_ai else 'AI 对话' if direct_ai else '圣牌筛选' if automatic else command if command in commands else '未知指令'))
             if full:
                 if automatic:
+                    trace.fail('queue_rejected');trace.finish()
                     self.log('自动图片筛选队列已满，本次图片未处理。');return
                 self.log('指令队列已满，未执行本次操作，正在回复忙碌提示。')
                 try:self.notices.put_nowait((message,'当前排队指令较多，或你的排队指令已达上限。本次未执行，请稍后重试。'))
-                except queue.Full:self.log('忙碌提示队列已满，平台接收速度超过发送处理能力。')
+                except queue.Full:
+                    trace.fail('queue_rejected');trace.finish()
+                    self.log('忙碌提示队列已满，平台接收速度超过发送处理能力。')
         except (ValueError,TypeError):self.log('已忽略格式无效或过期的消息。')
     def permitted(self,message):
         with self.lock:return not self.stop_event.is_set() and (not message['group'] or message['group'] in self.config['groups'])
+    def request_trace(self,message):
+        return self.features.llm.agent.manager.traces.get(message.get('_request_id'))
+    def finish_request(self,message):
+        trace=self.request_trace(message)
+        if trace:trace.finish()
+    def send_traced(self,message,send):
+        trace=self.request_trace(message)
+        if trace:trace.event('send_started',stage='send')
+        try:
+            with request_context(trace):result=send()
+        except Exception:
+            if trace:trace.event('send_failed',stage='send');trace.fail('send_failed')
+            raise
+        if trace:trace.event('send_finished',stage='send')
+        return result
     def reply(self,message,text,sequence=1,image=None):
         if self.permitted(message):
             if not self.online:raise BotError('QQ 连接已中断，回复未发送，请稍后重新发指令。')
@@ -674,52 +706,78 @@ class QQBot:
                 count=len(ai_reply_chunks(message,text)) if message['group'] and message.get('_ai_split') and image is None else 2 if message['group'] and image is not None else 1
                 if sequence+count-1>5:raise BotError('本条消息的回复次数已用完，请重新发送指令。')
                 message['_sequence']=sequence+count-1
-            self.api.reply(message,text,sequence,image)
+            self.send_traced(message,lambda:self.api.reply(message,text,sequence,image))
     def reply_ai(self,message,answer):
         if not self.permitted(message):return
         if not self.online:raise BotError('QQ 连接已中断，回复未发送，请稍后重新发指令。')
+        trace=self.request_trace(message)
+        if trace:trace.event('presentation_started',stage='presentation')
         pages=None
         if message['group'] and wants_image(answer):
             try:pages=render_reply(answer)
             except Exception:self.log('AI 图片排版未完成，本次改为文字展示。')
         if pages:
+            if trace:trace.event('presentation_finished',stage='presentation')
             with self.lock:
                 sequence=message.get('_sequence',0)+1
                 if sequence+len(pages)>4:raise BotError('本条消息剩余回复次数不足，请重新 @机器人提问。')
                 message['_sequence']=sequence+len(pages)
             if not self.permitted(message):return
-            self.api.reply_images(message,'AI 回复'+(' · '+str(len(pages))+' 页' if len(pages)>1 else '')+'\n点击图片放大查看。',pages,sequence)
+            self.send_traced(message,lambda:self.api.reply_images(message,'AI 回复'+(' · '+str(len(pages))+' 页' if len(pages)>1 else '')+'\n点击图片放大查看。',pages,sequence))
         else:
+            text=plain_reply(answer)
+            if trace:trace.event('presentation_finished',stage='presentation')
             message['_ai_split']=True
-            try:self.reply(message,plain_reply(answer))
+            try:self.reply(message,text)
             finally:message.pop('_ai_split',None)
     def _process(self,quick_only=False):
         while not self.stop_event.is_set():
             try:message=self.jobs.get(timeout=.3,quick_only=quick_only)
             except queue.Empty:continue
+            trace=self.request_trace(message)
+            if trace:trace.event('dequeued',stage='queue')
             if not self.online and not self.stop_event.is_set():
+                if trace:trace.event('queue_deferred',stage='queue')
                 self.jobs.defer(message);self.stop_event.wait(.3);continue
             try:
-                if not self.permitted(message):continue
+                message['_worker_managed']=True
+                if not self.permitted(message):
+                    trace=self.request_trace(message)
+                    if trace:trace.fail('permission_changed')
+                    continue
                 try:self.handle(message)
                 except Exception as exc:
                     self.log(private_error(exc))
                     if message.get('auto_image'):continue
                     try:self.reply(message,private_error(exc))
                     except Exception as send_exc:self.log(private_error(send_exc))
-            finally:self.jobs.task_done(message)
+            finally:
+                self.finish_request(message);message.pop('_worker_managed',None);self.jobs.task_done(message)
     def _notify_loop(self):
         while not self.stop_event.is_set():
             try:message,text=self.notices.get(timeout=.3)
             except queue.Empty:continue
             try:self.reply(message,text)
             except Exception as exc:self.log(private_error(exc))
-            finally:self.notices.task_done()
+            finally:self.finish_request(message);self.notices.task_done()
     def _poll_loop(self):
         while not self.stop_event.wait(.5):
             if self.online:self.poll_login()
         with self.lock:self.pending.clear()
     def handle(self,m):
+        trace=self.request_trace(m)
+        if not trace:return self._handle(m)
+        try:
+            trace.event('handling_started',stage='queue')
+            with request_context(trace):
+                trace.event('routing_started',stage='route')
+                return self._handle(m)
+        except Exception as exc:
+            trace.fail(getattr(exc,'code','backend_error'));raise
+        finally:
+            trace.event('routing_finished',stage='route')
+            if not m.get('_worker_managed'):trace.finish()
+    def _handle(self,m):
         automatic=m.get('auto_image',bool(m['group'] and m['attachments'] and not m['content'].strip()))
         cutoff=min(m.get('deadline',m['received']+240)-25,m['received']+210)
         if time.monotonic()>cutoff:
@@ -728,6 +786,8 @@ class QQBot:
             self.reply(m,'这条指令排队时间过长，本次未执行。请重新发送指令。');return
         text=m['content'];parts=text.split(maxsplit=1);command=parts[0] if parts else ('识图' if m['attachments'] else '帮助');argument=parts[1].strip() if len(parts)>1 else ''
         if automatic:
+            trace=CURRENT_REQUEST.get()
+            if trace:trace.event('routing_finished',stage='route')
             result=self.features.recognize(m['attachments'],'',automatic=True)
             if result is not None:
                 self.reply(m,result);self.log('已回复自动识别的圣牌截图。')
@@ -735,6 +795,8 @@ class QQBot:
         if not parts and m['attachments'] and not m.get('image_ai'):return
         key=key_for(self.config['app_id'],m['group'],m['member'])
         if m.get('direct_ai'):command='AI';argument=text
+        trace=CURRENT_REQUEST.get()
+        if trace:trace.event('routing_finished',stage='route')
         if command in ('帮助','菜单','help'):
             self.reply(m,HELP if m['group'] else '先在群里 @机器人 绑定，再在此私聊发送“绑定 配对码”。完整角色查询按群回复发送“米游社授权 配对码”或“米游社验证 配对码”。');return
         if command=='绑定':
