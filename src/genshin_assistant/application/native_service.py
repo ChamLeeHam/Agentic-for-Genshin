@@ -626,7 +626,7 @@ class AssistantService:
     def ai_forget(self,p=None):return self.llm.forget()
     def ai_test(self,p=None):return self.llm.test()
     def ai_search_test(self,p=None):return self.llm.search_test(p)
-    def ai_chat(self,p):return self.llm.chat(p.get('messages'),session_id=p.get('session_id'),emit=self.emit)
+    def ai_chat(self,p):return self.llm.chat(p.get('messages'),session_id=p.get('session_id'),emit=self.emit,web=False if p.get('offline') is True else None)
     def ai_runs(self,p=None):return self.llm.runs()
     def ai_records(self,p=None):return self.llm.diagnostics.list(p)
     def ai_record(self,p):return self.llm.diagnostics.get(p)
