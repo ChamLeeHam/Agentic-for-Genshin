@@ -84,6 +84,7 @@
     <NavigationViewItemSeparator/><NavigationViewItemHeader Content="智能与连接"/>
     <NavigationViewItem Content="QQ群机器人" Icon="People" Tag="bot"/>
     <NavigationViewItem Content="AI 助手" Tag="ai"><NavigationViewItem.Icon><FontIcon Glyph="&#xE8BD;"/></NavigationViewItem.Icon></NavigationViewItem>
+    <NavigationViewItem Content="AI 运行记录" Tag="ai-records"><NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;"/></NavigationViewItem.Icon></NavigationViewItem>
     <NavigationViewItem Content="游戏启动与插件" Tag="launcher"><NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;"/></NavigationViewItem.Icon></NavigationViewItem>
     <NavigationViewItemSeparator/><NavigationViewItemHeader Content="圣牌与表格"/>
     <NavigationViewItem Content="圣牌管理" Icon="Pictures" Tag="cards"/>
@@ -333,6 +334,23 @@
       <Border Style="{StaticResource CardStyle}"><StackPanel Spacing="12"><TextBlock Text="米游社群面板与社区签到 · 公网验证" Style="{StaticResource SubtitleTextBlockStyle}"/><TextBlock Text="群面板与社区签到遇到验证码时，在机器人私聊获取 HTTPS 链接。社区签到通常直接执行，仅返回 1034 时要求验证。" TextWrapping="Wrap"/><TextBox x:Name="BotPanelOrigin" Header="公网 HTTPS 验证域名" PlaceholderText="https://verify.example.com"/><NumberBox x:Name="BotPanelPort" Header="本机反向代理端口" Minimum="1024" Maximum="65535" Value="18731" SpinButtonPlacementMode="Compact"/><CheckBox x:Name="BotPanelEnabled" Content="启用已部署的公网验证入口"/><Button x:Name="BotPanelSaveButton" Content="保存验证配置" Click="BotPanelSave_Click"/><TextBlock x:Name="BotPanelStatus" Text="未配置公网验证地址" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Text="需要域名、Windows 服务器及 HTTPS 反向代理。软件仅在本机回环地址监听；浏览器不接收米游社登录 Cookie。部署步骤见使用说明。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></Border>
       <Border Style="{StaticResource CardStyle}"><StackPanel Spacing="10"><TextBlock Text="最近处理结果" Style="{StaticResource SubtitleTextBlockStyle}"/><TextBox x:Name="BotLog" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="250" PlaceholderText="连接后显示处理结果"/></StackPanel></Border>
      </StackPanel></ScrollViewer>
+     <Grid x:Name="AiRecordsPage" Visibility="Collapsed" RowSpacing="14">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border Style="{StaticResource PageHeaderStyle}"><StackPanel Spacing="6"><TextBlock Text="AI 运行记录" Style="{StaticResource PageTitle}"/><TextBlock Text="查看本机请求的耗时、调用用量和失败原因，导出脱敏诊断文件。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></Border>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10"><TextBox x:Name="AiRecordQuery" Width="280" PlaceholderText="请求编号（至少 4 位）" MaxLength="32"/><Button x:Name="AiRecordSearchButton" Content="查找" Click="AiRecordSearch_Click"/><Button x:Name="AiRecordRefreshButton" Content="刷新全部" Click="AiRecordRefresh_Click"/></StackPanel>
+      <Grid Grid.Row="2" x:Name="AiRecordsBody" ColumnSpacing="14" RowSpacing="14">
+       <Grid.ColumnDefinitions><ColumnDefinition x:Name="AiRecordsListColumn" Width="340"/><ColumnDefinition x:Name="AiRecordsDetailColumn" Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+       <Border x:Name="AiRecordsListCard" Style="{StaticResource CardStyle}"><Grid RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <TextBlock x:Name="AiRecordListStatus" Text="正在读取本地记录…" TextWrapping="Wrap"/>
+        <ListView x:Name="AiRecordList" Grid.Row="1" SelectionMode="Single" SelectionChanged="AiRecord_SelectionChanged"><ListView.ItemTemplate><DataTemplate><StackPanel Spacing="5" Margin="0,6"><TextBlock Text="{Binding Heading}" TextWrapping="Wrap" FontWeight="SemiBold"/><TextBlock Text="{Binding RequestId}" FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontSize="12"/></StackPanel></DataTemplate></ListView.ItemTemplate></ListView>
+       </Grid></Border>
+       <Border x:Name="AiRecordsDetailCard" Grid.Column="1" Style="{StaticResource CardStyle}"><Grid RowSpacing="12"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Spacing="14"><TextBlock x:Name="AiRecordDetailStatus" Text="请选择一条运行记录。" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBox x:Name="AiRecordId" Header="请求编号" IsReadOnly="True" FontFamily="Consolas"/><TextBlock x:Name="AiRecordDetails" TextWrapping="Wrap" IsTextSelectionEnabled="True"/><ComboBox x:Name="AiRecordCase" Header="关联评测案例（可选）" HorizontalAlignment="Stretch"/><Button x:Name="AiRecordLinkButton" Content="保存案例关联" Click="AiRecordLink_Click"/><TextBlock Text="只保留匿名编号与固定统计字段，不包含提问、回复正文、接口地址、密钥或账号凭据。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></ScrollViewer>
+        <Button x:Name="AiRecordExportButton" Grid.Row="1" Content="导出这条诊断记录" Click="AiRecordExport_Click" HorizontalAlignment="Right"/>
+       </Grid></Border>
+      </Grid>
+      <StackPanel Grid.Row="3" Spacing="6"><StackPanel Orientation="Horizontal" Spacing="12"><TextBlock Text="保留天数" VerticalAlignment="Center"/><NumberBox x:Name="AiRecordRetention" Width="110" Minimum="1" Maximum="90" Value="7" SpinButtonPlacementMode="Compact"/><Button x:Name="AiRecordRetentionButton" Content="保存保留设置" Click="AiRecordRetention_Click"/></StackPanel><TextBlock x:Name="AiRecordRetentionStatus" Text="默认保留 7 天，最多 100 条已结束记录；到期自动清理。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
+     </Grid>
      <Grid x:Name="AiPage" Visibility="Collapsed" RowSpacing="16">
  <Grid.RowDefinitions>
   <RowDefinition Height="Auto" />

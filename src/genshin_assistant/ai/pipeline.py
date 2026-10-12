@@ -6,6 +6,7 @@ from typing import Literal,TypedDict
 from pydantic import BaseModel,ConfigDict,Field,ValidationError
 from langgraph.graph import StateGraph,START,END
 from genshin_assistant.ai.context import AgentError,BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged
+from genshin_assistant.ai.failures import public_hint
 from genshin_assistant.tools.providers.search import search_failure_text
 from genshin_assistant.tools.providers.bilibili import bilibili_target
 
@@ -176,7 +177,8 @@ class AgentPipeline:
             message=self.call('intent',[{'role':'user','content':json.dumps(payload,ensure_ascii=False)}],self.options.intent_model or self.model,INTENT_PROMPT,False)
             decision=parse_stage(message,IntentDecision)
             intent=decision.intent if decision.confidence>=.6 else 'answer'
-        except StageOutputError:
+        except StageOutputError as exc:
+            self.run.record_error(exc)
             self.run.event('intent_schema_fallback');intent='answer'
         if self.current_has_images and intent=='business':
             # Explicit QQ function commands are dispatched before this pipeline.
@@ -198,7 +200,9 @@ class AgentPipeline:
     def answer(self,state):
         try:message=self.call('answer',self.messages,self.model,ANSWER_PROMPT,False)
         except (BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged):raise
-        except ValueError as exc:return {'fallback_reason':'timeout' if getattr(exc,'code','')=='model_timeout' else 'service_error'}
+        except ValueError as exc:
+            self.run.record_error(exc)
+            return {'fallback_reason':'timeout' if getattr(exc,'code','')=='model_timeout' else 'service_error'}
         return {'draft':message.content,'finish_reason':message.response_metadata.get('finish_reason','')}
 
     @timed_stage('research')
@@ -224,7 +228,9 @@ class AgentPipeline:
                     self.search_sources('"'+name+'" bilibili UID '+account['uid']+' '+self.question+' 近期录播 投稿')
             else:raise StageOutputError('B站读取入口不可用。')
         except (BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged):raise
-        except ValueError as exc:return {'fallback_reason':'timeout' if getattr(exc,'code','')=='model_timeout' else 'service_error'}
+        except ValueError as exc:
+            self.run.record_error(exc)
+            return {'fallback_reason':'timeout' if getattr(exc,'code','')=='model_timeout' else 'service_error'}
         if not self.run.evidence:return {'fallback_reason':self.run.search_error_code or ('bilibili_unavailable' if account else 'no_results')}
         if self.read_sources:
             enriched=self.read_sources(self.run.evidence)
@@ -243,9 +249,12 @@ class AgentPipeline:
         try:
             message=self.call('organize',[{'role':'user','content':json.dumps(payload,ensure_ascii=False)}],self.options.review_model or self.model,ORGANIZE_PROMPT,False)
             text=re.sub(r'^\s*<think>[\s\S]*?</think>\s*','',message.content,count=1).strip()
-            if not text or text.startswith('<think>'):return {'fallback_reason':'service_error'}
+            if not text or text.startswith('<think>'):
+                self.run.record_failure('invalid_response');return {'fallback_reason':'service_error'}
         except (BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged):raise
-        except ValueError as exc:return {'fallback_reason':'timeout' if getattr(exc,'code','')=='model_timeout' else 'service_error'}
+        except ValueError as exc:
+            self.run.record_error(exc)
+            return {'fallback_reason':'timeout' if getattr(exc,'code','')=='model_timeout' else 'service_error'}
         # review_model is retained only as a configuration compatibility key.
         self.run.review_status='organized'
         return {'organized':text,'finish_reason':message.response_metadata.get('finish_reason','')}
@@ -263,19 +272,25 @@ class AgentPipeline:
                 message=self.call('format',[{'role':'user','content':json.dumps({'blocks':blocks},ensure_ascii=False)}],self.options.format_model,LAYOUT_PROMPT,False)
                 text=apply_layout(blocks,parse_stage(message,LayoutPlan));self.run.format_status='model'
             except (BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged):raise
-            except ValueError:
+            except ValueError as exc:
+                self.run.record_error(exc)
                 self.run.event('format_schema_fallback');self.run.format_status='fallback'
         return {'text':text,'sources':sources,'commit_allowed':True}
 
     def fallback(self,state):
         self.run.check();self.run.review_status='fallback'
         reason=state.get('fallback_reason')
+        if reason in ('no_results','bilibili_unavailable') and not self.run.failures:self.run.record_failure('tool_insufficient')
         if reason and reason.startswith('search_'):text=search_failure_text(reason)
         elif reason=='web_disabled':text='联网查询还没开启。请在 AI 助手里开启“允许联网查询”，我再帮你查。'
         elif reason=='timeout':text='这次等待模型回复超时了，没能完成回答。你可以稍后把刚才的问题再发一次，我再试试。'
         elif reason=='no_results':text='这次没搜到相关内容。你可以补充具体名字、昵称或链接，我再帮你查查。'
         elif reason=='bilibili_unavailable':text='这次 B站公开资料暂时没能读取。可以稍后再试；我没有把接口受限当作账号或直播间不存在。'
         else:text='这次连接或内容整理暂时出了点问题。你可以把刚才的问题再发一次，我再试试。'
+        if reason in ('timeout','service_error') and self.run.failures:text=public_hint(self.run.failures[-1]['category'])
+        if self.run.trace and self.run.failures:
+            with self.run.trace.lock:
+                if self.run.trace.status=='active':self.run.trace.status='fallback'
         return {'text':text,'sources':[],'commit_allowed':False}
 
     def business(self,state):

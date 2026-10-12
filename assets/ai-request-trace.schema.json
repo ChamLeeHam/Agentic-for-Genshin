@@ -1,15 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Content-free AI request journal v1.1 (v1.0 compatible)",
+  "title": "Content-free AI request journal v1.3 (v1.0–1.2 compatible)",
   "type": "array",
   "maxItems": 100,
   "items": {
     "type": "object",
     "additionalProperties": false,
-    "allOf": [{"if": {"properties": {"trace_version": {"const": "1.1"}}}, "then": {"required": ["timings"]}}],
+    "allOf": [{"if": {"properties": {"trace_version": {"enum": ["1.1", "1.2", "1.3"]}}}, "then": {"required": ["timings"]}}, {"if": {"properties": {"trace_version": {"enum": ["1.2", "1.3"]}}}, "then": {"required": ["usage"]}}, {"if": {"properties": {"trace_version": {"const": "1.3"}}}, "then": {"required": ["failures"]}}],
     "required": ["trace_version", "request_id", "origin", "owner", "user_hash", "group_hash", "session_hash", "status", "error_code", "elapsed_ms", "dropped_events", "events"],
     "properties": {
-      "trace_version": {"enum": ["1.0", "1.1"]},
+      "trace_version": {"enum": ["1.0", "1.1", "1.2", "1.3"]},
       "request_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
       "origin": {"enum": ["desktop", "group", "private"]},
       "owner": {"$ref": "#/$defs/hash"},
@@ -19,12 +19,85 @@
       "status": {"enum": ["active", "completed", "failed", "fallback"]},
       "error_code": {"anyOf": [{"type": "string", "enum": ["agent_error", "llm_error", "backend_error", "budget_exceeded", "cancelled", "config_changed", "permission_changed", "model_timeout", "http_error", "network_error", "invalid_response", "queue_rejected", "send_failed"]}, {"type": "null"}]},
       "elapsed_ms": {"type": "integer", "minimum": 0},
+      "recorded_at": {"type": "integer", "minimum": 0},
+      "recorded_at_source": {"enum": ["observed", "file_time"]},
       "timings": {"$ref": "#/$defs/timings"},
+      "usage": {"$ref": "#/$defs/usage"},
+      "failures": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/failure"}},
       "dropped_events": {"type": "integer", "minimum": 0},
       "events": {"type": "array", "maxItems": 192, "items": {"$ref": "#/$defs/event"}}
     }
   },
   "$defs": {
+    "failure": {
+      "type": "object", "additionalProperties": false,
+      "required": ["category", "stage", "retry_count", "http_status", "remaining_budget"],
+      "properties": {
+        "category": {"enum": ["queue_timeout", "queue_rejected", "connect_timeout", "connection_failed", "read_timeout", "model_timeout", "total_budget", "call_budget", "context_budget", "token_budget", "output_limit", "rate_limit", "model_not_found", "authentication", "invalid_response", "http_error", "tool_timeout", "tool_connection", "tool_rate_limit", "tool_authentication", "tool_configuration", "tool_insufficient", "cancelled", "config_changed", "permission_changed", "send_failed", "service_error"]},
+        "stage": {"enum": ["receive", "queue", "route", "intent", "answer", "research", "organize", "format", "presentation", "send"]},
+        "retry_count": {"const": 0},
+        "http_status": {"type": ["integer", "null"], "minimum": 400, "maximum": 599},
+        "remaining_budget": {
+          "type": "object", "additionalProperties": false,
+          "required": ["time_ms", "model_calls", "tool_calls", "input_chars", "reported_tokens"],
+          "properties": {
+            "time_ms": {"$ref": "#/$defs/nullable_tokens"}, "model_calls": {"$ref": "#/$defs/nullable_tokens"},
+            "tool_calls": {"$ref": "#/$defs/nullable_tokens"}, "input_chars": {"$ref": "#/$defs/nullable_tokens"},
+            "reported_tokens": {"$ref": "#/$defs/nullable_tokens"}
+          }
+        }
+      }
+    },
+    "nullable_tokens": {"type": ["integer", "null"], "minimum": 0, "maximum": 32000000000},
+    "token_totals": {
+      "type": "object", "additionalProperties": false,
+      "required": ["input_tokens", "output_tokens", "total_tokens", "reasoning_tokens"],
+      "properties": {
+        "input_tokens": {"$ref": "#/$defs/nullable_tokens"}, "output_tokens": {"$ref": "#/$defs/nullable_tokens"},
+        "total_tokens": {"$ref": "#/$defs/nullable_tokens"}, "reasoning_tokens": {"$ref": "#/$defs/nullable_tokens"}
+      }
+    },
+    "usage_summary": {
+      "type": "object", "required": ["model_calls", "tool_calls", "reported_usage_calls", "usage_complete", "input_tokens", "output_tokens", "total_tokens", "reasoning_tokens", "known_tokens"],
+      "properties": {
+        "model_calls": {"type": "integer", "minimum": 0, "maximum": 32},
+        "tool_calls": {"type": "integer", "minimum": 0},
+        "reported_usage_calls": {"type": "integer", "minimum": 0, "maximum": 32},
+        "usage_complete": {"type": "boolean"}, "known_tokens": {"$ref": "#/$defs/token_totals"},
+        "input_tokens": {"$ref": "#/$defs/nullable_tokens"}, "output_tokens": {"$ref": "#/$defs/nullable_tokens"},
+        "total_tokens": {"$ref": "#/$defs/nullable_tokens"}, "reasoning_tokens": {"$ref": "#/$defs/nullable_tokens"}
+      }
+    },
+    "stage_usage": {"allOf": [{"$ref": "#/$defs/usage_summary"}], "unevaluatedProperties": false},
+    "usage": {
+      "allOf": [{"$ref": "#/$defs/usage_summary"}], "unevaluatedProperties": false,
+      "required": ["usage_version", "source", "estimated_tokens", "calls", "stages"],
+      "properties": {
+        "usage_version": {"const": "1.0"}, "source": {"const": "provider"}, "estimated_tokens": {"type": "null"},
+        "calls": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/usage_call"}},
+        "stages": {
+          "type": "object", "additionalProperties": false, "required": ["intent", "answer", "research", "organize", "format"],
+          "properties": {
+            "intent": {"$ref": "#/$defs/stage_usage"}, "answer": {"$ref": "#/$defs/stage_usage"},
+            "research": {"$ref": "#/$defs/stage_usage"}, "organize": {"$ref": "#/$defs/stage_usage"}, "format": {"$ref": "#/$defs/stage_usage"}
+          }
+        }
+      }
+    },
+    "usage_call": {
+      "type": "object", "additionalProperties": false,
+      "required": ["call_id", "stage", "status", "finish_reason", "transport", "usage_final", "usage_status", "input_tokens", "output_tokens", "total_tokens", "reasoning_tokens"],
+      "properties": {
+        "call_id": {"type": "string", "pattern": "^[0-9a-f]{32}:model:[1-9][0-9]*$"},
+        "stage": {"enum": ["intent", "answer", "research", "organize", "format"]},
+        "status": {"enum": ["running", "completed", "failed"]},
+        "finish_reason": {"enum": [null, "stop", "length", "tool_calls", "content_filter", "unknown"]},
+        "transport": {"enum": ["unknown", "json", "sse"]}, "usage_final": {"type": "boolean"},
+        "usage_status": {"enum": ["reported", "partial", "missing", "invalid"]},
+        "input_tokens": {"$ref": "#/$defs/nullable_tokens"}, "output_tokens": {"$ref": "#/$defs/nullable_tokens"},
+        "total_tokens": {"$ref": "#/$defs/nullable_tokens"}, "reasoning_tokens": {"$ref": "#/$defs/nullable_tokens"}
+      }
+    },
     "nullable_ms": {"type": ["integer", "null"], "minimum": 0},
     "duration": {
       "type": "object", "additionalProperties": false,

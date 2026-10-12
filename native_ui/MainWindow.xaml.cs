@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window
         BattleButtons();
         PanelButtons();
         AiButtons();
+        AiRecordButtons();
         LauncherButtons();
     }
     async Task<JsonElement> Rpc(string method,object? parameters=null,bool mutation=false)
@@ -96,6 +97,8 @@ public sealed partial class MainWindow : Window
             if(args.Contains("--open-panel")){Navigate("panel");await LoadPanel();}
             if(args.Contains("--panel-ui-probe")&&args.Contains("--offline-preview")){await ProbeOwnedPanelUI(args[Array.IndexOf(args,"--panel-ui-probe")+1]);Close();return;}
             if(args.Contains("--open-ai")){Navigate("ai");await LoadAi();}
+            if(args.Contains("--open-ai-records")){Navigate("ai-records");await LoadAiRecords();}
+            if(args.Contains("--ai-records-ui-probe")&&args.Contains("--offline-preview")){await ProbeAiRecordsUI(args[Array.IndexOf(args,"--ai-records-ui-probe")+1]);Close();return;}
             if(args.Contains("--open-launcher")){Navigate("launcher");await LoadLauncher();}
             if(args.Contains("--open-data")){Navigate("data");await LoadDataCenter();}
             if(args.Contains("--data-ui-probe")&&args.Contains("--offline-preview")){Navigate("data");await LoadDataCenter();await ProbeDataCenter(args[Array.IndexOf(args,"--data-ui-probe")+1]);Close();return;}
@@ -179,7 +182,7 @@ public sealed partial class MainWindow : Window
     {
         bool pageChanged=page!=target;
         page=target;
-        foreach(var item in new (FrameworkElement control,string name)[]{(HomePage,"home"),(CardsPage,"cards"),(TestPage,"test"),(TencentPage,"tencent"),(GachaPage,"gacha"),(BotPage,"bot"),(BattlesPage,"battles"),(PanelPage,"panel"),(AiPage,"ai"),(LauncherPage,"launcher"),(DataCenterPage,"data"),(FaqPage,"faq"),(SettingsPage,"settings")})item.control.Visibility=item.name==target?Visibility.Visible:Visibility.Collapsed;
+        foreach(var item in new (FrameworkElement control,string name)[]{(HomePage,"home"),(CardsPage,"cards"),(TestPage,"test"),(TencentPage,"tencent"),(GachaPage,"gacha"),(BotPage,"bot"),(BattlesPage,"battles"),(PanelPage,"panel"),(AiPage,"ai"),(AiRecordsPage,"ai-records"),(LauncherPage,"launcher"),(DataCenterPage,"data"),(FaqPage,"faq"),(SettingsPage,"settings")})item.control.Visibility=item.name==target?Visibility.Visible:Visibility.Collapsed;
         var selected=Navigation.MenuItems.Concat(Navigation.FooterMenuItems).OfType<NavigationViewItem>().FirstOrDefault(v=>v.Tag?.ToString()==target);
         object? nav=target=="settings"?Navigation.SettingsItem:selected;if(nav!=null&&!ReferenceEquals(Navigation.SelectedItem,nav))Navigation.SelectedItem=nav;
         UpdateWorkspaceLayout();
@@ -195,6 +198,7 @@ public sealed partial class MainWindow : Window
         if(ready&&target=="battles"&&busy==0)await Run(LoadBattle);
         if(ready&&target=="panel"&&busy==0)await Run(LoadPanel);
         if(ready&&target=="ai")try{await LoadAi();}catch(Exception ex){ShowNotice(ex.Message,InfoBarSeverity.Error);}
+        if(ready&&target=="ai-records"&&busy==0)await Run(LoadAiRecords);
         if(ready&&target=="launcher"&&busy==0)await Run(async()=>await LoadLauncher());
     }
     async Task RefreshTheme(bool network=true)

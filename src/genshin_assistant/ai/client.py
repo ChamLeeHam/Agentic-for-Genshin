@@ -13,10 +13,13 @@ from genshin_assistant.ai.stream import ChatStream,StreamError
 from genshin_assistant.tools.providers.search import PROVIDERS,SearchError
 from genshin_assistant.ai.vision import capability,advertised_vision,image_blocks,messages_cost,MAX_IMAGES,MAX_HISTORY_IMAGE_CHARS
 from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
+from genshin_assistant.ai.usage import provider_usage
+from genshin_assistant.ai.failures import category, public_hint, transport_category
+from genshin_assistant.ai.diagnostics import RunDiagnostics
 
 class LLMError(ValueError):
-    def __init__(self,message,*,code='llm_error'):
-        super().__init__(message);self.code=code
+    def __init__(self,message,*,code='llm_error',failure_category=None,http_status=None):
+        super().__init__(message);self.code=code;self.failure_category=failure_category;self.http_status=http_status
 
 DEFAULT_OUTPUT_TOKENS=8192
 
@@ -277,20 +280,21 @@ class LLMClient:
                     'output_tokens':c['output_tokens'],'truncated':exhausted or clipped,'agent':True,
                     'model_calls':result['model_calls'],'web_queries':result['web_queries'],'sources':result['sources'],
                     'harness':True,'run_id':result['run_id'],'reported_tokens':result['reported_tokens'],
-                    'usage_complete':result['usage_complete'],'context_compacted':result['context_compacted'],
+                    'usage_complete':result['usage_complete'],'usage':result['usage'],'context_compacted':result['context_compacted'],
                     **{key:result[key] for key in ('pipeline','intent','review_status','format_status','stage_calls','commit_allowed')}}
-        except AgentError as exc:raise LLMError(str(exc)) from None
+        except AgentError as exc:raise LLMError(str(exc),code=exc.code,failure_category=category(exc)) from None
         except LLMError:raise
         except Exception:raise LLMError('Agent 执行未完成，请核对模型的工具调用能力；没有自动重复调用。') from None
         finally:self.slots.release()
     def _agent_completion(self,messages,tools,deadline,c,image_count,guard):
         guard();remaining=deadline-time.monotonic()
-        if remaining<=0:raise LLMError('Agent 执行超时，请稍后重试。')
+        if remaining<=0:raise LLMError(public_hint('total_budget'),code='budget_exceeded',failure_category='total_budget')
         headers={'Content-Type':'application/json','Accept':'text/event-stream, application/json' if c['stream_enabled'] else 'application/json'}
         if c['api_key']:headers['Authorization']='Bearer '+c['api_key']
         reasoning=bool(re.match(r'(?:gpt-[56](?:[.-]|$)|o[1-9](?:[.-]|$))',c['model'].rsplit('/',1)[-1].lower()))
         modern=reasoning or urlsplit(c['base_url']).hostname=='api.openai.com'
         payload={'model':c['model'],'messages':messages,'stream':c['stream_enabled'],('max_completion_tokens' if modern else 'max_tokens'):c['output_tokens']}
+        if c['stream_enabled']:payload['stream_options']={'include_usage':True}
         name=c['model'].rsplit('/',1)[-1].lower()
         if c['fast_mode']:
             if re.fullmatch(r'deepseek-v4-(?:flash|pro)(?:-\d{4})?',name):payload['thinking']={'type':'disabled'}
@@ -298,21 +302,30 @@ class LLMClient:
         if tools:payload.update(tools=tools,tool_choice='auto')
         active=ACTIVE_RUN.get()
         read_limit=60 if active and active.stage=='organize' else 120
-        def failure(message,code,http_status=None):
+        def failure(message,code,http_status=None,*,cause=None):
+            error=LLMError(message,code=code,failure_category=cause,http_status=http_status)
             if active:
-                with active.lock:active.failure_code=code;active.failure_stage=active.stage
+                active.record_error(error)
                 active.event(code,http_status=http_status)
-            return LLMError(message,code=code)
+            return error
+        observation=None;reader=None;body=None;completed=False
         try:
             with self.session_factory() as session:
+                if active:
+                    call_id=None
+                    if active.trace:
+                        with active.trace.lock:call_id=active.trace.call_ids.get((active.stage,'model'))
+                    observation=active.usage.begin(active.stage,call_id)
                 with session.post(c['base_url']+'/chat/completions',headers=headers,json=payload,
                         timeout=(min(10,remaining),min(read_limit,remaining)),allow_redirects=False,stream=True) as response:
                     code=response.status_code
                     if not 200<=code<300:
                         bad='模型或接口不支持工具调用，请核对服务商，或取消“允许联网查询”后再试' if tools else '服务商未接受图片输入，请确认该接口开放了模型的图片能力' if image_count else 'Model 或请求参数不受支持，请核对兼容聊天接口'
                         if 'thinking' in payload or 'reasoning_effort' in payload:bad+='；若中转接口不接受快速模式参数，可关闭“优先快速响应”后手动重试'
+                        if 'stream_options' in payload:bad+='；若接口不接受流式用量参数，可关闭“流式响应”后手动重试'
                         hints={400:bad,401:'API Key 无效或已过期',403:'接口权限不足',404:'Base URL 或 Model 不正确',429:'调用过多或额度不足'}
-                        raise failure('AI 接口返回 HTTP '+str(code)+'：'+hints.get(code,'请求未完成，请核对服务商状态')+'。','http_error',code)
+                        cause={401:'authentication',403:'authentication',404:'model_not_found',429:'rate_limit'}.get(code,'http_error')
+                        raise failure('AI 接口返回 HTTP '+str(code)+'：'+hints.get(code,'请求未完成，请核对服务商状态')+'。','http_error',code,cause=cause)
                     reader=ChatStream();first_byte=False;first_content=False;mode_recorded=False
                     for chunk in response.iter_content(256):
                         guard()
@@ -327,19 +340,37 @@ class LLMClient:
                         if reader.content_started and not first_content:
                             first_content=True
                             if active:active.event('first_content')
-                        if time.monotonic()>deadline:raise failure('AI 响应超时，请稍后重试。','model_timeout')
+                        if time.monotonic()>deadline:raise failure(public_hint('total_budget'),'budget_exceeded',cause='total_budget')
             try:
                 body=reader.result();choice=body['choices'][0]
                 if not isinstance(choice,dict) or not isinstance(choice.get('message'),dict):raise ValueError()
                 if not first_content and choice['message'].get('content') and active:active.event('first_content')
             except (ValueError,TypeError,KeyError,IndexError):raise failure('接口没有返回聊天文本，请核对 OpenAI 兼容接口和 Model。','invalid_response') from None
             guard()
-            usage=body.get('usage')
-            if isinstance(usage,dict) and all(type(usage.get(k)) is int and 0<=usage[k]<=10**9 for k in ('prompt_tokens','completion_tokens','total_tokens')):
-                choice={**choice,'_usage':{'input_tokens':usage['prompt_tokens'],'output_tokens':usage['completion_tokens'],'total_tokens':usage['total_tokens']}}
+            usage,status=provider_usage(body.get('usage'))
+            if status=='reported':
+                metadata={k:usage[k] for k in ('input_tokens','output_tokens','total_tokens')}
+                if usage['reasoning_tokens'] is not None:metadata['output_token_details']={'reasoning':usage['reasoning_tokens']}
+                choice={**choice,'_usage':metadata}
+            completed=True
             return choice
-        except requests.Timeout:raise failure('AI 连接或响应超时，请核对网络和 Base URL。','model_timeout') from None
-        except requests.RequestException:raise failure('无法连接 AI 接口，请核对网络、证书和 Base URL。','network_error') from None
+        except requests.RequestException as exc:
+            cause='total_budget' if time.monotonic()>=deadline else transport_category(exc)
+            code='budget_exceeded' if cause=='total_budget' else 'model_timeout' if cause.endswith('timeout') else 'network_error'
+            raise failure(public_hint(cause),code,cause=cause) from None
+        finally:
+            if active and observation is not None:
+                value=body.get('usage') if isinstance(body,dict) else reader.usage if reader else None
+                transport=reader.mode if reader else 'unknown'
+                reason=None
+                if transport=='sse':reason=reader.finish_reason
+                elif isinstance(body,dict):
+                    choices=body.get('choices')
+                    if isinstance(choices,list) and choices and isinstance(choices[0],dict):reason=choices[0].get('finish_reason')
+                final=bool(reader and (transport=='json' and isinstance(body,dict) or transport=='sse' and (reader.done or reader.finish_reason is not None)))
+                active.usage.finish(observation,usage=value,finish_reason=reason,transport=transport,final=final,failed=not completed)
+                counts,status=provider_usage(value)
+                if final and status=='reported':active.budget.usage(counts)
     def test(self):return self.chat([{'role':'user','content':'请只回复：连接成功'}],web=False,pipeline=False)
     def _group_enabled(self):
         with self.guard:
@@ -378,3 +409,8 @@ class LLMClient:
         count=self.agent.manager.cancel(origin='group',owner=owner_key(key))
         return {'cancelled':count,'message':'已请求停止你的 AI 任务；正在进行的网络请求会在返回或超时后结束。' if count else '你当前没有正在执行的 AI 任务。'}
     def runs(self):return {**self.agent.manager.snapshot(),'requests':self.agent.manager.traces.snapshot()}
+    @property
+    def diagnostics(self):
+        # Tests and integrations may replace the Harness manager after construction.
+        if not hasattr(self,'_diagnostics') or self._diagnostics.manager is not self.agent.manager:self._diagnostics=RunDiagnostics(self.agent.manager)
+        return self._diagnostics
