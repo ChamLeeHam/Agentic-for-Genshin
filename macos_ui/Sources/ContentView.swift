@@ -2,11 +2,11 @@ import SwiftUI
 import AppKit
 
 enum Page: String, CaseIterable, Identifiable {
-    case home = "首页签到", gacha = "抽卡记录", panel = "角色面板", battles = "战绩图片", cards = "圣牌管理", test = "识图测试", tencent = "腾讯文档", launcher = "游戏启动与插件", bot = "QQ群机器人", ai = "AI 助手", faq = "常见问题"
+    case home = "首页签到", dataCenter = "数据中心", gacha = "抽卡记录", panel = "角色面板", battles = "战绩图片", cards = "圣牌管理", test = "识图测试", tencent = "腾讯文档", launcher = "游戏启动与插件", bot = "QQ群机器人", ai = "AI 助手", faq = "常见问题"
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .home: return "house"; case .gacha: return "star.circle"; case .panel: return "person.crop.rectangle"; case .battles: return "trophy"; case .cards: return "rectangle.stack"; case .test: return "viewfinder"; case .tencent: return "tablecells"; case .launcher: return "gamecontroller"; case .bot: return "bubble.left.and.bubble.right"; case .ai: return "sparkles"; case .faq: return "questionmark.circle"
+        case .home: return "house"; case .dataCenter: return "chart.bar.xaxis"; case .gacha: return "star.circle"; case .panel: return "person.crop.rectangle"; case .battles: return "trophy"; case .cards: return "rectangle.stack"; case .test: return "viewfinder"; case .tencent: return "tablecells"; case .launcher: return "gamecontroller"; case .bot: return "bubble.left.and.bubble.right"; case .ai: return "sparkles"; case .faq: return "questionmark.circle"
         }
     }
 }
@@ -22,11 +22,12 @@ struct ContentView: View {
             Text("macOS · 原生界面").font(.caption).foregroundStyle(.secondary).padding()
         } detail: {
             ZStack {
-                if !model.background.isEmpty { Picture(path: model.background).opacity(0.16).ignoresSafeArea() }
+                LauncherBackdrop(path: model.background)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         switch page ?? .home {
                         case .home: HomePage()
+                        case .dataCenter: DataCenterPage(publicContent: model.publicContent)
                         case .gacha: GachaPage()
                         case .panel: PanelPage()
                         case .battles: BattlesPage()
@@ -42,7 +43,7 @@ struct ContentView: View {
                         }
                         }
                     }.padding(24).frame(maxWidth: 1400, alignment: .leading)
-                    .disabled(model.busy || !model.ready)
+                    .disabled((model.busy || !model.ready) && page != .dataCenter)
                 }
             }
             .navigationTitle((page ?? .home).rawValue)
@@ -53,7 +54,7 @@ struct ContentView: View {
                         Button("读取角色") { model.perform("roles_refresh") }
                         Button("退出登录", role: .destructive) { model.perform("logout") }
                     } label: { Label(model.state.object("account").text("nickname", "未登录"), systemImage: "person.crop.circle") }
-                    .disabled(model.busy || !model.ready)
+                    .disabled((model.busy || !model.ready) && page != .dataCenter)
                 }
             }
             .safeAreaInset(edge: .bottom) { StatusBar() }
@@ -76,12 +77,13 @@ struct StatusContent: View {
             Spacer()
             if backend.unresolved != nil { Button("核对上次操作") { model.recover() }.disabled(model.busy) }
             Button { NSWorkspace.shared.open(backend.data) } label: { Image(systemName: "folder") }.help("打开本机数据目录")
-        }.padding(10).background(.bar)
+        }.padding(12).floatingGlass().padding(.horizontal, 16).padding(.bottom, 10)
     }
 }
 struct HomePage: View {
     @EnvironmentObject var model: AppModel
     @State private var uid = ""
+    @State private var communityVerification = false
     var body: some View {
         Card("你好，旅行者") {
             Text("把签到、角色养成和日常工具放在一起。").font(.title3).foregroundStyle(.secondary)
@@ -89,8 +91,10 @@ struct HomePage: View {
             HStack {
                 Button("一键游戏签到") { model.perform("sign", ["kind": "game", "role_index": model.roles.firstIndex(where: { $0.text("uid") == uid }) ?? -1]) }.buttonStyle(.borderedProminent)
                 Button("一键社区签到") { model.perform("sign", ["kind": "community"]) }
+                Button("验证社区签到") { communityVerification = true }
             }.disabled(!model.state.object("account").flag("logged_in"))
         }
+        OfficialNewsCard(publicContent: model.publicContent)
         Card("签到记录") {
             if model.state.rows("results").isEmpty { ContentPlaceholder(title: "登录并签到后，在这里查看结果", symbol: "checkmark.seal") }
             ForEach(model.state.rows("results").indices, id: \.self) { i in
@@ -106,6 +110,7 @@ struct HomePage: View {
                 Button("打开数据目录") { NSWorkspace.shared.open(model.backend.data) }
             }
         }
+        .sheet(isPresented: $communityVerification) { CommunityVerificationSheet().environmentObject(model) }
     }
 }
 struct LoginSheet: View {

@@ -22,6 +22,8 @@ def owner_key(value):
 
 class AgentError(ValueError):
     code = 'agent_error'
+    def __init__(self,message,*,failure_category=None):
+        super().__init__(message);self.failure_category=failure_category
 
 
 class RunCancelled(AgentError):

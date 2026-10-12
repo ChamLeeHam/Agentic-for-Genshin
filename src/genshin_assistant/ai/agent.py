@@ -46,11 +46,11 @@ class CompatibleModel(BaseChatModel):
     def _generate(self,messages,stop=None,run_manager=None,**kwargs):
         choice=self._complete(wire_messages(messages),kwargs.get('tools'))
         message=choice.get('message')
-        if not isinstance(message,dict):raise AgentError('接口没有返回 Agent 消息。')
+        if not isinstance(message,dict):raise AgentError('接口没有返回 Agent 消息。',failure_category='invalid_response')
         content=message.get('content')
         if isinstance(content,list):content='\n'.join(p['text'] for p in content if isinstance(p,dict) and p.get('type')=='text' and isinstance(p.get('text'),str))
         calls=[];raw=message.get('tool_calls') or []
-        if not isinstance(raw,list) or len(raw)>4:raise AgentError('模型返回的工具调用格式无效。')
+        if not isinstance(raw,list) or len(raw)>4:raise AgentError('模型返回的工具调用格式无效。',failure_category='invalid_response')
         for c in raw:
             try:
                 identity=c['id'];name=c['function']['name'];arguments=c['function']['arguments']
@@ -59,11 +59,11 @@ class CompatibleModel(BaseChatModel):
                 args=json.loads(arguments)
                 if not isinstance(args,dict):raise ValueError()
                 calls.append({'id':identity,'name':name,'args':args,'type':'tool_call'})
-            except (ValueError,TypeError,KeyError):raise AgentError('模型返回的工具调用格式无效。') from None
+            except (ValueError,TypeError,KeyError):raise AgentError('模型返回的工具调用格式无效。',failure_category='invalid_response') from None
         if content is None and calls:content=''
         if not isinstance(content,str) or not content.strip() and not calls:
-            if choice.get('finish_reason')=='length':raise AgentError('模型已用尽本次输出额度，尚未生成正文。请提高输出上限后再试。')
-            raise AgentError('接口没有返回聊天文本，请核对 Model。')
+            if choice.get('finish_reason')=='length':raise AgentError('模型已用尽本次输出额度，尚未生成正文。请提高输出上限后再试。',failure_category='output_limit')
+            raise AgentError('接口没有返回聊天文本，请核对 Model。',failure_category='invalid_response')
         usage=choice.get('_usage')
         if not isinstance(usage,dict) or any(type(usage.get(k)) is not int or not 0<=usage[k]<=10**9 for k in ('input_tokens','output_tokens','total_tokens')):
             usage=None
@@ -113,13 +113,13 @@ class HarnessAgent:
             if 'web_search' not in run.allowed_tools:raise AgentError('本次任务未开启联网搜索。')
             run.budget.search_call()
             run.stage_tool_counts['research']=run.stage_tool_counts.get('research',0)+1
-            run.event('tool_started','web_search')
             if any(key in query for key in secrets):
                 run.budget.failed_search=True;run.event('tool_denied','web_search')
                 run.search_error_code='search_secret'
-                result={'status':'failed','results':[]}
+                run.check();return {'status':'failed','results':[]}
             else:
                 args=SearchInput(query=query[:300],max_results=5)
+                run.event('tool_started','web_search')
                 try:result=registry.select({'web_search'})[0].invoke(args.model_dump())
                 except BaseException:
                     run.event('tool_failed','web_search');raise
@@ -185,11 +185,13 @@ class HarnessAgent:
             if sources:
                 text+='\n\n参考来源：\n'+'\n'.join(('['+r['id']+'] ' if 'id' in r else str(i+1)+'. ')+r['title']+'\n'+r['url'] for i,r in enumerate(sources))
             if not pipeline.enabled and budget.failed_search and not budget.sources:text+='\n\n（本次联网查询未成功，以上内容未获实时来源核实。）'
-            return {'text':text,'finish_reason':finish_reason,'model_calls':budget.calls,
+            usage=run.usage.snapshot()
+            return {'text':text,'finish_reason':finish_reason,'model_calls':usage['model_calls'],
                     'web_queries':budget.searches,'sources':sources,'run_id':run.run_id,
-                    'reported_tokens':budget.reported_tokens,'usage_complete':budget.usage_calls==budget.calls,
+                    'reported_tokens':usage['total_tokens'],'usage_complete':usage['usage_complete'],'usage':usage,
                     'context_compacted':run.compacted_units>0,'pipeline':pipeline.enabled,'intent':run.intent,
-                    'review_status':run.review_status,'format_status':run.format_status,'stage_calls':dict(run.stage_counts),'commit_allowed':commit_allowed}
+                    'review_status':run.review_status,'format_status':run.format_status,
+                    'stage_calls':{s:v['model_calls'] for s,v in usage['stages'].items() if v['model_calls']},'commit_allowed':commit_allowed}
         except GraphRecursionError:
             error=AgentError('Agent 已达到本次执行上限，请缩小问题后再试。');raise error from None
         except Exception as exc:

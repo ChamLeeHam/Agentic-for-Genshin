@@ -9,7 +9,9 @@ from langchain_core.messages import HumanMessage, ToolMessage, AIMessage
 from langchain.agents.middleware.types import ModelResponse
 from genshin_assistant.ai.context import (AGENT_DEADLINE, AgentError, BudgetExceeded, RunCancelled,
                            RunInvalidated, RunScope, owner_key)
-from genshin_assistant.ai.telemetry import CURRENT_REQUEST,TraceStore
+from genshin_assistant.ai.telemetry import CURRENT_REQUEST,TraceStore,CODES
+from genshin_assistant.ai.usage import UsageLedger
+from genshin_assistant.ai.failures import category, failure_record
 
 
 @dataclass(frozen=True)
@@ -33,22 +35,22 @@ class ExecutionBudget:
 
     def check(self):
         if time.monotonic() >= self.deadline:
-            raise BudgetExceeded('Agent 执行超时，本次未自动重复调用。')
+            raise BudgetExceeded('Agent 执行超时，本次未自动重复调用。',failure_category='total_budget')
 
     def model_call(self, chars=0):
         with self.lock:
             self.check()
             if self.calls >= self.limits.model_calls:
-                raise BudgetExceeded('Agent 已达到本次执行上限，请缩小问题后再试；没有自动重复调用。')
+                raise BudgetExceeded('Agent 已达到本次执行上限，请缩小问题后再试；没有自动重复调用。',failure_category='call_budget')
             if self.input_chars+chars > self.limits.total_input_chars or self.reported_tokens >= self.limits.total_reported_tokens:
-                raise BudgetExceeded('Agent 已达到本次上下文或用量预算，请缩小问题后再试。')
+                raise BudgetExceeded('Agent 已达到本次上下文或用量预算，请缩小问题后再试。',failure_category='token_budget' if self.reported_tokens >= self.limits.total_reported_tokens else 'context_budget')
             self.calls += 1; self.input_chars += chars
 
     def search_call(self):
         with self.lock:
             self.check()
             if self.tools >= self.limits.tool_calls or self.reported_tokens >= self.limits.total_reported_tokens:
-                raise BudgetExceeded('已达到本次工具次数上限，请依据已有资料回答。')
+                raise BudgetExceeded('已达到本次工具次数上限，请依据已有资料回答。',failure_category='token_budget' if self.reported_tokens >= self.limits.total_reported_tokens else 'call_budget')
             self.tools += 1
 
     def usage(self, value):
@@ -76,6 +78,7 @@ class RunContext:
     events: deque = field(default_factory=lambda: deque(maxlen=32), repr=False)
     lock: object = field(default_factory=threading.RLock, repr=False)
     started: float = field(default_factory=time.monotonic)
+    recorded_at: int = field(default_factory=lambda:int(time.time()))
     compacted_units: int = 0
     stage: str = 'answer'
     stage_counts: dict = field(default_factory=dict)
@@ -91,6 +94,10 @@ class RunContext:
     search_error_code: str = ''
     trace: object = field(default=None,repr=False)
     stage_depths: dict = field(default_factory=dict,repr=False)
+    usage: object = field(default=None,repr=False)
+    failures: list = field(default_factory=list)
+
+    def __post_init__(self):self.usage=UsageLedger(self.run_id)
 
     @contextmanager
     def stage_span(self, stage):
@@ -99,12 +106,28 @@ class RunContext:
         self.stage_depths[stage]=self.stage_depths.get(stage,0)+1
         if outer:self.event('stage_started')
         try:yield
-        except BaseException:
+        except Exception as exc:
+            self.record_error(exc)
             if outer:self.event('stage_failed')
             raise
         else:
             if outer:self.event('stage_finished')
         finally:self.stage_depths[stage]-=1
+
+    def record_failure(self,value,*,http_status=None):
+        row=failure_record(value,self.stage,budget=self.budget,http_status=http_status)
+        with self.lock:
+            self.failures.append(row);self.failures[:]=self.failures[-16:]
+            self.failure_stage=row['stage']
+        if self.trace:self.trace.record_failure(row)
+        return row
+
+    def record_error(self,exc):
+        if getattr(exc,'failure_recorded_run',None)==self.run_id:return
+        code=getattr(exc,'code','backend_error')
+        self.failure_code=code if code in CODES else 'invalid_response' if code=='stage_output_invalid' else 'backend_error'
+        self.record_failure(category(exc),http_status=getattr(exc,'http_status',None))
+        exc.failure_recorded_run=self.run_id
 
     def check_cancelled(self):
         if self.cancelled.is_set():
@@ -119,6 +142,7 @@ class RunContext:
     def event(self, kind, tool=None, *, http_status=None):
         # Only fixed event categories and registered tool names; no input or output.
         with self.lock:
+            if kind=='tool_started' and tool in self.allowed_tools:self.usage.tool_started(self.stage)
             item = {'kind':kind, 'elapsed_ms':round((time.monotonic()-self.started)*1000)}
             if self.stage in ('intent','answer','research','organize','format'): item['stage']=self.stage
             if tool in self.allowed_tools: item['tool'] = tool
@@ -141,12 +165,13 @@ class RunManager:
             raise AgentError('运行身份无效。')
         run = RunContext(scope, frozenset(tools), ExecutionBudget(limits), guard)
         run.trace=CURRENT_REQUEST.get()
-        if run.trace:run.trace.bind(scope)
+        if run.trace:run.trace.bind(scope);run.usage=run.trace.usage
         with self.lock: self.active[run.run_id] = run
         run.event('started')
         return run
 
     def finish(self, run, error=None):
+        if error is not None:run.record_error(error)
         code = getattr(error, 'code', 'backend_error') if error else None
         if error is not None and code not in ('agent_error','budget_exceeded','cancelled','config_changed','permission_changed','backend_error','model_timeout','http_error','network_error','invalid_response'): code = 'backend_error'
         record = self.summary(run)
@@ -154,6 +179,7 @@ class RunManager:
                       error_code=code or (run.failure_code or None if run.review_status=='fallback' else None))
         with self.lock:
             self.active.pop(run.run_id, None); self.records.append(record)
+            self.prune_records(persist=False)
             if self.directory:
                 temp = None
                 try:
@@ -173,17 +199,29 @@ class RunManager:
     @staticmethod
     def summary(run):
         with run.lock, run.budget.lock:
+            usage=run.usage.snapshot()
             return {'run_id':run.run_id, 'request_id':run.trace.request_id if run.trace else run.run_id, 'session_hash':owner_key(run.scope.session_id),
                     'owner':run.scope.owner, 'origin':run.scope.origin,
                     'status':'cancelling' if run.cancelled.is_set() else 'running',
                     'elapsed_ms':round((time.monotonic()-run.started)*1000),
-                    'model_calls':run.budget.calls, 'tool_calls':run.budget.tools,
-                    'reported_tokens':run.budget.reported_tokens,
-                    'usage_complete':run.budget.usage_calls == run.budget.calls,
+                    'recorded_at':run.recorded_at,
+                    'model_calls':usage['model_calls'], 'tool_calls':usage['tool_calls'],
+                    'reported_tokens':usage['total_tokens'],'usage':usage,
+                    'usage_complete':usage['usage_complete'],
                     'compacted_units':run.compacted_units, 'events':list(run.events),
-                    'stage_calls':dict(run.stage_counts),'stage_tool_calls':dict(run.stage_tool_counts),'intent':run.intent,
+                    'stage_calls':{s:v['model_calls'] for s,v in usage['stages'].items() if v['model_calls']},
+                    'stage_tool_calls':{s:v['tool_calls'] for s,v in usage['stages'].items() if v['tool_calls']},'intent':run.intent,
                     'review_status':run.review_status,'format_status':run.format_status,
-                    'failure_code':run.failure_code or None,'failure_stage':run.failure_stage or None}
+                    'failure_code':run.failure_code or None,'failure_stage':run.failure_stage or None,
+                    'failures':copy.deepcopy(run.failures)}
+
+    def prune_records(self,persist=True):
+        with self.lock:
+            cutoff=time.time()-self.traces.retention_days*86400
+            self.records=deque((r for r in self.records if r.get('recorded_at',0)>=cutoff),maxlen=self.retain)
+            if persist and self.directory:
+                try:self.traces._atomic('运行摘要.json',list(self.records))
+                except OSError:pass
 
     def cancel(self, *, origin=None, owner=None, session_id=None, code='cancelled'):
         if code not in ('cancelled','config_changed'): raise ValueError('Invalid cancellation code')
@@ -217,7 +255,7 @@ def bounded_context(messages, limit):
     removed = 0
     while len(units) > 1 and sum(costs) > limit:
         units.pop(0); costs.pop(0); removed += 1
-    if sum(costs) > limit: raise BudgetExceeded('本次问题和工具结果超出上下文预算，请缩小问题。')
+    if sum(costs) > limit: raise BudgetExceeded('本次问题和工具结果超出上下文预算，请缩小问题。',failure_category='context_budget')
     return [message for unit in units for message in unit], removed
 
 
@@ -237,7 +275,7 @@ class HarnessMiddleware(AgentMiddleware):
         size = sum(text_cost(m) for m in messages) + (text_cost(request.system_message) if request.system_message else 0)
         with run.lock:
             if run.stage_counts.get(run.stage,0) >= run.stage_limits.get(run.stage,1):
-                raise BudgetExceeded('Agent 已达到本阶段执行上限，没有自动重复调用。')
+                raise BudgetExceeded('Agent 已达到本阶段执行上限，没有自动重复调用。',failure_category='call_budget')
             run.budget.model_call(size)
             run.stage_counts[run.stage]=run.stage_counts.get(run.stage,0)+1
         run.event('model_started')
@@ -246,8 +284,6 @@ class HarnessMiddleware(AgentMiddleware):
         try:
             result = handler(request.override(messages=messages, tools=tools))
             run.check()
-            for message in result.result:
-                run.budget.usage(getattr(message,'usage_metadata',None))
         except BaseException:
             run.event('model_failed');raise
         run.event('model_finished')
