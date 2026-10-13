@@ -96,6 +96,7 @@ class RunContext:
     stage_depths: dict = field(default_factory=dict,repr=False)
     usage: object = field(default=None,repr=False)
     failures: list = field(default_factory=list)
+    route: object = field(default=None)
 
     def __post_init__(self):self.usage=UsageLedger(self.run_id)
 
@@ -213,7 +214,7 @@ class RunManager:
                     'stage_tool_calls':{s:v['tool_calls'] for s,v in usage['stages'].items() if v['tool_calls']},'intent':run.intent,
                     'review_status':run.review_status,'format_status':run.format_status,
                     'failure_code':run.failure_code or None,'failure_stage':run.failure_stage or None,
-                    'failures':copy.deepcopy(run.failures)}
+                    'failures':copy.deepcopy(run.failures),'route':copy.deepcopy(run.route)}
 
     def prune_records(self,persist=True):
         with self.lock:

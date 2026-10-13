@@ -801,6 +801,10 @@ class QQBot:
         key=key_for(self.config['app_id'],m['group'],m['member'])
         if m.get('direct_ai'):command='AI';argument=text
         trace=CURRENT_REQUEST.get()
+        if trace and command not in AI_COMMANDS:
+            from genshin_assistant.ai.routing import RoutePlan
+            trace.route=RoutePlan('business','business_command',0,0).snapshot()
+            trace.event('route_decided',stage='route')
         if trace:trace.event('routing_finished',stage='route')
         if command in ('帮助','菜单','help'):
             self.reply(m,HELP if m['group'] else '先在群里 @机器人 绑定，再在此私聊发送“绑定 配对码”。完整角色查询按群回复发送“米游社授权 配对码”或“米游社验证 配对码”。');return

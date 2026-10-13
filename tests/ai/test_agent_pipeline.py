@@ -43,9 +43,9 @@ class PipelineTests(unittest.TestCase):
         self.http.post.reset_mock();self.http.post.side_effect=[intent('business')]
         result=self.client.group_chat('A','帮我执行游戏签到')
         self.assertEqual(result['intent'],'business');self.assertIn('明确群指令',result['text'])
-        self.assertEqual(result['stage_calls'],{'intent':1})
-        payload=json.loads(self.http.post.call_args.kwargs['json']['messages'][-1]['content'])
-        self.assertFalse(payload['has_images']);self.search.search.assert_not_called()
+        self.assertEqual(result['stage_calls'],{})
+        self.assertEqual(result['route']['path'],'business');self.http.post.assert_not_called()
+        self.search.search.assert_not_called()
     def bind_bilibili_fixture(self,recent='ok'):
         from unittest.mock import Mock
         from tests.tools.test_bilibili_accounts import fixture as account_fixture

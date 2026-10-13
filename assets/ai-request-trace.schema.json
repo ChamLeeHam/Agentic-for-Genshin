@@ -21,6 +21,7 @@
       "elapsed_ms": {"type": "integer", "minimum": 0},
       "recorded_at": {"type": "integer", "minimum": 0},
       "recorded_at_source": {"enum": ["observed", "file_time"]},
+      "route": {"anyOf": [{"$ref": "#/$defs/route"}, {"type": "null"}]},
       "timings": {"$ref": "#/$defs/timings"},
       "usage": {"$ref": "#/$defs/usage"},
       "failures": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/failure"}},
@@ -29,6 +30,26 @@
     }
   },
   "$defs": {
+    "route": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "reason", "model_calls", "tool_calls", "stage_limits"],
+      "properties": {
+        "path": {"enum": ["chat", "knowledge", "vision", "research", "business", "clarify", "complex", "agent"]},
+        "reason": {"enum": ["model", "low_confidence", "schema_fallback", "offline", "account", "web_request", "business_command", "greeting", "topic", "image", "image_history", "context_missing", "account_context_missing", "followup", "complex", "manual_agent"]},
+        "model_calls": {"type": "integer", "minimum": 0, "maximum": 32},
+        "tool_calls": {"type": "integer", "minimum": 0, "maximum": 32},
+        "stage_limits": {
+          "type": "object", "additionalProperties": false,
+          "required": ["intent", "answer", "research", "organize", "format"],
+          "properties": {
+            "intent": {"type": "integer", "minimum": 0, "maximum": 1},
+            "answer": {"type": "integer", "minimum": 0, "maximum": 32},
+            "research": {"const": 0}, "organize": {"type": "integer", "minimum": 0, "maximum": 1},
+            "format": {"type": "integer", "minimum": 0, "maximum": 1}
+          }
+        }
+      }
+    },
     "failure": {
       "type": "object", "additionalProperties": false,
       "required": ["category", "stage", "retry_count", "http_status", "remaining_budget"],

@@ -281,7 +281,7 @@ class LLMClient:
                     'model_calls':result['model_calls'],'web_queries':result['web_queries'],'sources':result['sources'],
                     'harness':True,'run_id':result['run_id'],'reported_tokens':result['reported_tokens'],
                     'usage_complete':result['usage_complete'],'usage':result['usage'],'context_compacted':result['context_compacted'],
-                    **{key:result[key] for key in ('pipeline','intent','review_status','format_status','stage_calls','commit_allowed')}}
+                    **{key:result[key] for key in ('pipeline','intent','review_status','format_status','stage_calls','commit_allowed','route')}}
         except AgentError as exc:raise LLMError(str(exc),code=exc.code,failure_category=category(exc)) from None
         except LLMError:raise
         except Exception:raise LLMError('Agent 执行未完成，请核对模型的工具调用能力；没有自动重复调用。') from None
