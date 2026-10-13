@@ -49,7 +49,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(plan('research','web_request').model_calls,1)
         self.assertEqual(plan('complex','complex').model_calls,3)
         self.assertEqual(plan('business','business_command').model_calls,0)
-        self.assertEqual(plan('research','web_request',format_model=True).model_calls,2)
+        self.assertEqual(plan('research','web_request',format_model=True).model_calls,1)
         self.assertEqual(plan('chat','model',review_all=True,format_model=True).model_calls,1)
     def test_caps_never_exceed_configured_limits_and_no_web_tools(self):
         choice=plan('complex','complex',web_enabled=False,model_limit=1,tool_limit=1)

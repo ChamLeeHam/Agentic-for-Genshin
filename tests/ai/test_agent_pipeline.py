@@ -100,24 +100,22 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(LLMError,'取消'):self.client.group_chat('A','B站 UID 123 直播')
         self.http.post.assert_not_called();self.assertEqual(self.client.group_session('A')['turns'],0)
 
-    def test_bilibili_results_go_to_organizer_then_template_without_approval(self):
+    def test_bilibili_results_go_to_one_organizer_then_program_template(self):
         self.client.configure({**self.client.config,'format_model':'template'})
         self.search.search.return_value={'status':'ok','results':[{'title':'妮可少女的视频','url':'https://www.bilibili.com/video/BVfixture','snippet':'普通视频与讨论摘要'}]}
-        self.http.post.side_effect=[
-                                   fixture.response('妮可少女\n\n搜索结果中有相关视频[S1]，账号详情未提及。'),
-                                   structured({'blocks':[{'id':'B1','kind':'heading'},{'id':'B2','kind':'paragraph'}]})]
+        self.http.post.side_effect=[fixture.response('妮可少女\n\n搜索结果中有相关视频[S1]，账号详情未提及。')]
         result=self.client.group_chat('A','帮我查一下B站的妮可少女')
-        self.assertEqual(result['stage_calls'],{'organize':1,'format':1})
-        self.assertEqual(result['model_calls'],2)
-        self.assertIn('## 妮可少女',result['text']);self.assertIn('bilibili.com',result['text'])
+        self.assertEqual(result['stage_calls'],{'organize':1})
+        self.assertEqual(result['model_calls'],1)
+        self.assertIn('妮可少女',result['text']);self.assertIn('bilibili.com',result['text'])
         self.assertTrue(result['commit_allowed']);self.assertEqual(result['web_queries'],1)
         bodies=[c.kwargs['json'] for c in self.http.post.call_args_list]
-        payload=json.loads(bodies[-2]['messages'][-1]['content'])
+        payload=json.loads(bodies[0]['messages'][-1]['content'])
         self.assertEqual(payload['evidence'][0]['snippet'],'普通视频与讨论摘要')
         self.assertEqual(payload['task'],'search_results');self.assertNotIn('requires_live_evidence',payload)
-        self.assertIn('不要求官方来源',bodies[-2]['messages'][0]['content'])
-        self.assertNotIn('tools',bodies[-2]);self.assertNotIn('tools',bodies[-1])
-        self.assertEqual(json.loads(bodies[-1]['messages'][-1]['content'])['blocks'][1]['text'],'搜索结果中有相关视频[S1]，账号详情未提及。')
+        self.assertIn('不要求官方来源',bodies[0]['messages'][0]['content'])
+        self.assertNotIn('tools',bodies[0]);self.http.post.assert_called_once()
+        self.assertEqual(result['format_status'],'program')
 
     def test_partial_information_without_citation_verdict_is_returned(self):
         self.http.post.side_effect=[fixture.response('搜索结果提到了相关视频，更多资料未提及。')]
@@ -125,7 +123,7 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(result['commit_allowed']);self.assertEqual(len(result['sources']),1)
         self.assertIn('更多资料未提及',result['text']);self.assertIn('参考来源',result['text'])
 
-    def test_article_details_reach_summarizer_and_then_template(self):
+    def test_article_details_reach_one_summarizer_and_program_template(self):
         from unittest.mock import Mock
         self.client.configure({**self.client.config,'format_model':'template'})
         self.client.agent.reader=Mock()
@@ -138,15 +136,11 @@ class PipelineTests(unittest.TestCase):
                 self.assertIn('配队甲乙丙丁',payload['evidence'][0]['content'])
                 prompt=body['messages'][0]['content'];self.assertIn('先用一两句话给核心结论',prompt);self.assertIn('正文不能变成资料目录',prompt)
                 return fixture.response('结论：示例用武器甲，队伍甲乙丙丁。\n\n总结：优先按这个方案培养。')
-            if role=='template':
-                blocks=json.loads(body['messages'][-1]['content'])['blocks']
-                self.assertIn('队伍甲乙丙丁',blocks[0]['text'])
-                return structured({'blocks':[{'id':b['id'],'kind':'paragraph'} for b in blocks]})
-            raise AssertionError('检索不应调用规划模型')
+            raise AssertionError('检索不应调用规划、草稿或排版模型')
         self.http.post.side_effect=answer
         result=self.client.group_chat('A','查一下示例培养攻略')
         self.assertIn('队伍甲乙丙丁',result['text']);self.assertIn('总结：',result['text'])
-        self.assertEqual(result['stage_calls'],{'organize':1,'format':1})
+        self.assertEqual(result['stage_calls'],{'organize':1});self.http.post.assert_called_once()
         self.assertTrue(result['commit_allowed']);self.assertNotIn('请点击',result['text'])
 
     def test_no_results_bypass_organizer_template_and_history(self):

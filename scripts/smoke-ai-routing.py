@@ -61,7 +61,7 @@ def smoke(directory):
             client.configure({'base_url':'https://example.test/v1','api_key':'local-placeholder-key','model':'local-answer',
                 'intent_model':'local-intent','review_model':'local-organizer','multi_agent_enabled':True,
                 'group_enabled':True,'web_enabled':True,'remember':False,'search_provider':'tavily','search_api_key':'local-search-key',
-                'review_mode':'all' if path=='chat' else 'auto','format_model':'local-layout' if path=='chat' else ''})
+                'review_mode':'all' if path in ('chat','research') else 'auto','format_model':'local-layout' if path in ('chat','research') else ''})
             client.session_factory=lambda:transport;client.agent.search=search;client.agent.reader.enrich=lambda rows,**kw:rows
             try:
                 bot.receive('GROUP_AT_MESSAGE_CREATE',{'id':'mock-'+str(index),'group_openid':'mock-group',

@@ -85,5 +85,5 @@ def plan(intent,reason,*,intent_calls=0,has_images=False,web_enabled=True,format
     answer=3 if path=='complex' else 1 if path in ('chat','knowledge','vision') else 0
     organize=1 if path=='knowledge' or path=='research' and web_enabled else 0
     tools=2 if path=='research' and web_enabled or path=='complex' and (web_enabled if tools_available is None else tools_available) else 0
-    layout=int(bool(format_model) and path not in ('chat','business','clarify') and not(path=='research' and not web_enabled))
+    layout=int(bool(format_model) and path not in ('chat','research','business','clarify'))
     return RoutePlan(path,reason,min(model_limit,intent_calls+answer+organize+layout),min(tool_limit,tools),intent_calls,answer,organize,layout)
