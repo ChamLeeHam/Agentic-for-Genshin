@@ -80,10 +80,10 @@ class RoutePlan:
         return {'path':self.path,'reason':self.reason,'model_calls':self.model_calls,'tool_calls':self.tool_calls,
                 'stage_limits':{'intent':self.intent_calls,'answer':self.answer_calls,'research':0,'organize':self.organize_calls,'format':self.format_calls}}
 
-def plan(intent,reason,*,intent_calls=0,has_images=False,web_enabled=True,format_model=False,review_all=False,model_limit=4,tool_limit=2,tools_available=None):
+def plan(intent,reason,*,intent_calls=0,has_images=False,web_enabled=True,format_model=False,format_mode='program',review_all=False,model_limit=4,tool_limit=2,tools_available=None):
     path={'chat':'chat','answer':'vision' if has_images else 'knowledge','research':'research','business':'business','clarify':'clarify','complex':'complex'}[intent]
     answer=3 if path=='complex' else 1 if path in ('chat','knowledge','vision') else 0
     organize=1 if path=='knowledge' or path=='research' and web_enabled else 0
     tools=2 if path=='research' and web_enabled or path=='complex' and (web_enabled if tools_available is None else tools_available) else 0
-    layout=int(bool(format_model) and path not in ('chat','research','business','clarify'))
+    layout=int(format_mode=='model' and bool(format_model) and path not in ('chat','research','business','clarify'))
     return RoutePlan(path,reason,min(model_limit,intent_calls+answer+organize+layout),min(tool_limit,tools),intent_calls,answer,organize,layout)

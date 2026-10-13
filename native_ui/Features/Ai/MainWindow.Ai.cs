@@ -23,7 +23,8 @@ public sealed partial class MainWindow
         AiTestButton.IsEnabled=AiSendButton.IsEnabled=idle&&aiLoaded;
         AiKey.IsEnabled=AiBaseUrl.IsEnabled=AiModel.IsEnabled=AiOutputTokens.IsEnabled=AiVisionMode.IsEnabled=AiWebEnabled.IsEnabled=AiRemember.IsEnabled=AiGroupEnabled.IsEnabled=idle;
         AiInput.IsEnabled=idle;
-        AiMultiAgentEnabled.IsEnabled=AiIntentModel.IsEnabled=AiReviewModel.IsEnabled=AiFormatModel.IsEnabled=AiReviewMode.IsEnabled=idle;
+        AiMultiAgentEnabled.IsEnabled=AiIntentModel.IsEnabled=AiReviewModel.IsEnabled=AiFormatMode.IsEnabled=AiReviewMode.IsEnabled=idle;
+        AiFormatModel.IsEnabled=idle&&AiFormatMode.SelectedIndex==1;
         AiStreamEnabled.IsEnabled=AiFastMode.IsEnabled=idle;
         AiProgramLayoutButton.IsEnabled=idle&&aiLoaded;
         AiReadingButton.IsEnabled=idle&&aiLines.Any(line=>line.Label!="你");
@@ -47,6 +48,7 @@ public sealed partial class MainWindow
         AiSearchProvider.SelectedIndex=value.S("search_provider")=="brave"?1:0;UpdateSearchProviderLabel();
         AiStreamEnabled.IsChecked=value.B("stream_enabled");AiFastMode.IsChecked=value.B("fast_mode");
         AiMultiAgentEnabled.IsChecked=value.B("multi_agent_enabled");AiIntentModel.Text=value.S("intent_model");AiReviewModel.Text=value.S("review_model");AiFormatModel.Text=value.S("format_model");AiReviewMode.SelectedIndex=value.S("review_mode")=="all"?1:0;
+        AiFormatMode.SelectedIndex=value.S("format_mode")=="model"?1:0;
         AiRemember.IsChecked=value.B("remember");AiGroupEnabled.IsChecked=value.B("group_enabled");
         AiKey.Header=value.B("has_key")?"API Key（已配置；留空沿用）":"API Key";
         string error=value.S("restore_error");
@@ -70,7 +72,7 @@ public sealed partial class MainWindow
         double budget=AiOutputTokens.Value;
         if(!double.IsFinite(budget)||budget!=Math.Truncate(budget)||budget<256||budget>32768)throw new InvalidOperationException("输出上限请填写 256 到 32768 之间的整数。");
         RenderAi(await Rpc("ai_configure",new{api_key=AiKey.Password,base_url=AiBaseUrl.Text,model=AiModel.Text,output_tokens=(int)budget,vision_mode=AiVisionMode.SelectedIndex==1?"enabled":AiVisionMode.SelectedIndex==2?"disabled":"auto",web_enabled=AiWebEnabled.IsChecked==true,remember=AiRemember.IsChecked==true,group_enabled=AiGroupEnabled.IsChecked==true,
-            multi_agent_enabled=AiMultiAgentEnabled.IsChecked==true,intent_model=AiIntentModel.Text,review_model=AiReviewModel.Text,format_model=AiFormatModel.Text,review_mode=AiReviewMode.SelectedIndex==1?"all":"auto",stream_enabled=AiStreamEnabled.IsChecked==true,fast_mode=AiFastMode.IsChecked==true,
+            multi_agent_enabled=AiMultiAgentEnabled.IsChecked==true,intent_model=AiIntentModel.Text,review_model=AiReviewModel.Text,format_model=AiFormatModel.Text,format_mode=AiFormatMode.SelectedIndex==1?"model":"program",review_mode=AiReviewMode.SelectedIndex==1?"all":"auto",stream_enabled=AiStreamEnabled.IsChecked==true,fast_mode=AiFastMode.IsChecked==true,
             search_provider=SearchProvider,search_api_key=AiSearchKey.Password,search_clear_key=clearSearchKey},true));
         AiKey.Password=AiSearchKey.Password="";StatusText.Text="AI 配置已更新。";
     }
@@ -89,9 +91,10 @@ public sealed partial class MainWindow
     async void AiSave_Click(object sender,RoutedEventArgs e)=>await Run(SaveAi);
     async Task UseProgramLayout()
     {
-        AiFormatModel.Text="";await SaveAi();
+        AiFormatMode.SelectedIndex=0;await SaveAi();
         AiChatStatus.Text="已启用本地程序排版；群长回复自动生成阅读图片，排版不额外调用模型。";
     }
+    void AiFormatMode_SelectionChanged(object sender,SelectionChangedEventArgs e)=>AiButtons();
     async void AiProgramLayout_Click(object sender,RoutedEventArgs e)=>await Run(UseProgramLayout);
     async Task<List<BitmapImage>> ReadingPages(string text)
     {
@@ -180,11 +183,11 @@ public sealed partial class MainWindow
         bool draftPreserved=AiModel.Text=="draft-model";AiModel.SelectedItem="second-model";bool selectable=AiModel.Text=="second-model";
         AiModel.Text="manual-model";bool editable=AiModel.Text=="manual-model";
         AiBaseUrl.Text="http://localhost:1234/v1";AiModel.Text="simulated-model";AiKey.Password="simulated-preview-key";AiOutputTokens.Value=16384;AiVisionMode.SelectedIndex=1;AiWebEnabled.IsChecked=false;AiRemember.IsChecked=true;AiGroupEnabled.IsChecked=false;
-        AiMultiAgentEnabled.IsChecked=true;AiIntentModel.Text="simulated-intent";AiReviewModel.Text="simulated-review";AiFormatModel.Text="simulated-format";AiReviewMode.SelectedIndex=1;
+        AiMultiAgentEnabled.IsChecked=true;AiIntentModel.Text="simulated-intent";AiReviewModel.Text="simulated-review";AiFormatModel.Text="simulated-format";AiFormatMode.SelectedIndex=1;AiReviewMode.SelectedIndex=1;
         AiStreamEnabled.IsChecked=false;AiFastMode.IsChecked=false;
         await SaveAi();bool configured=aiConfigured,keyCleared=AiKey.Password.Length==0,canTest=AiTestButton.IsEnabled,canSend=AiSendButton.IsEnabled;
         var value=await Rpc("ai_config");bool masked=!value.TryGetProperty("api_key",out _),groupOff=!value.B("group_enabled"),budgetSaved=value.GetProperty("output_tokens").GetInt32()==16384,visionSaved=value.S("vision_mode")=="enabled"&&value.S("vision_state")=="supported",webSaved=!value.B("web_enabled")&&value.B("agent_enabled");
-        bool pipelineSaved=value.B("multi_agent_enabled")&&value.S("intent_model")=="simulated-intent"&&value.S("review_model")=="simulated-review"&&value.S("format_model")=="simulated-format"&&value.S("review_mode")=="all";
+        bool pipelineSaved=value.B("multi_agent_enabled")&&value.S("intent_model")=="simulated-intent"&&value.S("review_model")=="simulated-review"&&value.S("format_model")=="simulated-format"&&value.S("format_mode")=="model"&&value.S("review_mode")=="all";
         bool responseModeSaved=!value.B("stream_enabled")&&!value.B("fast_mode");
         AiSearchProvider.SelectedIndex=1;AiSearchKey.Password="simulated-brave-search-key";await SaveAi();
         var searchValue=await Rpc("ai_config");bool searchSaved=searchValue.S("search_provider")=="brave"&&searchValue.B("has_search_key")&&AiSearchKey.Password==""&&!searchValue.GetRawText().Contains("simulated-brave-search-key");
@@ -192,15 +195,16 @@ public sealed partial class MainWindow
         AiSearchProvider.SelectedIndex=1;await SaveAi();bool searchRetained=(await Rpc("ai_config")).B("has_search_key");
         await SaveAi(true);var cleared=await Rpc("ai_config");bool searchCleared=!cleared.B("has_search_key")&&cleared.GetProperty("search_key_states").B("tavily");
         if(!searchSaved||!searchRetained||!searchCleared)throw new InvalidOperationException("Search API configuration probe failed.");
-        await UseProgramLayout();bool programLayoutSaved=(await Rpc("ai_config")).S("format_model")=="";
+        await UseProgramLayout();var programConfig=await Rpc("ai_config");bool programLayoutSaved=programConfig.S("format_mode")=="program"&&programConfig.S("format_model")=="simulated-format"&&!AiFormatModel.IsEnabled;
         var preview=await ReadingPages("# 本地阅读版\n\n**固定示例**，没有调用模型。\n\n参考来源：\n[S1] 示例来源\nhttps://example.org/source");
         bool readingPreviewVerified=preview.Count==1&&preview[0].PixelWidth>0;
         if(!programLayoutSaved||!readingPreviewVerified)throw new InvalidOperationException("Local reading layout probe failed.");
         RenderAi(await Rpc("ai_forget",mutation:true));
-        bool pipelineReset=AiMultiAgentEnabled.IsChecked==false&&AiIntentModel.Text==""&&AiReviewModel.Text==""&&AiFormatModel.Text==""&&AiReviewMode.SelectedIndex==0;
+        bool pipelineReset=AiMultiAgentEnabled.IsChecked==false&&AiIntentModel.Text==""&&AiReviewModel.Text==""&&AiFormatModel.Text==""&&AiFormatMode.SelectedIndex==0&&AiReviewMode.SelectedIndex==0;
         bool responseModeReset=AiStreamEnabled.IsChecked==true&&AiFastMode.IsChecked==true;
         if(!pipelineSaved||!pipelineReset||!responseModeSaved||!responseModeReset)throw new InvalidOperationException("Multi-agent configuration probe failed.");
         if(!(configured&&keyCleared&&canTest&&canSend&&masked&&groupOff&&!aiConfigured&&draftPreserved&&selectable&&editable&&budgetSaved&&AiOutputTokens.Value==8192&&visionSaved&&AiVisionMode.SelectedIndex==0&&webSaved&&AiWebEnabled.IsChecked==true))throw new InvalidOperationException("AI UI probe failed.");
+        AiTabs.SelectedIndex=3;await Task.Delay(700);Root.UpdateLayout();await Capture(path+".png");
         File.WriteAllText(path,JsonSerializer.Serialize(new{busy_navigation_loaded=true,configuration_save_verified=configured,key_input_cleared=keyCleared,test_enabled=canTest,send_enabled=canSend,key_not_returned=masked,group_ai_default_off=groupOff,configuration_clear_verified=!aiConfigured,model_draft_preserved=draftPreserved,model_selection_verified=selectable,manual_model_entry_verified=editable,output_budget_save_verified=budgetSaved,output_budget_reset_verified=AiOutputTokens.Value==8192,vision_save_verified=visionSaved,vision_reset_verified=AiVisionMode.SelectedIndex==0,agent_web_save_verified=webSaved,agent_web_reset_verified=AiWebEnabled.IsChecked==true,multi_agent_save_verified=pipelineSaved,multi_agent_reset_verified=pipelineReset,response_mode_save_verified=responseModeSaved,response_mode_reset_verified=responseModeReset,local_program_layout_save_verified=programLayoutSaved,local_reading_preview_verified=readingPreviewVerified,search_provider_save_verified=searchSaved,search_provider_switch_retains_key=searchRetained,search_clear_current_preserves_other=searchCleared,real_ai_calls_sent=false,real_search_calls_sent=false}));
     }
 }

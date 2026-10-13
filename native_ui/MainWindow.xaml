@@ -377,7 +377,7 @@
      <RowDefinition Height="*" />
      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    <TabView IsAddTabButtonVisible="False" CanDragTabs="False" CanReorderTabs="False" TabWidthMode="SizeToContent">
+    <TabView x:Name="AiTabs" IsAddTabButtonVisible="False" CanDragTabs="False" CanReorderTabs="False" TabWidthMode="SizeToContent">
      <TabViewItem IsClosable="False">
       <TabViewItem.Header>
        <TextBlock Text="接口" FontSize="12" />
@@ -464,7 +464,12 @@
         </CheckBox>
         <ComboBox x:Name="AiIntentModel" Header="意图识别模型" PlaceholderText="留空沿用主模型" IsEditable="True" HorizontalAlignment="Stretch" />
         <ComboBox x:Name="AiReviewModel" Header="资料整理模型" PlaceholderText="整理已有搜索内容；留空沿用主模型" IsEditable="True" HorizontalAlignment="Stretch" />
-        <ComboBox x:Name="AiFormatModel" Header="模板排版模型（可选）" PlaceholderText="留空使用程序排版" IsEditable="True" HorizontalAlignment="Stretch" />
+        <ComboBox x:Name="AiFormatMode" Header="回复排版" SelectedIndex="0" SelectionChanged="AiFormatMode_SelectionChanged" HorizontalAlignment="Stretch">
+          <ComboBoxItem Content="程序排版（默认，不额外调用模型）" />
+          <ComboBoxItem Content="模型规划样式（可选，增加一次调用）" />
+        </ComboBox>
+        <ComboBox x:Name="AiFormatModel" Header="样式规划模型（可选）" PlaceholderText="选择模型规划后使用；不改写正文" IsEditable="True" HorizontalAlignment="Stretch" />
+        <TextBlock Text="短回复发文字，长回复、代码与表格生成阅读图。普通聊天和联网整理始终使用程序排版。" TextWrapping="Wrap" Opacity=".7" />
         <Button x:Name="AiProgramLayoutButton" Content="使用本地程序排版" Click="AiProgramLayout_Click" HorizontalAlignment="Left" />
         <TextBlock Text="本地程序排版按固定规则显示标题、段落、列表和来源，不额外调用模型。群长回复自动生成阅读图片；右侧“阅读版”可预览最近一条 AI 回复。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
         <ComboBox x:Name="AiReviewMode" Header="整理范围" SelectedIndex="0" HorizontalAlignment="Stretch">

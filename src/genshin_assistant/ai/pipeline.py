@@ -41,6 +41,7 @@ class PipelineOptions:
     intent_model:str=''
     review_model:str=''
     format_model:str=''
+    format_mode:str='program'
     review_mode:str='auto'
 
 
@@ -188,7 +189,7 @@ class AgentPipeline:
 
     def select_route(self,intent,reason,intent_calls):
         chosen=plan(intent,reason,intent_calls=intent_calls,has_images=self.has_images,web_enabled=self.web_enabled,
-                    format_model=bool(self.options.format_model),review_all=self.options.review_mode=='all',
+                    format_model=bool(self.options.format_model),format_mode=self.options.format_mode,review_all=self.options.review_mode=='all',
                     model_limit=self.run.budget.limits.model_calls,tool_limit=self.run.budget.limits.tool_calls,tools_available=bool(self.run.allowed_tools))
         self.run.intent=intent;self.run.route=chosen.snapshot()
         self.run.budget.limits=replace(self.run.budget.limits,model_calls=chosen.model_calls,tool_calls=chosen.tool_calls)

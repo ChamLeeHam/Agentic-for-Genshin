@@ -384,14 +384,14 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result['review_status'],'skipped');self.assertEqual(result['text'],'你好');self.http.post.assert_called_once()
 
     def test_template_styles_preserve_organized_text(self):
-        self.client.configure({**self.client.config,'format_model':'template'})
+        self.client.configure({**self.client.config,'format_model':'template','format_mode':'model'})
         self.http.post.side_effect=[intent(),fixture.response('draft'),fixture.response('说明\n\n数值 42。'),
                                    structured({'blocks':[{'id':'B1','kind':'heading'},{'id':'B2','kind':'paragraph'}]})]
         result=self.client.group_chat('A','解释原理')
         self.assertEqual(result['text'],'## 说明\n\n数值 42。');self.assertEqual(result['format_status'],'model')
 
     def test_bad_template_or_api_error_keeps_organized_text(self):
-        self.client.configure({**self.client.config,'format_model':'template'})
+        self.client.configure({**self.client.config,'format_model':'template','format_mode':'model'})
         for bad in (structured({'blocks':[{'id':'B1','kind':'paragraph','text':'伪造43'}]}),Response({},status=404)):
             with self.subTest(bad=bad):
                 self.http.post.side_effect=[intent(),fixture.response('draft'),fixture.response('固定事实 42'),bad]
@@ -420,7 +420,7 @@ class PipelineTests(unittest.TestCase):
     def test_image_followup_and_layout_preserve_vision_answer_even_in_all_review_mode(self):
         import tests.ai.test_llm_vision as vision_fixture
         from genshin_assistant.ai.vision import prepare_image
-        self.client.configure({**self.client.config,'vision_mode':'enabled','review_mode':'all','format_model':'template'})
+        self.client.configure({**self.client.config,'vision_mode':'enabled','review_mode':'all','format_model':'template','format_mode':'model'})
         def layout(text):return structured({'blocks':[{'id':'B1','kind':'heading'},{'id':'B2','kind':'paragraph'}]})
         self.http.post.side_effect=[intent(),fixture.response('画面描述\n\n蓝色三角形和红色圆形。'),layout(None)]
         result=self.client.group_chat_images('A','分析这张图',[prepare_image(vision_fixture.picture())])

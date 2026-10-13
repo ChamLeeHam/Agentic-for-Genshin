@@ -53,7 +53,7 @@ class LLMClient:
         self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=threading.BoundedSemaphore(2)
         self.session_factory=session_factory;self.restore_error='';self.epoch=0
         self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{}}
+                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{}}
         self.model_capabilities={};self.agent=AgentRunner(manager=RunManager(Path(data)/'大模型API'/'Harness'))
         self.desktop_owner=owner_key(uuid.uuid4().hex);self.desktop_session=uuid.uuid4().hex
         self.sessions=Conversations(lambda messages:self.chat(messages,group=True))
@@ -82,6 +82,8 @@ class LLMClient:
             roles[field]=model_name(value) if value.strip() else ''
         review_mode=p.get('review_mode',previous.get('review_mode','auto'))
         if review_mode not in ('auto','all'):raise LLMError('审核方式请选择按意图或全部审核。')
+        format_mode=p.get('format_mode',previous.get('format_mode','program'))
+        if format_mode not in ('program','model'):raise LLMError('回复排版请选择程序排版或模型规划。')
         enabled=p.get('multi_agent_enabled',previous.get('multi_agent_enabled',False))
         if type(enabled) is not bool:raise LLMError('多 Agent 开关格式无效。')
         toggles={}
@@ -103,7 +105,7 @@ class LLMClient:
         elif new_key:keys[provider]=new_key
         return {'base_url':endpoint,'model':model,'api_key':key,'group_enabled':p.get('group_enabled') is True,'remember':p.get('remember',True) is True,
                 'output_tokens':output_tokens(p.get('output_tokens',previous.get('output_tokens',DEFAULT_OUTPUT_TOKENS))),'vision_mode':vision,'web_enabled':p.get('web_enabled',previous.get('web_enabled',True)) is True,
-                'multi_agent_enabled':enabled,'review_mode':review_mode,'search_provider':provider,'search_keys':keys,**roles,**toggles}
+                'multi_agent_enabled':enabled,'review_mode':review_mode,'format_mode':format_mode,'search_provider':provider,'search_keys':keys,**roles,**toggles}
     @staticmethod
     def _cap_key(endpoint,key,model):return (endpoint,hashlib.sha256(key.encode()).hexdigest(),model)
     def _vision(self,c):return capability(c['model'],c['vision_mode'],self.model_capabilities.get(self._cap_key(c['base_url'],c['api_key'],c['model'])))
@@ -113,7 +115,7 @@ class LLMClient:
             return {'base_url':c['base_url'],'model':c['model'],'has_key':bool(c['api_key']),
                     'configured':bool(c['base_url'] and c['model']),'group_enabled':c['group_enabled'],
                     'remember':c['remember'],'saved':self.path.exists(),'restore_error':self.restore_error,'output_tokens':c['output_tokens'],'vision_mode':c['vision_mode'],'web_enabled':c['web_enabled'],'agent_enabled':True,'harness_enabled':True,
-                    **{key:c[key] for key in ('multi_agent_enabled','intent_model','review_model','format_model','review_mode','stream_enabled','fast_mode','search_provider')},
+                    **{key:c[key] for key in ('multi_agent_enabled','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider')},
                     'has_search_key':bool(c['search_keys'].get(c['search_provider'])),
                     'search_key_states':{provider:bool(c['search_keys'].get(provider)) for provider in PROVIDERS},**self._vision(c)}
     def configure(self,p):
@@ -125,7 +127,7 @@ class LLMClient:
                     temporary.write_bytes(protected_bytes(json.dumps(value,ensure_ascii=False).encode('utf-8')));temporary.replace(self.path)
                 finally:temporary.unlink(missing_ok=True)
             else:self.path.unlink(missing_ok=True)
-            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','review_mode','stream_enabled','fast_mode','search_provider','search_keys')):
+            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider','search_keys')):
                 self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             if any(value[k]!=self.config[k] for k in ('base_url','api_key')):
                 owner=self._cap_key(value['base_url'],value['api_key'],'')[:2]
@@ -136,7 +138,7 @@ class LLMClient:
         with self.guard:
             self.path.unlink(missing_ok=True)
             self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{}};self.restore_error='';self.model_capabilities.clear()
+                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{}};self.restore_error='';self.model_capabilities.clear()
             self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             return self.snapshot()
     def redact(self,text):
@@ -269,7 +271,7 @@ class LLMClient:
                                      secret=c['api_key'],guard=guard,scope=scope,emit=emit,
                                      search_provider=c['search_provider'],search_api_key=c['search_keys'].get(c['search_provider'],''),search_secrets=tuple(c['search_keys'].values()),
                                      pipeline=PipelineOptions(enabled=c['multi_agent_enabled'] if pipeline is None else pipeline,
-                                         intent_model=c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],review_mode=c['review_mode']))
+                                         intent_model=c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],format_mode=c['format_mode'],review_mode=c['review_mode']))
             content=result['text'].strip()
             for key in sorted(set([c['api_key'],*c['search_keys'].values()]),key=len,reverse=True):
                 if key:content=content.replace(key,'[密钥已隐藏]')

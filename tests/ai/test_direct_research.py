@@ -103,8 +103,7 @@ class DirectResearchTests(unittest.TestCase):
         self.assertEqual(self.client.agent.bilibili.query.call_args.args[0],'123')
         self.search.search.assert_called_once();self.assertIn('UID 123',self.search.search.call_args.args[0]);self.http.post.assert_called_once();self.record(tools=2)
     def test_registered_tools_disabled_by_offline_request(self):
-        self.http.post.side_effect=[api.response('已有知识说明'),api.response('离线整理'),
-            api.response(json.dumps({'blocks':[{'id':'B1','kind':'paragraph'}]}))]
+        self.http.post.side_effect=[api.response('已有知识说明'),api.response('离线整理')]
         result=self.client.group_chat('A','不要联网，解释最新养成攻略')
         self.search.search.assert_not_called();self.client.agent.reader.enrich.assert_not_called()
         self.assertEqual(result['route']['path'],'knowledge');self.assertEqual(result['usage']['tool_calls'],0)
