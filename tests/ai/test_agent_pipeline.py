@@ -21,9 +21,9 @@ class PipelineTests(unittest.TestCase):
     def tearDown(self):harness_fixture.HarnessTests.tearDown(self)
 
     def test_chat_short_path(self):
-        self.http.post.side_effect=[intent('chat'),fixture.response('你好')]
+        self.http.post.side_effect=[fixture.response('你好')]
         result=self.client.group_chat('A','你好')
-        self.assertEqual(result['stage_calls'],{'intent':1,'answer':1});self.assertEqual(result['text'],'你好')
+        self.assertEqual(result['stage_calls'],{'answer':1});self.assertEqual(result['text'],'你好')
         self.assertEqual(result['review_status'],'skipped');self.search.search.assert_not_called()
 
     def test_knowledge_organizer_outputs_plain_text(self):
@@ -43,9 +43,9 @@ class PipelineTests(unittest.TestCase):
         self.http.post.reset_mock();self.http.post.side_effect=[intent('business')]
         result=self.client.group_chat('A','帮我执行游戏签到')
         self.assertEqual(result['intent'],'business');self.assertIn('明确群指令',result['text'])
-        self.assertEqual(result['stage_calls'],{'intent':1})
-        payload=json.loads(self.http.post.call_args.kwargs['json']['messages'][-1]['content'])
-        self.assertFalse(payload['has_images']);self.search.search.assert_not_called()
+        self.assertEqual(result['stage_calls'],{})
+        self.assertEqual(result['route']['path'],'business');self.http.post.assert_not_called()
+        self.search.search.assert_not_called()
     def bind_bilibili_fixture(self,recent='ok'):
         from unittest.mock import Mock
         from tests.tools.test_bilibili_accounts import fixture as account_fixture
@@ -100,24 +100,22 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(LLMError,'取消'):self.client.group_chat('A','B站 UID 123 直播')
         self.http.post.assert_not_called();self.assertEqual(self.client.group_session('A')['turns'],0)
 
-    def test_bilibili_results_go_to_organizer_then_template_without_approval(self):
+    def test_bilibili_results_go_to_one_organizer_then_program_template(self):
         self.client.configure({**self.client.config,'format_model':'template'})
         self.search.search.return_value={'status':'ok','results':[{'title':'妮可少女的视频','url':'https://www.bilibili.com/video/BVfixture','snippet':'普通视频与讨论摘要'}]}
-        self.http.post.side_effect=[
-                                   fixture.response('妮可少女\n\n搜索结果中有相关视频[S1]，账号详情未提及。'),
-                                   structured({'blocks':[{'id':'B1','kind':'heading'},{'id':'B2','kind':'paragraph'}]})]
+        self.http.post.side_effect=[fixture.response('妮可少女\n\n搜索结果中有相关视频[S1]，账号详情未提及。')]
         result=self.client.group_chat('A','帮我查一下B站的妮可少女')
-        self.assertEqual(result['stage_calls'],{'organize':1,'format':1})
-        self.assertEqual(result['model_calls'],2)
-        self.assertIn('## 妮可少女',result['text']);self.assertIn('bilibili.com',result['text'])
+        self.assertEqual(result['stage_calls'],{'organize':1})
+        self.assertEqual(result['model_calls'],1)
+        self.assertIn('妮可少女',result['text']);self.assertIn('bilibili.com',result['text'])
         self.assertTrue(result['commit_allowed']);self.assertEqual(result['web_queries'],1)
         bodies=[c.kwargs['json'] for c in self.http.post.call_args_list]
-        payload=json.loads(bodies[-2]['messages'][-1]['content'])
+        payload=json.loads(bodies[0]['messages'][-1]['content'])
         self.assertEqual(payload['evidence'][0]['snippet'],'普通视频与讨论摘要')
         self.assertEqual(payload['task'],'search_results');self.assertNotIn('requires_live_evidence',payload)
-        self.assertIn('不要求官方来源',bodies[-2]['messages'][0]['content'])
-        self.assertNotIn('tools',bodies[-2]);self.assertNotIn('tools',bodies[-1])
-        self.assertEqual(json.loads(bodies[-1]['messages'][-1]['content'])['blocks'][1]['text'],'搜索结果中有相关视频[S1]，账号详情未提及。')
+        self.assertIn('不要求官方来源',bodies[0]['messages'][0]['content'])
+        self.assertNotIn('tools',bodies[0]);self.http.post.assert_called_once()
+        self.assertEqual(result['format_status'],'program')
 
     def test_partial_information_without_citation_verdict_is_returned(self):
         self.http.post.side_effect=[fixture.response('搜索结果提到了相关视频，更多资料未提及。')]
@@ -125,7 +123,7 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(result['commit_allowed']);self.assertEqual(len(result['sources']),1)
         self.assertIn('更多资料未提及',result['text']);self.assertIn('参考来源',result['text'])
 
-    def test_article_details_reach_summarizer_and_then_template(self):
+    def test_article_details_reach_one_summarizer_and_program_template(self):
         from unittest.mock import Mock
         self.client.configure({**self.client.config,'format_model':'template'})
         self.client.agent.reader=Mock()
@@ -138,15 +136,11 @@ class PipelineTests(unittest.TestCase):
                 self.assertIn('配队甲乙丙丁',payload['evidence'][0]['content'])
                 prompt=body['messages'][0]['content'];self.assertIn('先用一两句话给核心结论',prompt);self.assertIn('正文不能变成资料目录',prompt)
                 return fixture.response('结论：示例用武器甲，队伍甲乙丙丁。\n\n总结：优先按这个方案培养。')
-            if role=='template':
-                blocks=json.loads(body['messages'][-1]['content'])['blocks']
-                self.assertIn('队伍甲乙丙丁',blocks[0]['text'])
-                return structured({'blocks':[{'id':b['id'],'kind':'paragraph'} for b in blocks]})
-            raise AssertionError('检索不应调用规划模型')
+            raise AssertionError('检索不应调用规划、草稿或排版模型')
         self.http.post.side_effect=answer
         result=self.client.group_chat('A','查一下示例培养攻略')
         self.assertIn('队伍甲乙丙丁',result['text']);self.assertIn('总结：',result['text'])
-        self.assertEqual(result['stage_calls'],{'organize':1,'format':1})
+        self.assertEqual(result['stage_calls'],{'organize':1});self.http.post.assert_called_once()
         self.assertTrue(result['commit_allowed']);self.assertNotIn('请点击',result['text'])
 
     def test_no_results_bypass_organizer_template_and_history(self):
@@ -353,21 +347,21 @@ class PipelineTests(unittest.TestCase):
             with self.subTest(category=category):
                 self.http.post.reset_mock();self.http.post.return_value=intent(category)
                 result=self.client.group_chat(category,question)
-                self.assertIn(expected,result['text']);self.http.post.assert_called_once();self.search.search.assert_not_called()
+                self.assertIn(expected,result['text']);self.assertEqual(self.http.post.call_count,1 if category=='business' else 0);self.search.search.assert_not_called()
 
     def test_unfamiliar_terms_are_not_blocked_by_clarification_route(self):
         for question in ('那个双丝头你听过吗？','丝柯克的双丝头','不熟悉的游戏梗XYZ'):
             with self.subTest(question=question):
-                self.http.post.reset_mock();self.http.post.side_effect=[intent('clarify'),fixture.response('这说法指的是哪种搭配？')]
+                self.http.post.reset_mock();self.http.post.side_effect=[fixture.response('这说法指的是哪种搭配？')]
                 result=self.client.group_chat(question,question)
-                self.assertEqual(result['intent'],'chat');self.assertEqual(result['stage_calls'],{'intent':1,'answer':1})
+                self.assertEqual(result['intent'],'chat');self.assertEqual(result['stage_calls'],{'answer':1})
                 self.assertIn('哪种搭配',result['text']);self.assertTrue(result['commit_allowed'])
                 sent=self.http.post.call_args.kwargs['json']['messages']
                 self.assertEqual(sent[-1]['content'],question);self.assertIn('不要编造含义',sent[0]['content'])
                 self.search.search.assert_not_called()
 
     def test_vague_followup_with_history_reaches_primary_model(self):
-        self.http.post.side_effect=[intent('chat'),fixture.response('之前的讨论'),intent('clarify'),fixture.response('结合之前的话题继续说')]
+        self.http.post.side_effect=[fixture.response('之前的讨论'),fixture.response('结合之前的话题继续说')]
         self.client.group_chat('A','讨论角色配装')
         result=self.client.group_chat('A','那个呢？')
         self.assertEqual(result['intent'],'chat');self.assertEqual(result['turns'],2)
@@ -383,20 +377,21 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result['intent'],'answer');self.assertTrue(result['commit_allowed'])
         self.assertIn('data:image',json.dumps(self.http.post.call_args_list[1].kwargs['json']))
 
-    def test_old_all_mode_now_organizes_greetings(self):
+    def test_all_mode_keeps_greetings_one_generation(self):
         self.client.configure({**self.client.config,'review_mode':'all'})
-        self.http.post.side_effect=[intent('chat'),fixture.response('draft'),fixture.response('你好')]
-        self.assertEqual(self.client.group_chat('A','你好')['review_status'],'organized')
+        self.http.post.side_effect=[fixture.response('你好')]
+        result=self.client.group_chat('A','你好')
+        self.assertEqual(result['review_status'],'skipped');self.assertEqual(result['text'],'你好');self.http.post.assert_called_once()
 
     def test_template_styles_preserve_organized_text(self):
-        self.client.configure({**self.client.config,'format_model':'template'})
+        self.client.configure({**self.client.config,'format_model':'template','format_mode':'model'})
         self.http.post.side_effect=[intent(),fixture.response('draft'),fixture.response('说明\n\n数值 42。'),
                                    structured({'blocks':[{'id':'B1','kind':'heading'},{'id':'B2','kind':'paragraph'}]})]
         result=self.client.group_chat('A','解释原理')
         self.assertEqual(result['text'],'## 说明\n\n数值 42。');self.assertEqual(result['format_status'],'model')
 
     def test_bad_template_or_api_error_keeps_organized_text(self):
-        self.client.configure({**self.client.config,'format_model':'template'})
+        self.client.configure({**self.client.config,'format_model':'template','format_mode':'model'})
         for bad in (structured({'blocks':[{'id':'B1','kind':'paragraph','text':'伪造43'}]}),Response({},status=404)):
             with self.subTest(bad=bad):
                 self.http.post.side_effect=[intent(),fixture.response('draft'),fixture.response('固定事实 42'),bad]
@@ -425,7 +420,7 @@ class PipelineTests(unittest.TestCase):
     def test_image_followup_and_layout_preserve_vision_answer_even_in_all_review_mode(self):
         import tests.ai.test_llm_vision as vision_fixture
         from genshin_assistant.ai.vision import prepare_image
-        self.client.configure({**self.client.config,'vision_mode':'enabled','review_mode':'all','format_model':'template'})
+        self.client.configure({**self.client.config,'vision_mode':'enabled','review_mode':'all','format_model':'template','format_mode':'model'})
         def layout(text):return structured({'blocks':[{'id':'B1','kind':'heading'},{'id':'B2','kind':'paragraph'}]})
         self.http.post.side_effect=[intent(),fixture.response('画面描述\n\n蓝色三角形和红色圆形。'),layout(None)]
         result=self.client.group_chat_images('A','分析这张图',[prepare_image(vision_fixture.picture())])
@@ -451,17 +446,17 @@ class PipelineTests(unittest.TestCase):
             return fixture.response('draft:'+body['messages'][-1]['content'])
         self.http.post.side_effect=answer
         with ThreadPoolExecutor(2) as pool:
-            a=pool.submit(self.client.group_chat,'A','private A');b=pool.submit(self.client.group_chat,'B','private B')
+            a=pool.submit(self.client.group_chat,'A','解释 private A');b=pool.submit(self.client.group_chat,'B','解释 private B')
             results=[a.result(5),b.result(5)]
-        for p in inputs:self.assertNotIn('private B' if p['question']=='private A' else 'private A',json.dumps(p))
-        self.assertEqual({r['text'] for r in results},{'整理：private A','整理：private B'})
+        for p in inputs:self.assertNotIn('private B' if p['question']=='解释 private A' else 'private A',json.dumps(p))
+        self.assertEqual({r['text'] for r in results},{'整理：解释 private A','整理：解释 private B'})
 
     def test_cancel_during_organization_stops_template_and_history(self):
         self.client.configure({**self.client.config,'format_model':'template'})
         first=[intent(),fixture.response('draft')]
         def cancelled(*args,**kwargs):self.client.cancel_group('A');return fixture.response('organized')
         self.http.post.side_effect=lambda *a,**k:first.pop(0) if first else cancelled(*a,**k)
-        with self.assertRaisesRegex(LLMError,'取消'):self.client.group_chat('A','q')
+        with self.assertRaisesRegex(LLMError,'取消'):self.client.group_chat('A','解释原理')
         self.assertEqual(self.http.post.call_count,3);self.assertEqual(self.client.group_session('A')['turns'],0)
 
     def test_config_change_invalidates_organization(self):
@@ -469,12 +464,12 @@ class PipelineTests(unittest.TestCase):
         def changed(*args,**kwargs):
             self.client.configure({**self.client.config,'review_model':'another-organizer'});return fixture.response('organized')
         self.http.post.side_effect=lambda *a,**k:first.pop(0) if first else changed(*a,**k)
-        with self.assertRaisesRegex(LLMError,'配置已改变'):self.client.group_chat('A','q')
+        with self.assertRaisesRegex(LLMError,'配置已改变'):self.client.group_chat('A','解释原理')
         self.assertFalse(self.client.sessions.entries)
 
     def test_journal_only_records_metadata(self):
         self.http.post.side_effect=[intent(),fixture.response('PRIVATE DRAFT'),fixture.response('PRIVATE ANSWER')]
-        self.client.group_chat('raw-member-id','PRIVATE QUESTION')
+        self.client.group_chat('raw-member-id','解释 PRIVATE QUESTION')
         self.assertEqual(self.client.runs()['recent'][-1]['stage_calls'],{'intent':1,'answer':1,'organize':1})
         raw=(self.root/'journal'/'运行摘要.json').read_text('utf-8')
         for text in ('PRIVATE DRAFT','PRIVATE ANSWER','PRIVATE QUESTION','organizer','raw-member-id',fixture.KEY):self.assertNotIn(text,raw)
@@ -493,7 +488,7 @@ class PipelineTests(unittest.TestCase):
     def test_shared_budget_stops_before_organizer(self):
         self.client.agent.pipeline_limits=RunLimits(model_calls=2)
         self.http.post.side_effect=[intent(),fixture.response('draft')]
-        with self.assertRaisesRegex(LLMError,'执行上限'):self.client.group_chat('A','q')
+        with self.assertRaisesRegex(LLMError,'执行上限'):self.client.group_chat('A','解释原理')
         self.assertEqual(self.http.post.call_count,2);self.assertFalse(self.client.runs()['active'])
 
 class SchemaTests(unittest.TestCase):

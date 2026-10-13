@@ -20,6 +20,7 @@ from genshin_assistant.tools.catalog import build_registry
 from genshin_assistant.tools.runtime import ToolRuntime
 from genshin_assistant.tools.web_search import SearchInput
 from genshin_assistant.tools.bilibili_account import BilibiliInput
+from genshin_assistant.ai.routing import RoutePlan
 
 def wire_messages(messages):
     clean=[]
@@ -106,6 +107,10 @@ class HarnessAgent:
         if pipeline.enabled:
             run.stage_limits={'intent':1,'answer':1,'research':2,'organize':1,'format':1}
             run.stage_tool_limits={'research':2}
+        else:
+            run.route=RoutePlan('agent','manual_agent',run.budget.limits.model_calls,run.budget.limits.tool_calls if registry.tools else 0,answer_calls=run.budget.limits.model_calls).snapshot()
+            if run.trace:run.trace.route=run.route
+            run.event('route_decided')
         budget=run.budget
         def direct_search(query):
             run.check();run.stage='research'
@@ -191,7 +196,7 @@ class HarnessAgent:
                     'reported_tokens':usage['total_tokens'],'usage_complete':usage['usage_complete'],'usage':usage,
                     'context_compacted':run.compacted_units>0,'pipeline':pipeline.enabled,'intent':run.intent,
                     'review_status':run.review_status,'format_status':run.format_status,
-                    'stage_calls':{s:v['model_calls'] for s,v in usage['stages'].items() if v['model_calls']},'commit_allowed':commit_allowed}
+                    'stage_calls':{s:v['model_calls'] for s,v in usage['stages'].items() if v['model_calls']},'commit_allowed':commit_allowed,'route':run.route}
         except GraphRecursionError:
             error=AgentError('Agent 已达到本次执行上限，请缩小问题后再试。');raise error from None
         except Exception as exc:

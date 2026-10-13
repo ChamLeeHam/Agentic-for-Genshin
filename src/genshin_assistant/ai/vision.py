@@ -13,8 +13,6 @@ def capability(model,mode='auto',advertised=None):
     if mode=='disabled':return {'vision_state':'unsupported','vision_description':'仅文字（手动选择）'}
     if advertised is not None:
         return {'vision_state':'supported' if advertised else 'unsupported','vision_description':'支持图片（服务商模型信息）' if advertised else '仅文字（服务商模型信息）'}
-    if isinstance(model,str) and model.rsplit('/',1)[-1].lower() in ('glm-5.3-flash','glm-5.3-flashx'):
-        return {'vision_state':'supported','vision_description':'支持图片（官方模型资料）'}
     return {'vision_state':'unknown','vision_description':'图片能力尚未确认，可读取模型或按服务商说明选择“支持图片”'}
 
 def advertised_vision(row):

@@ -94,6 +94,7 @@ class AgentTests(unittest.TestCase):
         with self.assertRaisesRegex(LLMError,'配置已改变'):self.client.group_chat('A','search')
         self.search.search.assert_not_called();self.assertFalse(self.client.sessions.entries)
     def test_images_pass_through_agent_and_followups_keep_only_owner_context(self):
+        self.client.capabilities_configure({'model':'GLM-5.3-Flash','modes':{'vision':'enabled'}})
         image=prepare_image(vision_fixture.picture());self.client.group_chat_images('A','看图',[image]);first=copy.deepcopy(self.http.post.call_args.kwargs['json'])
         self.client.group_chat('B','乙的秘密');self.client.group_chat('A','继续刚才的图')
         current=self.http.post.call_args.kwargs['json'];self.assertEqual(next(m for m in first['messages'] if m['role']=='user')['content'][1],image)

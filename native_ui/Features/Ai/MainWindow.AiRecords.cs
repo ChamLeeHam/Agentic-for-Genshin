@@ -68,6 +68,12 @@ public sealed partial class MainWindow
         var value=await Rpc("ai_record",new{request_id=id});var record=value.GetProperty("request");
         AiRecordId.Text=record.S("request_id");AiRecordDetailStatus.Text=RecordState(record.S("status"))+" · "+RecordTime(record);
         var text=new StringBuilder();text.AppendLine("总用时："+RecordSeconds(record,"elapsed_ms"));
+        if(record.TryGetProperty("route",out var route)&&route.ValueKind==JsonValueKind.Object)
+        {
+            string path=route.S("path") switch{"chat"=>"普通聊天","knowledge"=>"知识与分析","vision"=>"看图及图片追问","research"=>"联网资料整理","business"=>"原有业务指令","clarify"=>"必要追问","complex"=>"复杂任务","agent"=>"手动 Agent 模式",_=>"未记录"};
+            text.AppendLine("处理路径："+path);text.AppendLine("本次调用上限：模型 "+route.S("model_calls")+" 次 · 工具 "+route.S("tool_calls")+" 次");
+            text.AppendLine("上限包含意图识别和可选排版，不表示实际次数，也不估算用量。");
+        }
         if(record.S("recorded_at_source")=="file_time")text.AppendLine("旧版时间取自记录文件，不能代表准确的提问时间。");
         if(record.TryGetProperty("timings",out var timings))
         {
@@ -129,6 +135,9 @@ public sealed partial class MainWindow
     {
         Navigate("ai-records");await LoadAiRecords();if(aiRecordSelected.Length==0)throw new InvalidOperationException("Offline journal fixture is required.");
         string id=aiRecordSelected;bool populated=AiRecordDetails.Text.Contains("阶段耗时")&&AiRecordDetails.Text.Contains("失败归因");
+        var initial=await Rpc("ai_record",new{request_id=id});var initialRecord=initial.GetProperty("request");
+        bool routePresent=initialRecord.TryGetProperty("route",out var initialRoute)&&initialRoute.ValueKind==JsonValueKind.Object;
+        bool routeRendered=!routePresent||(AiRecordDetails.Text.Contains("处理路径：")&&AiRecordDetails.Text.Contains("本次调用上限："));
         AiRecordQuery.Text=id[..8];await LoadAiRecords();bool filtered=AiRecordList.Items.Count==1&&aiRecordSelected==id;
         AiRecordCase.SelectedIndex=1;await SaveAiRecordLink();string caseId=((AiCaseChoice)AiRecordCase.SelectedItem).Id!;
         await ReadAiRecord(id);bool linked=((AiCaseChoice)AiRecordCase.SelectedItem).Id==caseId;
@@ -145,7 +154,7 @@ public sealed partial class MainWindow
         }
         bool rendered=AiRecordList.ContainerFromItem(AiRecordList.SelectedItem) is DependencyObject container&&HasHeading(container);
         await Capture(path+".png");
-        File.WriteAllText(path,JsonSerializer.Serialize(new{populated,filtered,linked,exported,retention_saved=saved,row_rendered=rendered,real_ai_calls=0,real_qq_sends=0}));
-        if(!(populated&&filtered&&linked&&exported&&saved&&rendered))throw new InvalidOperationException("AI records UI probe failed.");
+        File.WriteAllText(path,JsonSerializer.Serialize(new{populated,filtered,linked,exported,retention_saved=saved,row_rendered=rendered,route_present=routePresent,route_budget_rendered=routeRendered,real_ai_calls=0,real_qq_sends=0}));
+        if(!(populated&&filtered&&linked&&exported&&saved&&rendered&&routeRendered))throw new InvalidOperationException("AI records UI probe failed.");
     }
 }

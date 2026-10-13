@@ -121,7 +121,7 @@ class QQRequestTimingTests(unittest.TestCase):
         client=self.bot.features.llm
         client.configure({**client.config,'multi_agent_enabled':True,'intent_model':'intent','review_model':'organize'})
         self.transport([intent('answer'),response('draft'),response('final')])
-        m=self.receive('question');self.bot.handle(m);self.bot.jobs.task_done(m)
+        m=self.receive('解释原理');self.bot.handle(m);self.bot.jobs.task_done(m)
         record=client.runs()['requests']['recent'][-1];metrics=record['timings']['metrics']
         for name in ('queue_wait','execution','route','intent','answer','organize','format','presentation','model','send'):
             self.assertEqual(metrics[name]['status'],'completed',name)
@@ -147,7 +147,7 @@ class QQRequestTimingTests(unittest.TestCase):
         import requests
         client=self.bot.features.llm
         client.configure({**client.config,'multi_agent_enabled':True,'intent_model':'intent'})
-        self.transport([intent('answer'),requests.ReadTimeout()])
+        self.transport([requests.ReadTimeout()])
         m=self.receive('question');self.bot.handle(m);self.bot.jobs.task_done(m)
         record=client.runs()['requests']['recent'][-1]
         self.assertEqual(record['timings']['metrics']['answer']['status'],'interrupted')
