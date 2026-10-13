@@ -28,7 +28,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(rule_intent('查一下图中的签到页面',current_image=True),(None,'image'))
         self.assertEqual(normalize_intent('research','图片',current_image=True),('answer','image'))
     def test_time_word_cannot_force_search_in_casual_chat(self):
-        self.assertEqual(rule_intent('今天有点累'),(None,'greeting'))
+        self.assertEqual(rule_intent('今天有点累'),('chat','greeting'))
         self.assertEqual(rule_intent('今天天气如何'),('research','web_request'))
     def test_greeting_and_topic_override_bad_model_labels(self):
         for label in ('research','business','complex','clarify'):
@@ -50,7 +50,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(plan('complex','complex').model_calls,3)
         self.assertEqual(plan('business','business_command').model_calls,0)
         self.assertEqual(plan('research','web_request',format_model=True).model_calls,2)
-        self.assertEqual(plan('chat','model',intent_calls=1,review_all=True,format_model=True).model_calls,4)
+        self.assertEqual(plan('chat','model',review_all=True,format_model=True).model_calls,1)
     def test_caps_never_exceed_configured_limits_and_no_web_tools(self):
         choice=plan('complex','complex',web_enabled=False,model_limit=1,tool_limit=1)
         self.assertEqual((choice.model_calls,choice.tool_calls),(1,0))
@@ -72,17 +72,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertLessEqual(row['usage']['tool_calls'],row['route']['tool_calls'])
         self.assertNotIn('PRIVATE',json.dumps(row));self.assertNotIn(api.KEY,json.dumps(row))
         return row
-    def test_hello_misclassified_research_still_chats_without_search(self):
-        self.http.post.side_effect=[intent('research'),api.response('你好，有什么想聊的？')]
+    def test_hello_skips_classifier_and_search(self):
+        self.http.post.side_effect=[api.response('你好，有什么想聊的？')]
         result=self.client.group_chat('A','你好');self.assertEqual(result['intent'],'chat')
-        self.assertEqual(result['stage_calls'],{'intent':1,'answer':1});self.search.search.assert_not_called()
+        self.assertEqual(result['stage_calls'],{'answer':1});self.search.search.assert_not_called()
         self.record('chat')
-    def test_gear_term_cannot_be_blocked_or_forced_to_search(self):
-        self.http.post.side_effect=[intent('clarify'),api.response('双暴头需要比较暴击率和暴击伤害。')]
+    def test_gear_term_uses_one_answer_without_classifier_or_search(self):
+        self.http.post.side_effect=[api.response('双暴头需要比较暴击率和暴击伤害。')]
         result=self.client.group_chat('A','丝柯克双暴头');self.assertIn('暴击率',result['text'])
         self.assertEqual(result['intent'],'chat');self.search.search.assert_not_called();self.record('chat')
     def test_time_word_in_casual_chat_does_not_call_tools(self):
-        self.http.post.side_effect=[intent('research'),api.response('先休息一会儿吧。')]
+        self.http.post.side_effect=[api.response('先休息一会儿吧。')]
         self.client.group_chat('A','今天有点累');self.search.search.assert_not_called();self.record('chat')
     def test_image_with_web_keyword_preserves_original_image(self):
         self.client.configure({**self.client.config,'vision_mode':'enabled'})
@@ -113,7 +113,7 @@ class RuntimeTests(unittest.TestCase):
         self.client.group_chat('B','他一般直播什么');self.client.agent.bilibili.query.assert_not_called()
         self.http.post.assert_not_called();self.search.search.assert_not_called();self.record('clarify')
     def test_natural_followup_keeps_same_conversation(self):
-        self.http.post.side_effect=[intent('chat'),api.response('先讲第一部分'),intent('clarify'),api.response('接着上一部分讲')]
+        self.http.post.side_effect=[api.response('先讲第一部分'),api.response('接着上一部分讲')]
         self.client.group_chat('A','PRIVATE背景');result=self.client.group_chat('A','继续')
         sent=self.http.post.call_args.kwargs['json'];self.assertIn('PRIVATE背景',json.dumps(sent,ensure_ascii=False))
         self.assertIn('接着',result['text']);self.record('chat')
@@ -142,7 +142,7 @@ class RuntimeTests(unittest.TestCase):
     def test_parallel_owners_have_independent_routes_and_budgets(self):
         barrier=threading.Barrier(2)
         def complete(*a,**kw):
-            if kw['json']['model']=='intent':barrier.wait(5);return intent('chat')
+            barrier.wait(5)
             return api.response('固定回复')
         self.http.post.side_effect=complete
         with ThreadPoolExecutor(2) as pool:
@@ -150,9 +150,9 @@ class RuntimeTests(unittest.TestCase):
             a.result(8);b.result(8)
         rows=self.client.runs()['requests']['recent'];self.assertEqual(len(rows),2)
         self.assertNotEqual(rows[0]['owner'],rows[1]['owner']);validate(rows)
-        self.assertTrue(all(r['route']['model_calls']==2 for r in rows))
+        self.assertTrue(all(r['route']['model_calls']==1 for r in rows))
     def test_route_export_uses_only_fixed_fields(self):
-        self.http.post.side_effect=[intent('chat'),api.response('固定回复')];result=self.client.group_chat('A','PRIVATE问题')
+        self.http.post.side_effect=[api.response('固定回复')];result=self.client.group_chat('A','PRIVATE问题')
         record=self.client.diagnostics.get({'request_id':result['request_id']})['request']
         bad=copy.deepcopy(record);bad['route']['reason']='PRIVATE-key'
         with self.assertRaises(ValueError):validate([bad])

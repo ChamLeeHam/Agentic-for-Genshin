@@ -28,18 +28,33 @@ def complex_request(question):
 def explicit_web(question):
     return bool(re.search(r'联网|搜索|查一下|查找|帮我查|查证|核实|最新|实时|现任|新闻|官方来源|攻略|养成(?:建议|方案|指南)|配队(?:建议|推荐|方案)|\b(?:latest|search|verify|today)\b',question,re.I)) or bool(re.search(r'(?:今天|今年|目前|现在).{0,30}(?:天气|公告|活动|版本|价格|直播|开播|新闻|更新)',question))
 
-def rule_intent(question,*,current_image=False,has_history=False,account=False):
-    # Images keep the existing intent call for now, but its result cannot send
-    # the original image down a text-only research path. A03-02 handles shortening.
+def needs_classification(question):
+    # Keep the existing knowledge/account workflow for requests that actually
+    # ask for analysis or an operation. Unfamiliar conversational topics do not
+    # need a paid model just to decide whether they are chat.
+    return bool(re.search(r'解释|分析|原理|计算|推导|证明|比较|总结|介绍|编程|代码|报错|写(?:一段|个)?程序|'
+        r'公告|新闻|攻略|养成|指南|教程|签到|绑定|授权|修改(?:表格|文件)|'
+        r'(?:查|了解).{0,15}(?:账号|主播|主页|投稿|视频|直播)|'
+        r'(?:账号|主播|主页|投稿|视频|直播).{0,15}(?:呢|什么|怎样|如何|哪个)|'
+        r'\b(?:explain|analy[sz]e|calculate|compare|summari[sz]e|code|debug|guide)\b',question,re.I))
+
+def rule_intent(question,*,current_image=False,history_image=False,has_history=False,account=False):
+    # Image paths retain their intent call; shortening ordinary text chat must
+    # not send the original image down a text-only research path.
     if current_image:return ('answer','offline') if forbids_web(question) else (None,'image')
     if business_command(question):return 'business','business_command'
-    if forbids_web(question):return ('complex' if complex_request(question) else 'answer'),'offline'
+    if forbids_web(question):
+        selected='complex' if complex_request(question) else 'answer' if history_image or account or needs_classification(question) else 'chat'
+        return selected,'offline'
     if account:return 'research','account'
     if complex_request(question):return 'complex','complex'
     if explicit_web(question):return 'research','web_request'
     if not has_history and re.match(r'^(?:他|她|TA|ta)',question) and re.search(r'直播|主播|账号|主页|投稿|视频',question):return 'clarify','account_context_missing'
-    if greeting(question):return None,'greeting'
-    if topic(question):return None,'topic'
+    if history_image:return None,'image_history'
+    if greeting(question):return 'chat','greeting'
+    if topic(question):return 'chat','topic'
+    if vague(question):return ('chat','followup') if has_history else ('clarify','context_missing')
+    if not needs_classification(question):return 'chat','followup' if has_history else 'topic'
     return None,'model'
 
 def normalize_intent(intent,question,*,current_image=False,history_image=False,has_history=False,reason='model'):
@@ -68,7 +83,7 @@ class RoutePlan:
 def plan(intent,reason,*,intent_calls=0,has_images=False,web_enabled=True,format_model=False,review_all=False,model_limit=4,tool_limit=2,tools_available=None):
     path={'chat':'chat','answer':'vision' if has_images else 'knowledge','research':'research','business':'business','clarify':'clarify','complex':'complex'}[intent]
     answer=3 if path=='complex' else 1 if path in ('chat','knowledge','vision') else 0
-    organize=1 if path=='knowledge' or path=='chat' and review_all or path=='research' and web_enabled else 0
+    organize=1 if path=='knowledge' or path=='research' and web_enabled else 0
     tools=2 if path=='research' and web_enabled or path=='complex' and (web_enabled if tools_available is None else tools_available) else 0
-    layout=int(bool(format_model) and path not in ('business','clarify') and not(path=='research' and not web_enabled))
+    layout=int(bool(format_model) and path not in ('chat','business','clarify') and not(path=='research' and not web_enabled))
     return RoutePlan(path,reason,min(model_limit,intent_calls+answer+organize+layout),min(tool_limit,tools),intent_calls,answer,organize,layout)

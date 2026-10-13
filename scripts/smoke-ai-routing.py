@@ -43,10 +43,10 @@ class Search:
 
 def smoke(directory):
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
-    # Deliberately bad classifier labels exercise the correction rules.
-    cases=[('greeting','AI 你好','research','chat',2,0),
-        ('topic','AI 丝柯克双暴头','clarify','chat',2,0),
-        ('casual_time','AI 今天有点累','research','chat',2,0),
+    # Ordinary chat must never request these classifier labels.
+    cases=[('greeting','AI 你好','research','chat',1,0),
+        ('topic','AI 丝柯克双暴头','clarify','chat',1,0),
+        ('casual_time','AI 今天有点累','research','chat',1,0),
         ('missing_account','AI 他一般直播什么','chat','clarify',0,0),
         ('business_hint','AI 帮我执行游戏签到','chat','business',0,0),
         ('offline','AI 不要联网，用约800字介绍原神','answer','knowledge',2,0),
@@ -60,7 +60,8 @@ def smoke(directory):
             client=bot.features.llm;transport=Transport(label,name=='complex');search=Search()
             client.configure({'base_url':'https://example.test/v1','api_key':'local-placeholder-key','model':'local-answer',
                 'intent_model':'local-intent','review_model':'local-organizer','multi_agent_enabled':True,
-                'group_enabled':True,'web_enabled':True,'remember':False,'search_provider':'tavily','search_api_key':'local-search-key'})
+                'group_enabled':True,'web_enabled':True,'remember':False,'search_provider':'tavily','search_api_key':'local-search-key',
+                'review_mode':'all' if path=='chat' else 'auto','format_model':'local-layout' if path=='chat' else ''})
             client.session_factory=lambda:transport;client.agent.search=search;client.agent.reader.enrich=lambda rows,**kw:rows
             try:
                 bot.receive('GROUP_AT_MESSAGE_CREATE',{'id':'mock-'+str(index),'group_openid':'mock-group',

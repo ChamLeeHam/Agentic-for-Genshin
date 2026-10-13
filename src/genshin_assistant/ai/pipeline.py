@@ -158,7 +158,7 @@ class AgentPipeline:
     def classify(self,state):
         self.run.check()
         account=bool(self.resolve_account and self.resolve_account(self.question) or bilibili_target(self.question))
-        selected,reason=rule_intent(self.question,current_image=self.current_has_images,has_history=len(self.rows)>1,account=account)
+        selected,reason=rule_intent(self.question,current_image=self.current_has_images,history_image=self.has_images,has_history=len(self.rows)>1,account=account)
         if self.web_forbidden:self.run.event('intent_offline_rule')
         if selected is not None:
             self.run.event('intent_account_rule' if reason=='account' else 'intent_rule')
@@ -179,6 +179,10 @@ class AgentPipeline:
             # when the text-only classifier mistakes "recognize" for a command.
             intent='answer';self.run.event('intent_image_fallback')
         normalized,reason=normalize_intent(intent,self.question,current_image=self.current_has_images,history_image=self.has_images,has_history=len(self.rows)>1,reason=reason)
+        if normalized=='chat' and not self.has_images:
+            # Conversational requests were already handled locally. A classifier
+            # used for explicit analysis must not relabel that longer path as chat.
+            normalized='answer'
         if normalized!=intent:self.run.event('intent_clarify_fallback')
         return self.select_route(normalized,reason,self.run.usage.snapshot()['model_calls'])
 
@@ -265,7 +269,7 @@ class AgentPipeline:
         if not available:available=([r for r in self.run.evidence if r.get('content')] or self.run.evidence)[:3]
         sources=[{'id':r['id'],'title':r['title'],'url':r['url']} for r in available]
         blocks=split_blocks(text)
-        if self.options.format_model and 1<=len(blocks)<=64:
+        if self.run.stage_limits.get('format',0) and self.options.format_model and 1<=len(blocks)<=64:
             try:
                 message=self.call('format',[{'role':'user','content':json.dumps({'blocks':blocks},ensure_ascii=False)}],self.options.format_model,LAYOUT_PROMPT,False)
                 text=apply_layout(blocks,parse_stage(message,LayoutPlan));self.run.format_status='model'
@@ -319,7 +323,7 @@ class AgentPipeline:
             # Layout preserves the vision model's text, including follow-ups.
             self.run.event('vision_answer_preserved')
             return 'format'
-        return 'format' if state['intent']=='chat' and self.options.review_mode!='all' else 'organize'
+        return 'format' if state['intent']=='chat' else 'organize'
 
     def invoke(self):
         graph=StateGraph(PipelineState)

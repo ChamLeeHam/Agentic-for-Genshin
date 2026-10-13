@@ -142,7 +142,7 @@ class QQRequestTracingTests(unittest.TestCase):
         client=self.bot.features.llm
         client.configure({**client.config,'multi_agent_enabled':True,'intent_model':'intent','review_model':'organize'})
         http=self.transport([intent('answer'),response('private-answer'),response('private-final')])
-        m=self.receive('private-question');request_id=m['_request_id']
+        m=self.receive('解释 private-question');request_id=m['_request_id']
         self.bot.handle(m);self.bot.jobs.task_done(m)
         record=client.runs()['requests']['recent'][-1]
         self.assertEqual(record['request_id'],request_id);self.assertEqual(client.runs()['recent'][-1]['request_id'],request_id)
