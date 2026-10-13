@@ -416,12 +416,6 @@
         <CheckBox x:Name="AiStreamEnabled" Content="流式接收回复" IsChecked="True" />
         <CheckBox x:Name="AiFastMode" Content="优先快速响应" IsChecked="True" />
         <TextBlock Text="快速模式向 DeepSeek V4 请求关闭思考，向 GLM 5.3 请求低思考强度；不减少输出上限。如果中转接口不接受这些参数，可关闭快速模式；流式接口也可单独关闭。不会自动重复调用。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-        <ComboBox x:Name="AiVisionMode" Header="图片能力" SelectedIndex="0" HorizontalAlignment="Stretch">
-         <ComboBoxItem Content="自动判断" />
-         <ComboBoxItem Content="支持图片" />
-         <ComboBoxItem Content="仅文字" />
-        </ComboBox>
-        <TextBlock x:Name="AiVisionStatus" Text="选择模型并保存后显示图片能力。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
        </StackPanel>
       </ScrollViewer>
      </TabViewItem>
@@ -489,6 +483,33 @@
         <CheckBox x:Name="AiGroupEnabled" Content="开启群机器人 AI 指令" IsChecked="False" />
         <TextBlock Text="在已允许的群里 @机器人聊天；支持图片的模型可附上 1—3 张图片提问。每人每群独立多轮对话，普通发图不送给 AI。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
         <TextBlock Text="群里短回复用文字；长回复、代码块和表格自动排成阅读图片，点击放大查看。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+       </StackPanel>
+      </ScrollViewer>
+     </TabViewItem>
+     <TabViewItem IsClosable="False">
+      <TabViewItem.Header><TextBlock Text="能力" FontSize="12" /></TabViewItem.Header>
+      <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,12,10,0">
+       <StackPanel Spacing="8" Padding="0,4,0,8">
+        <TextBlock x:Name="AiCapabilityProvider" Text="请先保存接口配置。" FontSize="12" TextWrapping="Wrap" />
+        <ComboBox x:Name="AiCapabilityModel" Header="配置能力的模型" PlaceholderText="选择或输入准确模型 ID" IsEditable="True" HorizontalAlignment="Stretch" SelectionChanged="AiCapabilityModel_SelectionChanged" TextSubmitted="AiCapabilityModel_TextSubmitted" />
+        <TextBlock Text="每个服务商、每个模型分别保存。无能力信息时按服务商说明手动选择；读取保存配置不会调用模型。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <ComboBox x:Name="AiVisionMode" Header="图片输入" SelectedIndex="0" HorizontalAlignment="Stretch">
+         <ComboBoxItem Content="服务商信息（缺少时未确认）" /><ComboBoxItem Content="支持图片" /><ComboBoxItem Content="不支持图片" />
+        </ComboBox>
+        <ComboBox x:Name="AiToolsMode" Header="模型工具调用" SelectedIndex="0" HorizontalAlignment="Stretch">
+         <ComboBoxItem Content="服务商信息（缺少时未确认）" /><ComboBoxItem Content="支持工具调用" /><ComboBoxItem Content="不支持工具调用" />
+        </ComboBox>
+        <ComboBox x:Name="AiStructuredMode" Header="结构化输出" SelectedIndex="0" HorizontalAlignment="Stretch">
+         <ComboBoxItem Content="服务商信息（缺少时未确认）" /><ComboBoxItem Content="支持结构化输出" /><ComboBoxItem Content="不支持结构化输出" />
+        </ComboBox>
+        <ComboBox x:Name="AiStreamingMode" Header="流式响应" SelectedIndex="0" HorizontalAlignment="Stretch">
+         <ComboBoxItem Content="服务商信息（缺少时未确认）" /><ComboBoxItem Content="支持流式响应" /><ComboBoxItem Content="不支持流式响应" />
+        </ComboBox>
+        <local:WrapPanel ItemSpacing="8" LineSpacing="8">
+         <Button x:Name="AiCapabilityReadButton" Content="读取保存的能力" Click="AiCapabilityRead_Click" />
+         <Button x:Name="AiCapabilitySaveButton" Content="保存本模型能力" Click="AiCapabilitySave_Click" />
+        </local:WrapPanel>
+        <TextBlock x:Name="AiVisionStatus" Text="图片能力未确认时不会发送图片。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
        </StackPanel>
       </ScrollViewer>
      </TabViewItem>
