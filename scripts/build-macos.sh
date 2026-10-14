@@ -14,6 +14,7 @@ swiftc -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -O -parse-as-libr
   macos_ui/Sources/App.swift macos_ui/Sources/Backend.swift macos_ui/Sources/ContentView.swift \
   macos_ui/Sources/RecordsPages.swift macos_ui/Sources/CardsPages.swift macos_ui/Sources/ServicePages.swift macos_ui/Sources/Verification.swift macos_ui/Sources/Appearance.swift \
   macos_ui/Sources/PublicContent.swift macos_ui/Sources/PublicPages.swift macos_ui/Sources/CommunityVerification.swift \
+  macos_ui/Sources/AIRecordPresentation.swift macos_ui/Sources/AIRecordsPage.swift macos_ui/Sources/ControlSupport.swift macos_ui/Sources/DesktopActions.swift macos_ui/Sources/ModelCapabilityDraft.swift macos_ui/Sources/AIRequestPolicyDraft.swift \
   -o "$app_dir/Contents/MacOS/GenshinAssistant"
 cp packaging/macos/Info.plist "$app_dir/Contents/Info.plist"
 printf '%s' "$repo_dir" > "$app_dir/Contents/Resources/project-path.txt"

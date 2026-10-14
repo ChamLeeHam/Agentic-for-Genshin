@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 from pathlib import Path
 root = Path(SPECPATH).resolve().parents[1]
-datas = collect_data_files('rapidocr') + [(str(root / 'assets'), 'assets')]
+datas = collect_data_files('rapidocr') + collect_data_files('jsonschema_specifications') + [(str(root / 'assets'), 'assets')]
 for package in ('langchain', 'langchain-core', 'langgraph', 'langgraph-prebuilt', 'langgraph-checkpoint', 'langgraph-sdk', 'langsmith', 'pydantic'):
     datas += copy_metadata(package)
 a = Analysis([str(root / 'run_service.py')], pathex=[str(root / 'src')],

@@ -30,7 +30,7 @@ struct LocalError: LocalizedError {
     let root: URL
     let data: URL
     private let controls = Set(["state", "bot_status", "bot_stop", "ai_runs"])
-    private let writes = Set(["save_local", "header_add", "online_save", "gacha_fetch", "gacha_import", "gacha_export", "sign", "qr_commit", "logout", "qq_connect", "qq_forget", "bot_configure", "bot_panel_configure", "bot_start", "bot_group", "bot_forget", "ai_configure", "ai_forget", "panel_weights_save", "panel_export", "battle_export", "panel_owned_verify_finish", "battle_verify_finish"])
+    private let writes = Set(["save_local", "header_add", "online_save", "gacha_fetch", "gacha_import", "gacha_export", "sign", "qr_commit", "logout", "qq_connect", "qq_forget", "bot_configure", "bot_panel_configure", "bot_start", "bot_group", "bot_forget", "ai_configure", "ai_forget", "panel_weights_save", "panel_export", "battle_export", "panel_owned_verify_finish", "battle_verify_finish", "ai_record_link", "ai_record_export", "ai_record_settings", "ai_capabilities_configure"])
     init() {
         let resources = Bundle.main.resourceURL!
         let bundled = resources.appendingPathComponent("backend/assistant_service")
@@ -104,7 +104,7 @@ struct LocalError: LocalizedError {
             pending[id] = continuation
             if mutation { mutations.insert(id) }
             timers[id] = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: self?.controls.contains(method) == true ? 10_000_000_000 : 240_000_000_000)
+                try? await Task.sleep(nanoseconds: self?.controls.contains(method) == true ? 10_000_000_000 : AIRequestPolicyDraft.rpcTimeout(method))
                 guard !Task.isCancelled, let self, let waiting = self.pending.removeValue(forKey: id) else { return }
                 self.timers.removeValue(forKey: id)
                 if mutation { self.unresolved = id }

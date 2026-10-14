@@ -91,6 +91,8 @@ struct DataCenterPage: View {
             return (search.isEmpty || text.localizedCaseInsensitiveContains(search)) && (section == .wish || section == .rerun || star == "all" || row.text("star") == star)
         }.sorted { a, b in
             if section == .wish { return sort == "oldest" ? a.text("time") < b.text("time") : a.text("time") > b.text("time") }
+            if section == .rerun && sort == "avg_days" { return dataNumber(a, sort) < dataNumber(b, sort) }
+            if section == .role && ["spiral_use", "stygian_use"].contains(sort) { return roleUsage(a, dataset: sort == "spiral_use" ? "spiral" : "stygian").number > roleUsage(b, dataset: sort == "spiral_use" ? "spiral" : "stygian").number }
             return dataNumber(a, sort) > dataNumber(b, sort)
         }
     }
@@ -106,7 +108,7 @@ struct DataCenterPage: View {
                     if section == .rerun { Picker("分类", selection: $rerunGroup) { Text("全部").tag(-1); Text("五星角色").tag(0); Text("四星角色").tag(1); Text("五星武器").tag(2); Text("四星武器").tag(3) } }
                     Picker("排序", selection: $sort) {
                         if section == .wish { Text("日期倒序").tag("newest"); Text("日期正序").tag("oldest") }
-                        else if section == .role { Text("平均等级").tag("avg_level"); Text("平均命座").tag("avg_class"); Text("样本量").tag("role_sum") }
+                        else if section == .role { Text("深境使用率").tag("spiral_use"); Text("幽境使用率").tag("stygian_use"); Text("平均等级").tag("avg_level"); Text("平均命座").tag("avg_class"); Text("样本量").tag("role_sum") }
                         else if section == .rerun { Text("未 UP 天数").tag("days"); Text("平均间隔").tag("avg_days"); Text("UP 次数").tag("up_times") }
                         else { Text("使用率").tag("use_rate"); Text("持有率").tag("own_rate"); Text("使用率变化").tag("use_rate_change") }
                     }
@@ -127,7 +129,7 @@ struct DataCenterPage: View {
         }
         .onChange(of: section) {
             shown = 24; version = ""; teamRole = "all"
-            sort = section == .role ? "avg_level" : section == .wish ? "newest" : section == .rerun ? "days" : "use_rate"
+            sort = section == .role ? "spiral_use" : section == .wish ? "newest" : section == .rerun ? "days" : "use_rate"
         }
         .onChange(of: search) { shown = 24 }
         .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
@@ -177,7 +179,10 @@ struct DataCenterPage: View {
             if section == .role {
                 Text("\(row.text("star")) 星 · 样本 \(row.text("role_sum"))")
                 Text("平均等级 \(row.text("avg_level")) · 命座 C\(row.text("avg_class"))")
+                Text("深境使用率 \(roleUsage(row, dataset: "spiral").text) · 幽境 \(roleUsage(row, dataset: "stygian").text)").font(.caption)
                 Text("平均天赋 \(row.text("ability1")) / \(row.text("ability2")) / \(row.text("ability3"))").font(.caption)
+                Text("平均圣遗物分 \(row.text("artifacts", "—"))").font(.caption)
+                Text("常用套装：" + row.rows("artifacts_set").prefix(2).map { dataName($0) + " " + $0.text("rate") + "%" }.joined(separator: "、")).font(.caption)
                 Text("常用武器：" + row.rows("weapon").prefix(2).map { dataName($0) + " " + $0.text("rate") + "%" }.joined(separator: "、")).font(.caption)
             } else if section == .wish {
                 Text(row.text("time")); Text(bannerState(row)).foregroundStyle(.secondary)
@@ -210,6 +215,11 @@ struct DataCenterPage: View {
             }
             if teams.count > shown && rows.count <= shown { Button("加载更多配队") { shown += 24 } }
         }
+    }
+    private func roleUsage(_ row: Object, dataset: String) -> (number: Double, text: String) {
+        let ranking = PublicSources.battleRows(publicContent.datasets[dataset]?.payload ?? [:], kind: "ranks")
+        guard let found = ranking.first(where: { dataName($0) == dataName(row) }), found["use_rate"] != nil else { return (0, "—") }
+        return (dataNumber(found, "use_rate"), found.text("use_rate") + "%")
     }
     private func teamNames(_ row: Object) -> String {
         let names = Dictionary(payload.rows("has_list").map { ($0.text("avatar"), dataName($0)) }, uniquingKeysWith: { first, _ in first })
