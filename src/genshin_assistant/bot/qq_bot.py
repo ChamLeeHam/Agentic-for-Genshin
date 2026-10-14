@@ -473,15 +473,21 @@ class QQBot:
                     self.config['groups']=[identifier(g) for g in value.get('groups',[])][:50]
             except Exception:self.status='保存的机器人授权无法读取，请重新填写。'
         for group in self.config['groups']:self.groups[group]=True
+        self._queue_policy=None;self._sync_queue_limits()
+    def _sync_queue_limits(self,force=False):
+        policy=self.features.llm.concurrency_limits()
+        if force or policy!=self._queue_policy:
+            self.jobs.configure(policy['queue'],policy['member'],policy['provider']);self._queue_policy=policy
     def log(self,text):
         with self.lock:self.logs.appendleft(datetime.now().strftime('%H:%M:%S')+'  '+text[:600])
     def active(self):return any(t and t.is_alive() for t in [self.thread,self.login_worker,self.notice_worker,*self.workers])
     def snapshot(self):
+        self._sync_queue_limits()
         with self.lock:
             return {'app_id':self.config['app_id'],'saved':bool(self.config['secret']),'remember':self.config['remember'],
                     'running':self.active(),'online':self.online,'status':self.status,
                     'groups':[{'id':g,'allowed':g in self.config['groups'],'label':g+(' · 已允许' if g in self.config['groups'] else ' · 待允许')} for g in self.groups],
-                    'logs':list(self.logs),'queued':self.jobs.qsize(),'processing':self.jobs.running(),'parallel_workers':8,'queue_capacity':self.jobs.maxsize,
+                    'logs':list(self.logs),'queued':self.jobs.qsize(),'processing':self.jobs.running(),'parallel_workers':8,'queue_capacity':self.jobs.maxsize,'ai_parallel_limit':self.jobs.ai_limit,'queue_per_member':self.jobs.per_member,
                     'heartbeat_sent':self.heartbeat_sent,'heartbeat_acks':self.heartbeat_acks,'message_events':self.message_events,'mention_events':self.mention_events,'panel_verification':self.panel_settings()}
     def panel_settings(self):return self.features.member_panels.verifier.snapshot()
     def panel_configure(self,p):
@@ -522,6 +528,7 @@ class QQBot:
             self.api=self.api_factory(self.config['app_id'],self.config['secret']);self.stop_event.clear();self.online=False;self.status='正在连接 QQ……'
             self.features.member_panels.verifier.start()
             self.pending.clear();self.jobs=CommandQueue();self.notices=queue.Queue(maxsize=256)
+            self._sync_queue_limits(force=True)
             self.heartbeat_sent=0;self.heartbeat_acks=0;self.message_events=0;self.mention_events=0;self.bot_user_id=''
             self.workers=[threading.Thread(target=self._process,args=(i<2,),daemon=True,name='QQ command '+str(i+1)) for i in range(8)]
             self.worker=self.workers[0]
@@ -618,6 +625,7 @@ class QQBot:
         self.status='已停止'
     def receive(self,name,value):
         try:
+            self._sync_queue_limits()
             with self.lock:self.message_events+=1
             group=identifier(value.get('group_openid','')) if name in ('GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE') else ''
             author=value.get('author') or {};member=identifier(author.get('member_openid') if group else author.get('user_openid'))
@@ -762,6 +770,7 @@ class QQBot:
             finally:message.pop('_ai_split',None)
     def _process(self,quick_only=False):
         while not self.stop_event.is_set():
+            self._sync_queue_limits()
             try:message=self.jobs.get(timeout=.3,quick_only=quick_only)
             except queue.Empty:continue
             trace=self.request_trace(message)

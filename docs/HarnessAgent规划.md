@@ -37,7 +37,7 @@ flowchart TD
 | `src/genshin_assistant/ai/pipeline.py` | 外层 LangGraph 的意图分流、联网搜索、资料整理与模板布局计划 |
 | `src/genshin_assistant/tools/providers/articles.py` | 常见攻略页的有限公开正文读取、文字解析与内存缓存 |
 | `src/genshin_assistant/tools/providers/bilibili.py` | 匿名 B站账号/直播读取、来源核对与按成员/会话绑定的公开 UID |
-| `src/genshin_assistant/ai/client.py` | 模型配置、DPAPI、两路模型并发、有界 HTTP、配置代次与取消 |
+| `src/genshin_assistant/ai/client.py` | 模型配置、DPAPI、可配置的服务商及模型并发、有界 HTTP、配置代次与取消 |
 | `src/genshin_assistant/ai/sessions.py` | 每群每成员的内存会话、完整问答对、失败不提交 |
 | `src/genshin_assistant/bot/qq_bot.py` / `src/genshin_assistant/common/concurrency.py` | 原业务路由、可信身份、普通请求 FIFO、取消控制队列 |
 | `src/genshin_assistant/application/native_service.py` / `native_ui/Features/Ai/MainWindow.Ai.cs` | 桌面会话标识、运行摘要读取 RPC |

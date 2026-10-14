@@ -537,6 +537,21 @@
        </StackPanel>
       </ScrollViewer>
      </TabViewItem>
+     <TabViewItem IsClosable="False">
+      <TabViewItem.Header><TextBlock Text="并发" FontSize="12" /></TabViewItem.Header>
+      <ScrollViewer x:Name="AiConcurrencyScroll" VerticalScrollBarVisibility="Auto" Padding="0,12,10,0">
+       <StackPanel Spacing="12">
+        <TextBlock Text="并发与队列" Style="{StaticResource SubtitleTextBlockStyle}" />
+        <TextBlock Text="按服务商实际配额调整。保存后生效，重开软件会恢复；更换接口后请核对新服务商的配额。" FontSize="12" TextWrapping="Wrap" />
+        <NumberBox x:Name="AiProviderParallel" Header="服务商同时处理的请求上限" Minimum="1" Maximum="6" Value="2" SpinButtonPlacementMode="Compact" />
+        <NumberBox x:Name="AiModelParallel" Header="每个模型的接口并行上限" Minimum="1" Maximum="6" Value="2" SpinButtonPlacementMode="Compact" />
+        <TextBlock Text="同一模型的文字、图片、整理和报告接口共同计数。等待名额计入剩余总预算及阶段时限，不额外重试。" FontSize="12" TextWrapping="Wrap" />
+        <NumberBox x:Name="AiQueueCapacity" Header="机器人等待队列容量" Minimum="1" Maximum="1024" Value="256" SpinButtonPlacementMode="Compact" />
+        <NumberBox x:Name="AiMemberCapacity" Header="每位成员每个群的待处理上限" Minimum="1" Maximum="64" Value="16" SpinButtonPlacementMode="Compact" />
+        <TextBlock Text="成员上限包含正在处理的请求。队列缩小时保留已接收的指令，容量腾出前拒绝新增请求并提示。帮助和停止指令保留独立处理能力。" FontSize="12" TextWrapping="Wrap" />
+       </StackPanel>
+      </ScrollViewer>
+     </TabViewItem>
     </TabView>
     <StackPanel Grid.Row="1" Spacing="8">
      <TextBlock x:Name="AiConfigStatus" Text="读取并选择模型后保存；测试和发送使用当前填写的配置。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

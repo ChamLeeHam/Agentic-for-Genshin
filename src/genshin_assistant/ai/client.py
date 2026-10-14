@@ -15,6 +15,8 @@ from genshin_assistant.tools.providers.search import PROVIDERS,SearchError
 from genshin_assistant.ai.vision import image_blocks,messages_cost,MAX_IMAGES,MAX_HISTORY_IMAGE_CHARS
 from genshin_assistant.ai import capabilities as model_caps
 from genshin_assistant.ai import time_limits as time_policy
+from genshin_assistant.ai import concurrency_limits as parallel_policy
+from genshin_assistant.common.concurrency import ResizableSlots,ModelSlots,CapacityTimeout
 from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
 from genshin_assistant.ai.usage import provider_usage
 from genshin_assistant.ai.failures import category, public_hint, transport_category
@@ -53,10 +55,10 @@ def base_url(value):
 
 class LLMClient:
     def __init__(self,data,session_factory=requests.Session):
-        self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=threading.BoundedSemaphore(2)
+        self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=ResizableSlots(2);self.model_slots=ModelSlots()
         self.session_factory=session_factory;self.restore_error='';self.epoch=0
         self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS)}
+                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS)}
         self.model_capabilities={};self.agent=AgentRunner(manager=RunManager(Path(data)/'大模型API'/'Harness'))
         self.desktop_owner=owner_key(uuid.uuid4().hex);self.desktop_session=uuid.uuid4().hex
         self.sessions=Conversations(lambda messages:self.chat(messages,group=True))
@@ -65,6 +67,7 @@ class LLMClient:
                 value=json.loads(protected_bytes(self.path.read_bytes(),True))
                 self.config=self._validated(value,{})
             except Exception:self.restore_error='保存的 API 配置无法读取，请重新填写并保存。'
+        self.slots.configure(self.config['concurrency_limits']['provider'])
     @staticmethod
     def _connection(p,previous):
         endpoint=base_url(p.get('base_url',previous.get('base_url','')));key=p.get('api_key','')
@@ -78,6 +81,7 @@ class LLMClient:
         model=model_name(p.get('model',''));endpoint,key=LLMClient._connection(p,previous)
         try:
             limits=time_policy.validated(p.get('time_limits',previous.get('time_limits')))
+            parallel=parallel_policy.validated(p.get('concurrency_limits',previous.get('concurrency_limits')))
             profiles=model_caps.profiles(p.get('capability_profiles',previous.get('capability_profiles',[])),base_url,model_name)
             profile=model_caps.get_profile(profiles,endpoint,model)
         except ValueError as exc:raise LLMError(str(exc)) from None
@@ -116,7 +120,7 @@ class LLMClient:
         elif new_key:keys[provider]=new_key
         return {'base_url':endpoint,'model':model,'api_key':key,'group_enabled':p.get('group_enabled') is True,'remember':p.get('remember',True) is True,
                 'output_tokens':output_tokens(p.get('output_tokens',previous.get('output_tokens',DEFAULT_OUTPUT_TOKENS))),'vision_mode':vision,'web_enabled':p.get('web_enabled',previous.get('web_enabled',True)) is True,
-                'multi_agent_enabled':enabled,'review_mode':review_mode,'format_mode':format_mode,'search_provider':provider,'search_keys':keys,'capability_profiles':profiles,'time_limits':limits,**roles,**toggles}
+                'multi_agent_enabled':enabled,'review_mode':review_mode,'format_mode':format_mode,'search_provider':provider,'search_keys':keys,'capability_profiles':profiles,'time_limits':limits,'concurrency_limits':parallel,**roles,**toggles}
     @staticmethod
     def _cap_key(endpoint,key,model):return (endpoint,hashlib.sha256(key.encode()).hexdigest(),model)
     def _capabilities(self,c,model=None):
@@ -152,7 +156,7 @@ class LLMClient:
                     'has_search_key':bool(c['search_keys'].get(c['search_provider'])),
                     'search_key_states':{provider:bool(c['search_keys'].get(provider)) for provider in PROVIDERS},
                     'capabilities':self._capabilities(c),
-                    'time_limits':dict(c['time_limits']),
+                    'time_limits':dict(c['time_limits']),'concurrency_limits':dict(c['concurrency_limits']),'concurrency_usage':{'requests':self.slots.running()},
                     'capability_profiles':[{'base_url':r['base_url'],'model':r['model'],'modes':dict(r['modes'])} for r in c['capability_profiles']],
                     **self._vision(c)}
     def configure(self,p):
@@ -175,18 +179,19 @@ class LLMClient:
                     temporary.write_bytes(protected_bytes(json.dumps(value,ensure_ascii=False).encode('utf-8')));temporary.replace(self.path)
                 finally:temporary.unlink(missing_ok=True)
             else:self.path.unlink(missing_ok=True)
-            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider','search_keys','capability_profiles','time_limits')):
+            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider','search_keys','capability_profiles','time_limits','concurrency_limits')):
                 self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             if any(value[k]!=self.config[k] for k in ('base_url','api_key')):
                 owner=self._cap_key(value['base_url'],value['api_key'],'')[:2]
                 self.model_capabilities={k:v for k,v in self.model_capabilities.items() if k[:2]==owner}
-            self.config=value;self.restore_error=''
+            self.config=value;self.slots.configure(value['concurrency_limits']['provider']);self.restore_error=''
             return self.snapshot()
     def forget(self):
         with self.guard:
             self.path.unlink(missing_ok=True)
             self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS)};self.restore_error='';self.model_capabilities.clear()
+                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS)};self.restore_error='';self.model_capabilities.clear()
+            self.slots.configure(parallel_policy.DEFAULTS['provider'])
             self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             return self.snapshot()
     def redact(self,text):
@@ -304,7 +309,7 @@ class LLMClient:
         if image_count:
             self._require_vision(vision)
             if image_count>MAX_IMAGES or encoded>MAX_HISTORY_IMAGE_CHARS:raise LLMError('本次图片上下文过大，请开始新对话后再发。')
-        if not self.slots.acquire(blocking=False):raise LLMError('AI 正在处理其他问题，请稍后再试。')
+        if not self.slots.acquire(blocking=False):raise LLMError('AI 正在处理其他问题，已达到服务商并发上限，请稍后再试。',code='queue_rejected',failure_category='queue_rejected')
         started=time.monotonic()
         trace=CURRENT_REQUEST.get()
         request_deadline=min(AGENT_DEADLINE.get() or float('inf'),(trace.started if trace else started)+c['time_limits']['total'])
@@ -353,6 +358,18 @@ class LLMClient:
             AGENT_DEADLINE.reset(deadline_token)
             self.slots.release()
     def _agent_completion(self,messages,tools,deadline,c,image_count,guard):
+        wait_deadline=min(deadline,time.monotonic()+c['time_limits']['queue'])
+        def check():
+            guard()
+            active=ACTIVE_RUN.get()
+            if active:active.check()
+        try:
+            with self.model_slots.hold((c['base_url'],c['model']),c['concurrency_limits']['model'],wait_deadline,check):
+                return self._model_completion(messages,tools,deadline,c,image_count,guard)
+        except CapacityTimeout:
+            check()
+            raise LLMError('等待模型并发名额超时，本次没有发送模型接口请求，请稍后再试。',code='queue_timeout',failure_category='queue_timeout') from None
+    def _model_completion(self,messages,tools,deadline,c,image_count,guard):
         guard();remaining=deadline-time.monotonic()
         if remaining<=0:raise LLMError(public_hint('total_budget'),code='budget_exceeded',failure_category='total_budget')
         capabilities=self._capabilities(c)
@@ -471,6 +488,8 @@ class LLMClient:
         token=RUN_SCOPE.set(scope)
         try:return self.chat([{'role':'user','content':prompt}],group=True,expected_epoch=epoch,web=False,pipeline=False,_model=model)
         finally:RUN_SCOPE.reset(token)
+    def concurrency_limits(self):
+        with self.guard:return dict(self.config['concurrency_limits'])
     def _group_enabled(self):
         with self.guard:
             if not self.config['group_enabled']:raise LLMError('群 AI 尚未开启。请在软件“AI 助手”中启用并保存配置。')
