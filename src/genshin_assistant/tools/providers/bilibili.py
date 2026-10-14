@@ -5,6 +5,7 @@ from datetime import datetime,timezone,timedelta
 import json,re,threading,time
 from urllib.parse import urlsplit
 import requests
+from genshin_assistant.common.http_deadline import request_timeout,iter_content_until
 from genshin_assistant.tools.providers.search import _NoAuth,plain,bilibili_target,exact_bilibili_profile
 
 class BilibiliError(ValueError):pass
@@ -62,11 +63,11 @@ class BilibiliClient:
             with self.session_factory() as session:
                 session.headers.clear();session.cookies.clear();session.trust_env=True
                 with session.get(url,params=params,headers={'User-Agent':'GenshinAssistant/1.0','Accept':'application/json'},
-                                 auth=_NoAuth(),allow_redirects=False,stream=True,timeout=(min(3,remaining),min(4,remaining))) as response:
+                                 auth=_NoAuth(),allow_redirects=False,stream=True,timeout=request_timeout(deadline,3,4)) as response:
                     guard()
                     if response.status_code!=200:raise BilibiliError('B站公开接口暂时不可访问。')
                     raw=bytearray()
-                    for chunk in response.iter_content(16384):
+                    for chunk in iter_content_until(response,16384,deadline,guard):
                         guard();raw.extend(chunk)
                         if len(raw)>512000 or time.monotonic()>deadline:raise BilibiliError('B站资料过大或读取超时。')
             try:body=json.loads(raw)

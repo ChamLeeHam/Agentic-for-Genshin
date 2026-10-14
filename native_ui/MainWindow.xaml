@@ -513,6 +513,30 @@
        </StackPanel>
       </ScrollViewer>
      </TabViewItem>
+     <TabViewItem IsClosable="False">
+      <TabViewItem.Header><TextBlock Text="预算" FontSize="12" /></TabViewItem.Header>
+      <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,12,10,0">
+       <StackPanel Spacing="12">
+        <TextBlock Text="时间预算" Style="{StaticResource SubtitleTextBlockStyle}" />
+        <TextBlock Text="单位为秒。整次请求从收到问题起计时，包含排队和后续调用；阶段和接口只使用剩余时间。修改后点击下方“保存配置”。" FontSize="12" TextWrapping="Wrap" />
+        <NumberBox x:Name="AiTotalSeconds" Header="整次请求总预算" Minimum="1" Maximum="600" Value="180" SpinButtonPlacementMode="Compact" />
+        <NumberBox x:Name="AiQueueSeconds" Header="群消息排队时限" Minimum="1" Maximum="600" Value="210" SpinButtonPlacementMode="Compact" />
+        <NumberBox x:Name="AiModelSeconds" Header="每次模型接口时限" Minimum="1" Maximum="600" Value="120" SpinButtonPlacementMode="Compact" />
+        <NumberBox x:Name="AiConnectSeconds" Header="模型连接时限" Minimum="1" Maximum="60" Value="10" SpinButtonPlacementMode="Compact" />
+        <NumberBox x:Name="AiToolsSeconds" Header="每次工具接口时限" Minimum="1" Maximum="600" Value="25" SpinButtonPlacementMode="Compact" />
+        <Expander x:Name="AiStageBudgets" Header="阶段时限" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+         <StackPanel Spacing="10">
+          <TextBlock Text="同一阶段的多次模型或工具调用共用这个时限。平台及工具自身的安全时限仍可能更短。" FontSize="12" TextWrapping="Wrap" />
+          <NumberBox x:Name="AiIntentSeconds" Header="意图判断" Minimum="1" Maximum="600" Value="60" SpinButtonPlacementMode="Compact" />
+          <NumberBox x:Name="AiAnswerSeconds" Header="回答生成" Minimum="1" Maximum="600" Value="120" SpinButtonPlacementMode="Compact" />
+          <NumberBox x:Name="AiResearchSeconds" Header="联网检索" Minimum="1" Maximum="600" Value="60" SpinButtonPlacementMode="Compact" />
+          <NumberBox x:Name="AiOrganizeSeconds" Header="内容整理" Minimum="1" Maximum="600" Value="60" SpinButtonPlacementMode="Compact" />
+          <NumberBox x:Name="AiFormatSeconds" Header="模板排版" Minimum="1" Maximum="600" Value="30" SpinButtonPlacementMode="Compact" />
+         </StackPanel>
+        </Expander>
+       </StackPanel>
+      </ScrollViewer>
+     </TabViewItem>
     </TabView>
     <StackPanel Grid.Row="1" Spacing="8">
      <TextBlock x:Name="AiConfigStatus" Text="读取并选择模型后保存；测试和发送使用当前填写的配置。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     static string FailureLabel(string value)=>value switch
     {
         "queue_timeout"=>"排队超时","queue_rejected"=>"等待队列已满","connect_timeout"=>"连接服务超时","connection_failed"=>"无法连接服务",
-        "read_timeout"=>"等待回复数据超时","model_timeout"=>"等待模型回复超时","total_budget"=>"整次任务时间用完","call_budget"=>"调用次数用完",
+        "read_timeout"=>"等待回复数据超时","model_timeout"=>"等待模型回复超时","total_budget"=>"整次任务时间用完","stage_timeout"=>"处理阶段超时","call_budget"=>"调用次数用完",
         "context_budget"=>"问题或资料过长","token_budget"=>"用量预算用完","output_limit"=>"输出额度用完，尚未生成正文","rate_limit"=>"AI 服务限流或额度不足",
         "model_not_found"=>"接口地址或模型不存在","authentication"=>"AI 服务鉴权或权限不足","invalid_response"=>"返回数据格式无效","http_error"=>"服务未接受请求",
         "tool_timeout"=>"搜索服务等待超时","tool_connection"=>"无法连接搜索服务","tool_rate_limit"=>"搜索限流或额度不足","tool_authentication"=>"搜索服务鉴权失败",

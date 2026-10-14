@@ -22,7 +22,7 @@ def create_web_search(runtime:ToolRuntime):
             run.check()
             validate_credentials(runtime.search_provider,runtime.search_api_key)
             with run.budget.lock:run.budget.searches+=1
-            raw=runtime.search.search(query,max_results,deadline=min(run.budget.deadline,time.monotonic()+25),
+            raw=runtime.search.search(query,max_results,deadline=run.tool_deadline(25),
                                       provider=runtime.search_provider,api_key=runtime.search_api_key,guard=run.check)
             run.check()
             if not isinstance(raw,dict) or raw.get('status') not in ('ok','empty','failed') or not isinstance(raw.get('results'),list):

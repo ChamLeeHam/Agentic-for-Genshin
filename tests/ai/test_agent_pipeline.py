@@ -328,7 +328,8 @@ class PipelineTests(unittest.TestCase):
         result=self.client.group_chat('A','查一下公开资料')
         self.assertIn('回复等待超时',result['text']);self.assertFalse(result['commit_allowed'])
         self.assertNotIn('format',result['stage_calls']);self.assertEqual(self.http.post.call_count,1)
-        self.assertEqual(self.http.post.call_args.kwargs['timeout'][1],60)
+        timeout=self.http.post.call_args.kwargs['timeout']
+        self.assertGreater(timeout.read_timeout,59);self.assertLessEqual(timeout.read_timeout,60)
         record=self.client.runs()['recent'][-1]
         self.assertEqual(record['failure_code'],'model_timeout');self.assertEqual(record['failure_stage'],'organize')
         self.assertEqual(record['error_code'],'model_timeout')

@@ -54,7 +54,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["category", "stage", "retry_count", "http_status", "remaining_budget"],
       "properties": {
-        "category": {"enum": ["queue_timeout", "queue_rejected", "connect_timeout", "connection_failed", "read_timeout", "model_timeout", "total_budget", "call_budget", "context_budget", "token_budget", "output_limit", "rate_limit", "model_not_found", "authentication", "invalid_response", "http_error", "tool_timeout", "tool_connection", "tool_rate_limit", "tool_authentication", "tool_configuration", "tool_insufficient", "cancelled", "config_changed", "permission_changed", "send_failed", "service_error"]},
+        "category": {"enum": ["queue_timeout", "queue_rejected", "connect_timeout", "connection_failed", "read_timeout", "model_timeout", "total_budget", "stage_timeout", "call_budget", "context_budget", "token_budget", "output_limit", "rate_limit", "model_not_found", "authentication", "invalid_response", "http_error", "tool_timeout", "tool_connection", "tool_rate_limit", "tool_authentication", "tool_configuration", "tool_insufficient", "cancelled", "config_changed", "permission_changed", "send_failed", "service_error"]},
         "stage": {"enum": ["receive", "queue", "route", "intent", "answer", "research", "organize", "format", "presentation", "send"]},
         "retry_count": {"const": 0},
         "http_status": {"type": ["integer", "null"], "minimum": 400, "maximum": 599},

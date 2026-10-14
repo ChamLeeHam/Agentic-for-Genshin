@@ -15,7 +15,7 @@ def create_bilibili_account(runtime:ToolRuntime):
     def bilibili_account(uid:str)->dict:
         """按真实公开 UID 读取 B站账号、当前直播标题/分区和可读取的近期投稿；不是完整直播历史。"""
         run=runtime.run;run.check()
-        result=runtime.bilibili.query(uid,deadline=min(run.budget.deadline,time.monotonic()+14),guard=run.check)
+        result=runtime.bilibili.query(uid,deadline=run.tool_deadline(14),guard=run.check)
         run.check()
         if any(key in json.dumps(result,ensure_ascii=False) for key in runtime.secrets):return {'status':'failed','results':[],'notice':'资料含有密钥，本次未展示。'}
         rows=[{**row,'source_kind':'bilibili_account'} for row in result.get('results',[])]

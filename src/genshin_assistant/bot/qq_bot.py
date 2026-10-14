@@ -12,6 +12,7 @@ import base64,hashlib,io,json,queue,re,secrets,threading,time,uuid
 import requests
 from PIL import Image
 from genshin_assistant.common.secure_store import protected_bytes
+from genshin_assistant.common.http_deadline import request_timeout,iter_content_until
 from genshin_assistant.integrations.miyoushe import Authorization,QrLogin,MiyousheClient,SignError
 from genshin_assistant.features.gacha import ArchiveStore,WishClient,statistics,uid_value,GachaError
 from genshin_assistant.features.cards.core import CARDS,Recognizer,combine
@@ -250,21 +251,33 @@ def download_image(attachment,session=None):
     allowed=host in ('multimedia.nt.qq.com.cn','gchat.qpic.cn','c2cpicdw.qpic.cn','gchat.qpic.cn') or host.endswith('.qpic.cn')
     if p.scheme!='https' or not allowed or p.username or p.password or p.port not in (None,443):raise BotError('图片地址不受支持，请直接上传 QQ 图片。')
     if attachment.get('content_type') not in ('image/png','image/jpeg','image/webp'):raise BotError('请上传 PNG、JPG 或 WebP 截图。')
+    ai_deadline=AGENT_DEADLINE.get()
+    def check_budget():
+        if ai_deadline is not None and time.monotonic()>=ai_deadline:
+            from genshin_assistant.ai.failures import public_hint
+            raise LLMError(public_hint('total_budget'),code='budget_exceeded',failure_category='total_budget')
+    check_budget()
     http=session or requests.Session()
     try:
-        with http.get(url,stream=True,timeout=(8,20),allow_redirects=False,headers={'Accept':'image/*'}) as response:
+        deadline=min(time.monotonic()+30,ai_deadline or float('inf'))
+        with http.get(url,stream=True,timeout=request_timeout(deadline,8,20) if ai_deadline is not None else (8,20),allow_redirects=False,headers={'Accept':'image/*'}) as response:
             if response.status_code!=200:raise BotError('QQ 图片已失效，请重新上传。')
             if int(response.headers.get('Content-Length','0'))>12_000_000:raise BotError('图片超过 12 MB，请裁剪后重试。')
             content=bytearray();start=time.monotonic()
-            for chunk in response.iter_content(65536):
+            for chunk in iter_content_until(response,65536,deadline,check_budget) if ai_deadline is not None else response.iter_content(65536):
+                check_budget()
                 content.extend(chunk)
                 if len(content)>12_000_000 or time.monotonic()-start>30:raise BotError('图片过大或下载过慢，请裁剪后重试。')
         with Image.open(io.BytesIO(content)) as image:
             if image.format not in ('PNG','JPEG','WEBP') or image.width*image.height>50_000_000:raise BotError('图片格式或尺寸不受支持。')
             image.verify()
         return bytes(content)
-    except BotError:raise
-    except Exception:raise BotError('图片下载或解码失败，请重新发送截图。') from None
+    except (BotError,LLMError):raise
+    except Exception:
+        check_budget()
+        raise BotError('图片下载或解码失败，请重新发送截图。') from None
+    finally:
+        if session is None:http.close()
 
 class BotFeatures:
     def __init__(self,data):
@@ -290,6 +303,7 @@ class BotFeatures:
         images=[]
         for a in attachments:
             try:images.append(prepare_image(download_image(a)))
+            except LLMError:raise
             except ValueError as exc:raise BotError(str(exc)) from None
         return self.llm.group_chat_images(key,argument.strip() or '请描述这些图片里的内容；如果有文字，请一并说明。',images,expected_epoch=epoch)['text']
     def panel(self,key,command,argument):
@@ -782,14 +796,23 @@ class QQBot:
             if not m.get('_worker_managed'):trace.finish()
     def _handle(self,m):
         automatic=m.get('auto_image',bool(m['group'] and m['attachments'] and not m['content'].strip()))
-        cutoff=min(m.get('deadline',m['received']+240)-25,m['received']+210)
-        if time.monotonic()>cutoff:
-            trace=CURRENT_REQUEST.get()
-            if trace:trace.fail('budget_exceeded',cause='queue_timeout',stage='queue',deadline=cutoff)
-            if automatic:return
-            self.log('指令等待超时，未执行签到或更新。')
-            self.reply(m,'这条指令排队时间过长，本次未执行。请重新发送指令。');return
         text=m['content'];parts=text.split(maxsplit=1);command=parts[0] if parts else ('识图' if m['attachments'] else '帮助');argument=parts[1].strip() if len(parts)>1 else ''
+        is_ai=not automatic and (m.get('direct_ai') or m.get('image_ai') or command in (*AI_COMMANDS,*AI_SESSION_COMMANDS))
+        policy=self.features.llm.time_limits() if is_ai else None
+        cutoff=min(m.get('deadline',m['received']+240)-25,m['received']+210)
+        cause='queue_timeout'
+        if policy:
+            queue_deadline=min(m.get('deadline',m['received']+240)-25,m['received']+policy['queue'])
+            total_deadline=m['received']+policy['total']
+            cutoff=min(queue_deadline,total_deadline)
+            if total_deadline<=queue_deadline:cause='total_budget'
+        if time.monotonic()>=cutoff:
+            trace=CURRENT_REQUEST.get()
+            if trace:trace.fail('budget_exceeded',cause=cause,stage='queue',deadline=cutoff)
+            if automatic:return
+            from genshin_assistant.ai.failures import public_hint
+            self.log('指令等待超时，本次未执行。')
+            self.reply(m,public_hint(cause));return
         if automatic:
             trace=CURRENT_REQUEST.get()
             if trace:trace.event('routing_finished',stage='route')
@@ -853,7 +876,7 @@ class QQBot:
             if command in AI_SESSION_COMMANDS:
                 if argument:raise BotError('请直接发送“AI 新对话”“AI 清空”或“AI 会话”。')
                 argument={'AI新对话':'新对话','AI清空':'清空','AI会话':'会话','AI停止':'停止'}[command]
-            deadline=AGENT_DEADLINE.set(min(m.get('deadline',m['received']+285)-8,time.monotonic()+180))
+            deadline=AGENT_DEADLINE.set(min(m.get('deadline',m['received']+285)-8,m['received']+policy['total']))
             def auth_guard():
                 if self.stop_event.is_set():raise RunCancelled('机器人已停止，本次 AI 任务取消。')
                 if not self.permitted(m):raise PermissionChanged('群权限已改变，本次未继续发送 AI 请求。')
