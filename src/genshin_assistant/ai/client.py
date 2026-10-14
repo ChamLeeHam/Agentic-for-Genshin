@@ -258,7 +258,7 @@ class LLMClient:
         except requests.Timeout:raise LLMError('读取模型超时，请核对网络和 Base URL。') from None
         except requests.RequestException:raise LLMError('无法读取模型，请核对网络、证书和 Base URL。') from None
         finally:self.slots.release()
-    def chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None,pipeline=None,emit=None):
+    def chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None,pipeline=None,emit=None,*,_model=None):
         if session_id is not None and (not isinstance(session_id,str) or not re.fullmatch(r'[0-9a-f]{32}',session_id)):
             raise LLMError('会话标识无效，请开始新对话。')
         scope=(RUN_SCOPE.get() if group else None) or RunScope('group' if group else 'desktop',self.desktop_owner,session_id or self.desktop_session)
@@ -267,7 +267,7 @@ class LLMClient:
         try:
             trace.bind(scope)
             with request_context(trace):
-                result=self._chat(messages,group,expected_epoch,web,session_id,pipeline,emit)
+                result=self._chat(messages,group,expected_epoch,web,session_id,pipeline,emit,_model)
             if result.get('commit_allowed') is False:trace.status='fallback'
             trace.event('answer_ready',stage='answer')
             return {**result,'request_id':trace.request_id}
@@ -275,11 +275,12 @@ class LLMClient:
             trace.fail(getattr(exc,'code','backend_error'));raise
         finally:
             if owned:trace.finish()
-    def _chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None,pipeline=None,emit=None):
+    def _chat(self,messages,group=False,expected_epoch=None,web=None,session_id=None,pipeline=None,emit=None,model_override=None):
         # Only this member's conversation and explicitly requested image data. No QQ URLs/IDs or game authorization.
         with self.guard:
             if expected_epoch is not None and expected_epoch!=self.epoch:raise LLMError('AI 配置已改变，本次未发送问题，请重新提问。')
             c=dict(self.config);epoch=self.epoch
+            if model_override is not None:c['model']=model_name(model_override)
             vision=self._vision(c)
         if group and not c['group_enabled']:raise LLMError('群 AI 尚未开启。请在软件“AI 助手”中启用并保存配置。')
         if not c['base_url'] or not c['model']:raise LLMError('请先在“AI 助手”中填写并保存 API 配置。')
@@ -463,6 +464,13 @@ class LLMClient:
                 counts,status=provider_usage(value)
                 if final and status=='reported':active.budget.usage(counts)
     def test(self):return self.chat([{'role':'user','content':'请只回复：连接成功'}],web=False,pipeline=False)
+    def summarize_group(self,prompt,scope):
+        # Dedicated ephemeral run; no member conversation is read or committed.
+        with self.guard:
+            self._group_enabled();epoch=self.epoch;model=self.config['review_model'] or self.config['model']
+        token=RUN_SCOPE.set(scope)
+        try:return self.chat([{'role':'user','content':prompt}],group=True,expected_epoch=epoch,web=False,pipeline=False,_model=model)
+        finally:RUN_SCOPE.reset(token)
     def _group_enabled(self):
         with self.guard:
             if not self.config['group_enabled']:raise LLMError('群 AI 尚未开启。请在软件“AI 助手”中启用并保存配置。')

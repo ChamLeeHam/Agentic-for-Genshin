@@ -29,6 +29,8 @@ from genshin_assistant.ai.vision import prepare_image,MAX_IMAGES
 from genshin_assistant.ai.agent import AGENT_DEADLINE
 from genshin_assistant.ai.context import RUN_AUTH_GUARD,PermissionChanged,RunCancelled,owner_key
 from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
+from genshin_assistant.features.group_report.history import normalize_command
+from genshin_assistant.features.group_report.report import GroupReports
 
 archive_lock=threading.RLock()
 BATTLE_COMMANDS={'危战':'onslaught','幽境危战':'onslaught','剧诗':'theater','幻想真境剧诗':'theater'}
@@ -49,6 +51,7 @@ HELP=('原神小助手\n帮助：查看指令\n绑定：在私聊扫码，再回
       '也可使用 AI 问题；每人每群独立会话。\n'
       '支持图片的模型：@机器人 + 图片 + 问题（最多3张）；只发图片时描述画面。\n'
       'AI 新对话 / AI 清空：重置自己的上下文\nAI 会话：查看自己的会话 ID\nAI 停止：取消自己正在执行的 AI 任务\n'
+      '群聊报告 今天 / 群聊报告 昨天：本群聊天统计、主题总结与群友榜单图片\n'
       '默认本期、危战默认单人；仅绑定一个角色时可省略 UID。\n'
       '深境螺旋暂不可用。查询仅限自己的绑定角色；识图只返回结果。')
 
@@ -457,6 +460,7 @@ class QQBot:
     def __init__(self,data,features=None,api_factory=QQApi,qr_factory=QrLogin):
         self.directory=Path(data)/'QQ群机器人';self.path=self.directory/'机器人授权.bin'
         self.features=features or BotFeatures(data);self.api_factory=api_factory;self.qr_factory=qr_factory
+        self.group_reports=GroupReports(data,self.features.llm)
         self.lock=threading.RLock();self.stop_event=threading.Event();self.thread=None;self.worker=None;self.workers=[];self.login_worker=None;self.notice_worker=None;self.ws=None;self.api=None
         self.config={'app_id':'','secret':'','groups':[],'remember':True};self.groups=OrderedDict();self.logs=deque(maxlen=100);self.pending={};self.seen=OrderedDict()
         self.jobs=CommandQueue();self.notices=queue.Queue(maxsize=256);self.status='未启动';self.online=False
@@ -504,7 +508,8 @@ class QQBot:
             if allowed and group not in self.config['groups']:
                 if len(self.config['groups'])>=50:raise BotError('最多接入 50 个群。')
                 self.config['groups'].append(group)
-            elif not allowed and group in self.config['groups']:self.config['groups'].remove(group)
+            elif not allowed and group in self.config['groups']:
+                self.config['groups'].remove(group);self.group_reports.history.purge(self.config['app_id'],group)
             self.persist();self.log('已允许群回复。' if allowed else '已停用群回复。');return self.snapshot()
     def forget(self):
         with self.lock:
@@ -527,6 +532,7 @@ class QQBot:
             return self.snapshot()
     def stop(self):
         self.stop_event.set()
+        self.group_reports.history.close()
         self.features.community_signs.close()
         self.features.member_panels.close()
         with self.jobs.condition:
@@ -624,10 +630,17 @@ class QQBot:
             text=value.get('content','')
             if not isinstance(text,str) or len(text)>5000:return
             mentioned=bool(group and bot_mentioned(name,value,self.config['app_id'],self.bot_user_id))
+            with self.lock:
+                if group and group in self.config['groups'] and not self.stop_event.is_set():
+                    self.group_reports.capture(self.config['app_id'],group,{**value,'_event_name':name},mentioned)
             if mentioned:
                 with self.lock:self.mention_events+=1
             text=re.sub(r'<@!?[A-Za-z0-9_-]+>|<qqbot-at-user\s+id="[A-Za-z0-9_-]+"\s*/>','',text).strip().lstrip('/#').strip()
-            commands=('帮助','菜单','help','绑定','确认绑定','解除绑定','我的账号','抽卡统计','抽卡记录','更新抽卡','游戏签到','社区签到','社区验证','识图','圣牌识图','面板','圣遗物','更新面板',*PANEL_COMMANDS,*PANEL_AUTH_COMMANDS,*BATTLE_COMMANDS,*DISABLED_BATTLE_COMMANDS,*AI_COMMANDS,*AI_SESSION_COMMANDS)
+            report_command=normalize_command(text)
+            if report_command:
+                if group and not mentioned:return
+                text=' '.join(report_command)
+            commands=('群聊报告','帮助','菜单','help','绑定','确认绑定','解除绑定','我的账号','抽卡统计','抽卡记录','更新抽卡','游戏签到','社区签到','社区验证','识图','圣牌识图','面板','圣遗物','更新面板',*PANEL_COMMANDS,*PANEL_AUTH_COMMANDS,*BATTLE_COMMANDS,*DISABLED_BATTLE_COMMANDS,*AI_COMMANDS,*AI_SESSION_COMMANDS)
             attachments=value.get('attachments') or []
             if not isinstance(attachments,list) or len(attachments)>5:return
             elements=value.get('msg_elements') or []
@@ -656,7 +669,7 @@ class QQBot:
             ai_control=command in AI_SESSION_COMMANDS or command in AI_COMMANDS and (text.split(maxsplit=1)[-1] if text else '') in ('新对话','清空','清空对话','重置','会话','会话ID','停止','取消')
             image_ai=image_ai and not ai_control
             message={'scope':'group' if group else 'c2c','group':group,'member':member,'target':group or member,'id':identity,'content':text,'attachments':attachments,'received':now,'deadline':now+lifetime-15-max(age,0),
-                     'kind':'ocr' if command in ('识图','圣牌识图') else 'ai' if command in AI_COMMANDS and not ai_control else 'query','auto_image':automatic,'direct_ai':direct_ai,'bot_mentioned':mentioned,'image_ai':image_ai,
+                     'kind':'ocr' if command in ('识图','圣牌识图') else 'ai' if command=='群聊报告' or command in AI_COMMANDS and not ai_control else 'query','auto_image':automatic,'direct_ai':direct_ai,'bot_mentioned':mentioned,'image_ai':image_ai,
                      'quick':ai_control or command in ('帮助','菜单','help','确认绑定','解除绑定',*DISABLED_BATTLE_COMMANDS) or command=='绑定' and bool(group) or command not in commands}
             full=False
             # The stop command can run while this sender's normal lane is busy.
@@ -797,7 +810,7 @@ class QQBot:
     def _handle(self,m):
         automatic=m.get('auto_image',bool(m['group'] and m['attachments'] and not m['content'].strip()))
         text=m['content'];parts=text.split(maxsplit=1);command=parts[0] if parts else ('识图' if m['attachments'] else '帮助');argument=parts[1].strip() if len(parts)>1 else ''
-        is_ai=not automatic and (m.get('direct_ai') or m.get('image_ai') or command in (*AI_COMMANDS,*AI_SESSION_COMMANDS))
+        is_ai=not automatic and (m.get('direct_ai') or m.get('image_ai') or command in ('群聊报告',*AI_COMMANDS,*AI_SESSION_COMMANDS))
         policy=self.features.llm.time_limits() if is_ai else None
         cutoff=min(m.get('deadline',m['received']+240)-25,m['received']+210)
         cause='queue_timeout'
@@ -871,7 +884,31 @@ class QQBot:
                 self._panel_pair(m,key,'panel-auth');return
             self._panel_private(m,command,argument);return
         if not m['group']:
-            self.reply(m,'账号指令请回原来的群 @机器人发送。');return
+            self.reply(m,'群聊报告仅支持在已允许的群里 @机器人发送。' if command=='群聊报告' else '账号指令请回原来的群 @机器人发送。');return
+        if command=='群聊报告':
+            if not m.get('bot_mentioned'):return
+            if m['attachments']:raise BotError('群聊报告直接使用本群已采集消息，无需附图片。')
+            deadline=AGENT_DEADLINE.set(min(m.get('deadline',m['received']+285)-8,m['received']+policy['total']))
+            report_deadline=AGENT_DEADLINE.get();report_epoch=self.features.llm.epoch
+            def report_guard():
+                if not self.permitted(m):raise LLMError('机器人已停止或本群权限已改变，本次报告取消。',code='permission_changed',failure_category='permission_changed')
+                if self.features.llm.epoch!=report_epoch:raise LLMError('AI配置已改变，本次报告取消。',code='config_changed',failure_category='config_changed')
+                if time.monotonic()>report_deadline:raise LLMError('本次群聊报告总预算已用完。',code='budget_exceeded',failure_category='total_budget')
+            permission=RUN_AUTH_GUARD.set(report_guard)
+            try:
+                trace=CURRENT_REQUEST.get()
+                report=self.group_reports.generate(self.config['app_id'],m['group'],m['member'],argument,guard=report_guard)
+                if not report['pages']:self.reply(m,report['text']);return
+                if trace:trace.event('presentation_finished',stage='presentation')
+                with self.lock:
+                    sequence=m.get('_sequence',0)+1
+                    if sequence+len(report['pages'])>4:raise BotError('本条消息剩余回复次数不足，请重新 @机器人请求报告。')
+                    m['_sequence']=sequence+len(report['pages'])
+                report_guard()
+                self.send_traced(m,lambda:self.api.reply_images(m,report['text'],report['pages'],sequence))
+                self.log('已回复本群的聊天报告。')
+            finally:RUN_AUTH_GUARD.reset(permission);AGENT_DEADLINE.reset(deadline)
+            return
         if command in (*AI_COMMANDS,*AI_SESSION_COMMANDS):
             if command in AI_SESSION_COMMANDS:
                 if argument:raise BotError('请直接发送“AI 新对话”“AI 清空”或“AI 会话”。')
