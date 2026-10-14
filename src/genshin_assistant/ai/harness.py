@@ -19,6 +19,8 @@ class RunLimits:
     model_calls: int = 3
     tool_calls: int = 2
     timeout: float = 180
+    stage_timeouts: tuple = ()
+    tool_timeout: float = 25
     context_chars: int = 32000
     total_input_chars: int = 100000
     total_reported_tokens: int = 131072
@@ -94,6 +96,7 @@ class RunContext:
     search_error_code: str = ''
     trace: object = field(default=None,repr=False)
     stage_depths: dict = field(default_factory=dict,repr=False)
+    stage_deadlines: dict = field(default_factory=dict,repr=False)
     usage: object = field(default=None,repr=False)
     failures: list = field(default_factory=list)
     route: object = field(default=None)
@@ -104,9 +107,15 @@ class RunContext:
     def stage_span(self, stage):
         self.stage=stage
         outer=not self.stage_depths.get(stage,0)
+        seconds=dict(self.budget.limits.stage_timeouts).get(stage)
+        if seconds is not None:
+            self.stage_deadlines.setdefault(stage,min(self.budget.deadline,time.monotonic()+seconds))
         self.stage_depths[stage]=self.stage_depths.get(stage,0)+1
         if outer:self.event('stage_started')
-        try:yield
+        try:
+            self.check()
+            yield
+            self.check()
         except Exception as exc:
             self.record_error(exc)
             if outer:self.event('stage_failed')
@@ -137,8 +146,20 @@ class RunContext:
             raise RunCancelled('本次 AI 任务已取消，没有自动重复调用。')
     def check(self):
         self.check_cancelled()
-        self.budget.check()
+        self.check_time()
         if self.guard: self.guard()
+
+    def effective_deadline(self):
+        return min(self.budget.deadline,self.stage_deadlines.get(self.stage,float('inf')))
+
+    def check_time(self):
+        # The total deadline wins attribution when both limits have elapsed.
+        self.budget.check()
+        if time.monotonic()>=self.stage_deadlines.get(self.stage,float('inf')):
+            raise BudgetExceeded('本次处理阶段已超时，请缩小问题后重新提问。',failure_category='stage_timeout')
+
+    def tool_deadline(self,maximum=None):
+        return min(self.effective_deadline(),time.monotonic()+min(self.budget.limits.tool_timeout,maximum or float('inf')))
 
     def event(self, kind, tool=None, *, http_status=None):
         # Only fixed event categories and registered tool names; no input or output.

@@ -77,7 +77,7 @@ class HarnessAgent:
         self.bilibili=bilibili or BilibiliClient();self.account_targets=AccountTargets()
         self.pipeline_limits=RunLimits(model_calls=4,tool_calls=2,total_input_chars=180000,total_reported_tokens=196608)
     def invoke(self,name,messages,complete,*,web_enabled=True,secret='',guard=None,scope=None,pipeline=None,emit=None,
-               search_provider='tavily',search_api_key='',search_secrets=()):
+               search_provider='tavily',search_api_key='',search_secrets=(),time_limits=None):
         pipeline=pipeline or PipelineOptions()
         secrets=tuple(k for k in {secret,search_api_key,*search_secrets} if k)
         scope=scope or RUN_SCOPE.get() or RunScope('desktop',owner_key('anonymous-local'),uuid.uuid4().hex)
@@ -94,7 +94,7 @@ class HarnessAgent:
         def checked_complete(rows,tools):
             run.check()
             token=ACTIVE_RUN.set(run)
-            try:result=complete(rows,tools,run.budget.deadline)
+            try:result=complete(rows,tools,run.effective_deadline())
             finally:ACTIVE_RUN.reset(token)
             run.check()
             return result
@@ -103,7 +103,14 @@ class HarnessAgent:
                             target_question=target_question,secrets=secrets,
                             search_provider=search_provider,search_api_key=search_api_key)
         registry=build_registry(runtime,web_enabled=web_enabled)
-        run=self.manager.begin(scope,registry.tools,guard,self.pipeline_limits if pipeline.enabled else self.limits)
+        limits=self.pipeline_limits if pipeline.enabled else self.limits
+        if time_limits is not None:
+            from dataclasses import replace
+            from genshin_assistant.ai.time_limits import validated,STAGES
+            policy=validated(time_limits)
+            limits=replace(limits,timeout=policy['total'],tool_timeout=policy['tools'],
+                           stage_timeouts=tuple((s,policy[s]) for s in STAGES))
+        run=self.manager.begin(scope,registry.tools,guard,limits)
         if pipeline.enabled:
             run.stage_limits={'intent':1,'answer':1,'research':2,'organize':1,'format':1}
             run.stage_tool_limits={'research':2}
@@ -176,7 +183,7 @@ class HarnessAgent:
             with tracing_context(enabled=False):
                 if pipeline.enabled:
                     outcome=AgentPipeline(run,pipeline,name,messages,call,prompt,web_enabled,
-                                          read_sources=lambda rows:self.reader.enrich(rows,deadline=run.budget.deadline,guard=run.check,secret=secret,secrets=secrets),
+                                          read_sources=lambda rows:self.reader.enrich(rows,deadline=run.tool_deadline(7),guard=run.check,secret=secret,secrets=secrets),
                                           search_sources=direct_search,resolve_account=lambda text:self.account_targets.resolve(scope,text),
                                           fetch_account=direct_account,can_search=bool(search_api_key)).invoke()
                     text=outcome['text'];finish_reason=outcome.get('finish_reason','');sources=outcome['sources']

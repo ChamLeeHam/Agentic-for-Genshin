@@ -15,8 +15,9 @@
 | `connect_timeout` | 建立 AI 服务连接超时 | 连接超时，检查网络或地址 |
 | `connection_failed` | 网络、证书或连接故障 | 暂时无法连接 AI 服务 |
 | `read_timeout` | 等待回复数据超时，包括流读取超时 | 服务回复等待超时 |
-| `model_timeout` | 传输只报告笼统 Timeout，无法细分 | 等待模型回复超时 |
+| `model_timeout` | 模型接口整次接收时限到期，或传输只报告笼统 Timeout | 等待模型回复超时 |
 | `total_budget` | 整次任务截止时间已过 | 总等待时间已用完 |
+| `stage_timeout` | 意图、回答、检索、整理或排版的阶段截止时间已过 | 当前处理阶段超时 |
 | `call_budget` | 模型或工具调用次数上限 | 达到调用上限，缩小问题 |
 | `context_budget` / `token_budget` | 上下文或已报告用量预算不足 | 缩短问题或缩小任务 |
 | `output_limit` | 输出额度用完，尚未生成正文 | 管理员提高输出上限 |
