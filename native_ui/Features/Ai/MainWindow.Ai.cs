@@ -36,6 +36,7 @@ public sealed partial class MainWindow
         AiCapabilityModel.IsEnabled=AiToolsMode.IsEnabled=AiStructuredMode.IsEnabled=AiStreamingMode.IsEnabled=idle;
         AiCapabilityReadButton.IsEnabled=AiCapabilitySaveButton.IsEnabled=idle&&aiLoaded&&aiConfigured;
         foreach(var entry in TimeBudgetFields())entry.Box.IsEnabled=idle;
+        foreach(var entry in ConcurrencyFields())entry.Box.IsEnabled=idle;
     }
     async Task LoadAi()
     {
@@ -49,6 +50,8 @@ public sealed partial class MainWindow
         AiOutputTokens.Value=value.TryGetProperty("output_tokens",out var tokens)&&tokens.TryGetInt32(out int budget)?budget:8192;
         JsonElement limits=value.TryGetProperty("time_limits",out var savedLimits)?savedLimits:default;
         foreach(var entry in TimeBudgetFields())entry.Box.Value=limits.ValueKind==JsonValueKind.Object&&limits.TryGetProperty(entry.Key,out var seconds)&&seconds.TryGetInt32(out int count)?count:entry.Default;
+        JsonElement concurrency=value.TryGetProperty("concurrency_limits",out var savedConcurrency)?savedConcurrency:default;
+        foreach(var entry in ConcurrencyFields())entry.Box.Value=concurrency.ValueKind==JsonValueKind.Object&&concurrency.TryGetProperty(entry.Key,out var countValue)&&countValue.TryGetInt32(out int parallelCount)?parallelCount:entry.Default;
         RenderCapabilityConfiguration(value);
         AiWebEnabled.IsChecked=value.B("web_enabled");
         searchKeyProviders.Clear();
@@ -78,6 +81,19 @@ public sealed partial class MainWindow
     (string Key,NumberBox Box,int Default)[] TimeBudgetFields()=>new[]{
         ("total",AiTotalSeconds,180),("queue",AiQueueSeconds,210),("model",AiModelSeconds,120),("connect",AiConnectSeconds,10),("tools",AiToolsSeconds,25),
         ("intent",AiIntentSeconds,60),("answer",AiAnswerSeconds,120),("research",AiResearchSeconds,60),("organize",AiOrganizeSeconds,60),("format",AiFormatSeconds,30)};
+    (string Key,NumberBox Box,int Default,int Maximum)[] ConcurrencyFields()=>new[]{
+        ("provider",AiProviderParallel,2,6),("model",AiModelParallel,2,6),("queue",AiQueueCapacity,256,1024),("member",AiMemberCapacity,16,64)};
+    Dictionary<string,int> ConcurrencyValues()
+    {
+        var values=new Dictionary<string,int>();
+        foreach(var entry in ConcurrencyFields())
+        {
+            double count=entry.Box.Value;
+            if(!double.IsFinite(count)||count!=Math.Truncate(count)||count<1||count>entry.Maximum)throw new InvalidOperationException($"并发和队列配置请填写 1 到 {entry.Maximum} 之间的整数。");
+            values[entry.Key]=(int)count;
+        }
+        return values;
+    }
     Dictionary<string,int> TimeBudgetValues()
     {
         var values=new Dictionary<string,int>();
@@ -97,7 +113,7 @@ public sealed partial class MainWindow
         string capabilityProvider=aiCapabilityConfiguration.ValueKind==JsonValueKind.Object?aiCapabilityConfiguration.S("base_url"):"";
         RenderAi(await Rpc("ai_configure",new{api_key=AiKey.Password,base_url=AiBaseUrl.Text,model=AiModel.Text,output_tokens=(int)budget,web_enabled=AiWebEnabled.IsChecked==true,remember=AiRemember.IsChecked==true,group_enabled=AiGroupEnabled.IsChecked==true,
             multi_agent_enabled=AiMultiAgentEnabled.IsChecked==true,intent_model=AiIntentModel.Text,review_model=AiReviewModel.Text,format_model=AiFormatModel.Text,format_mode=AiFormatMode.SelectedIndex==1?"model":"program",review_mode=AiReviewMode.SelectedIndex==1?"all":"auto",stream_enabled=AiStreamEnabled.IsChecked==true,fast_mode=AiFastMode.IsChecked==true,
-            search_provider=SearchProvider,search_api_key=AiSearchKey.Password,search_clear_key=clearSearchKey,time_limits=TimeBudgetValues()},true));
+            search_provider=SearchProvider,search_api_key=AiSearchKey.Password,search_clear_key=clearSearchKey,time_limits=TimeBudgetValues(),concurrency_limits=ConcurrencyValues()},true));
         if(saveCapabilities&&aiCapabilityConfiguration.S("base_url")==capabilityProvider)await SaveCapabilityProfile(capabilityModel,capabilityModes);
         AiKey.Password=AiSearchKey.Password="";StatusText.Text="AI 配置已更新。";
     }
@@ -264,6 +280,8 @@ public sealed partial class MainWindow
         AiBaseUrl.Text="http://localhost:1234/v1";AiModel.Text="simulated-model";AiKey.Password="simulated-preview-key";AiOutputTokens.Value=16384;AiVisionMode.SelectedIndex=1;AiWebEnabled.IsChecked=false;AiRemember.IsChecked=true;AiGroupEnabled.IsChecked=false;
         AiMultiAgentEnabled.IsChecked=true;AiIntentModel.Text="simulated-intent";AiReviewModel.Text="simulated-review";AiFormatModel.Text="simulated-format";AiFormatMode.SelectedIndex=1;AiReviewMode.SelectedIndex=1;
         AiStreamEnabled.IsChecked=false;AiFastMode.IsChecked=false;
+        int[] concurrencyValues={3,1,24,3};int concurrencyIndex=0;
+        foreach(var entry in ConcurrencyFields())entry.Box.Value=concurrencyValues[concurrencyIndex++];
         int[] timeValues={90,7,15,4,12,10,40,30,20,8};int timeIndex=0;
         foreach(var entry in TimeBudgetFields())entry.Box.Value=timeValues[timeIndex++];
         await SaveAi();AiCapabilityModel.Text="simulated-model";AiVisionMode.SelectedIndex=1;AiToolsMode.SelectedIndex=1;AiStructuredMode.SelectedIndex=2;AiStreamingMode.SelectedIndex=2;await SaveCapabilityProfile();
@@ -271,9 +289,12 @@ public sealed partial class MainWindow
         var value=await Rpc("ai_config");bool masked=!value.TryGetProperty("api_key",out _),groupOff=!value.B("group_enabled"),budgetSaved=value.GetProperty("output_tokens").GetInt32()==16384,visionSaved=value.S("vision_mode")=="enabled"&&value.S("vision_state")=="supported",webSaved=!value.B("web_enabled")&&value.B("agent_enabled");
         bool pipelineSaved=value.B("multi_agent_enabled")&&value.S("intent_model")=="simulated-intent"&&value.S("review_model")=="simulated-review"&&value.S("format_model")=="simulated-format"&&value.S("format_mode")=="model"&&value.S("review_mode")=="all";
         bool responseModeSaved=!value.B("stream_enabled")&&!value.B("fast_mode");
+        bool concurrencySaved=ConcurrencyFields().Select((entry,index)=>value.GetProperty("concurrency_limits").GetProperty(entry.Key).GetInt32()==concurrencyValues[index]).All(result=>result);
+        foreach(var entry in ConcurrencyFields())entry.Box.Value=entry.Default;
         bool timeLimitsSaved=TimeBudgetFields().Select((entry,index)=>value.GetProperty("time_limits").GetProperty(entry.Key).GetInt32()==timeValues[index]).All(result=>result);
         foreach(var entry in TimeBudgetFields())entry.Box.Value=entry.Default;
         RenderAi(await Rpc("ai_config"));
+        bool concurrencyReloaded=ConcurrencyFields().Select((entry,index)=>entry.Box.Value==concurrencyValues[index]).All(result=>result);
         bool timeLimitsReloaded=TimeBudgetFields().Select((entry,index)=>entry.Box.Value==timeValues[index]).All(result=>result);
         bool capabilitiesSaved=value.GetProperty("capabilities").GetProperty("tools").S("state")=="supported"&&value.GetProperty("capabilities").GetProperty("structured_output").S("state")=="unsupported"&&value.GetProperty("capabilities").GetProperty("streaming").S("state")=="unsupported";
         AiCapabilityModel.Text="simulated-intent";AiVisionMode.SelectedIndex=2;AiToolsMode.SelectedIndex=2;AiStructuredMode.SelectedIndex=1;AiStreamingMode.SelectedIndex=1;await SaveCapabilityProfile();
@@ -297,7 +318,11 @@ public sealed partial class MainWindow
         if(!capabilityTargetVisible||!capabilityProviderIsolated||!capabilityProviderRestored)throw new InvalidOperationException("Capability target/provider isolation probe failed.");
         await Task.Delay(700);Root.UpdateLayout();await Capture(path+".capabilities.png");
         AiTabs.SelectedIndex=6;await Task.Delay(700);Root.UpdateLayout();await Capture(path+".budgets.png");
+        AiTabs.SelectedIndex=7;await Task.Delay(700);Root.UpdateLayout();await Capture(path+".concurrency.png");
+        AiConcurrencyScroll.ChangeView(null,AiConcurrencyScroll.ScrollableHeight,null);await Task.Delay(700);Root.UpdateLayout();await Capture(path+".concurrency-queue.png");
         AiTabs.SelectedIndex=0;RenderAi(await Rpc("ai_forget",mutation:true));
+        bool concurrencyReset=ConcurrencyFields().All(entry=>entry.Box.Value==entry.Default);
+        if(!concurrencySaved||!concurrencyReloaded||!concurrencyReset)throw new InvalidOperationException("Concurrency configuration probe failed.");
         bool timeLimitsReset=TimeBudgetFields().All(entry=>entry.Box.Value==entry.Default);
         if(!timeLimitsSaved||!timeLimitsReloaded||!timeLimitsReset)throw new InvalidOperationException("Time budget configuration probe failed.");
         bool pipelineReset=AiMultiAgentEnabled.IsChecked==false&&AiIntentModel.Text==""&&AiReviewModel.Text==""&&AiFormatModel.Text==""&&AiFormatMode.SelectedIndex==0&&AiReviewMode.SelectedIndex==0;
@@ -305,6 +330,6 @@ public sealed partial class MainWindow
         if(!pipelineSaved||!pipelineReset||!responseModeSaved||!responseModeReset)throw new InvalidOperationException("Multi-agent configuration probe failed.");
         if(!(configured&&keyCleared&&canTest&&canSend&&masked&&groupOff&&!aiConfigured&&draftPreserved&&selectable&&editable&&budgetSaved&&AiOutputTokens.Value==8192&&visionSaved&&AiVisionMode.SelectedIndex==0&&webSaved&&AiWebEnabled.IsChecked==true&&capabilitiesSaved&&separateModel&&capabilitiesReloaded))throw new InvalidOperationException("AI UI probe failed.");
         AiTabs.SelectedIndex=3;await Task.Delay(700);Root.UpdateLayout();await Capture(path+".png");
-        File.WriteAllText(path,JsonSerializer.Serialize(new{busy_navigation_loaded=true,configuration_save_verified=configured,key_input_cleared=keyCleared,test_enabled=canTest,send_enabled=canSend,key_not_returned=masked,group_ai_default_off=groupOff,configuration_clear_verified=!aiConfigured,model_draft_preserved=draftPreserved,model_selection_verified=selectable,manual_model_entry_verified=editable,output_budget_save_verified=budgetSaved,output_budget_reset_verified=AiOutputTokens.Value==8192,vision_save_verified=visionSaved,vision_reset_verified=AiVisionMode.SelectedIndex==0,agent_web_save_verified=webSaved,agent_web_reset_verified=AiWebEnabled.IsChecked==true,multi_agent_save_verified=pipelineSaved,multi_agent_reset_verified=pipelineReset,response_mode_save_verified=responseModeSaved,response_mode_reset_verified=responseModeReset,model_capabilities_save_verified=capabilitiesSaved,model_capabilities_isolation_verified=separateModel,model_capabilities_reload_verified=capabilitiesReloaded,capability_target_visible_verified=capabilityTargetVisible,capability_provider_isolation_verified=capabilityProviderIsolated,capability_provider_restore_verified=capabilityProviderRestored,local_program_layout_save_verified=programLayoutSaved,local_reading_preview_verified=readingPreviewVerified,search_provider_save_verified=searchSaved,search_provider_switch_retains_key=searchRetained,search_clear_current_preserves_other=searchCleared,time_budget_save_verified=timeLimitsSaved,time_budget_reload_verified=timeLimitsReloaded,time_budget_reset_verified=timeLimitsReset,real_ai_calls_sent=false,real_search_calls_sent=false}));
+        File.WriteAllText(path,JsonSerializer.Serialize(new{busy_navigation_loaded=true,configuration_save_verified=configured,key_input_cleared=keyCleared,test_enabled=canTest,send_enabled=canSend,key_not_returned=masked,group_ai_default_off=groupOff,configuration_clear_verified=!aiConfigured,model_draft_preserved=draftPreserved,model_selection_verified=selectable,manual_model_entry_verified=editable,output_budget_save_verified=budgetSaved,output_budget_reset_verified=AiOutputTokens.Value==8192,vision_save_verified=visionSaved,vision_reset_verified=AiVisionMode.SelectedIndex==0,agent_web_save_verified=webSaved,agent_web_reset_verified=AiWebEnabled.IsChecked==true,multi_agent_save_verified=pipelineSaved,multi_agent_reset_verified=pipelineReset,response_mode_save_verified=responseModeSaved,response_mode_reset_verified=responseModeReset,model_capabilities_save_verified=capabilitiesSaved,model_capabilities_isolation_verified=separateModel,model_capabilities_reload_verified=capabilitiesReloaded,capability_target_visible_verified=capabilityTargetVisible,capability_provider_isolation_verified=capabilityProviderIsolated,capability_provider_restore_verified=capabilityProviderRestored,local_program_layout_save_verified=programLayoutSaved,local_reading_preview_verified=readingPreviewVerified,search_provider_save_verified=searchSaved,search_provider_switch_retains_key=searchRetained,search_clear_current_preserves_other=searchCleared,time_budget_save_verified=timeLimitsSaved,time_budget_reload_verified=timeLimitsReloaded,time_budget_reset_verified=timeLimitsReset,concurrency_save_verified=concurrencySaved,concurrency_reload_verified=concurrencyReloaded,concurrency_reset_verified=concurrencyReset,real_ai_calls_sent=false,real_search_calls_sent=false}));
     }
 }
