@@ -1,9 +1,11 @@
 """Character identity candidates from sourced corpus quotes; no built-in descriptions."""
 import hashlib,json,re
+from functools import lru_cache
 from genshin_assistant.common.paths import ASSETS
 from genshin_assistant.ai.rag.store import space_name
 
 
+@lru_cache(maxsize=1)
 def catalog():
     aliases=json.loads((ASSETS/'search-character-aliases.json').read_text(encoding='utf-8'))['aliases']
     names={name:name for name in aliases}
@@ -11,9 +13,9 @@ def catalog():
     return names
 
 
-def explicit_names(question):
+def explicit_names(question, names=None):
     found=set()
-    for alias,name in sorted(catalog().items(),key=lambda item:len(item[0]),reverse=True):
+    for alias,name in sorted((catalog() if names is None else names).items(),key=lambda item:len(item[0]),reverse=True):
         if len(alias)==1:match=re.search(r'(?:^|[\s，、])'+re.escape(alias)+r'(?:$|[的怎么如何配队，、\s])',question)
         elif re.search(r'[A-Za-z]',alias):match=re.search(r'(?<![A-Za-z])'+re.escape(alias)+r'(?![A-Za-z])',question,re.I)
         else:match=alias in question
@@ -38,7 +40,24 @@ class CharacterResolver:
         named=explicit_names(question)
         if len(named)==1:return {'status':'resolved','topic':named[0],'query':rewritten(question,named[0]),'method':'name'}
         if len(named)>1:return {'status':'multiple','topics':named}
-        if not descriptive(question):return {'status':'none'}
+        learned=store.known_topics(configuration)
+        named=explicit_names(question,learned) if isinstance(learned,dict) else []
+        if len(named)==1:return {'status':'resolved','topic':named[0],'query':rewritten(question,named[0]),'method':'name'}
+        if len(named)>1:return {'status':'multiple','topics':named}
+        if not descriptive(question):
+            # An unrecognised proper-name build request must not retrieve a
+            # different role merely because both documents say "guide".
+            unknown=re.search(r'^([\u4e00-\u9fff]{2,12})(?:攻略|怎么玩|怎么培养)',question.strip())
+            english=re.search(r'^(?:genshin(?: impact)?\s+)?([a-z][a-z -]{1,35}?)\s+(?:build|guide)\b',question,re.I)
+            generic=r'原神|角色|圣遗物|武器|配队|天赋|养成|游戏|genshin|character|artifact|weapon|team|beginner|healer|shield'
+            hint=(unknown or english)
+            if hint and not re.search(generic,hint[1],re.I):
+                name=hint[1].strip()
+                resolved=store.resolve_name_hint(configuration,name)
+                if isinstance(resolved,str):return {'status':'resolved','topic':resolved,'query':rewritten(question,resolved),'method':'name'}
+                query=('Genshin Impact '+name+' build guide') if english else rewritten(question,name)
+                return {'status':'unknown_named','name_hint':name,'query':query}
+            return {'status':'none'}
         profiles=store.learned_profiles(configuration)
         if not profiles:return {'status':'missing'}
         signature=hashlib.sha256(json.dumps(profiles,sort_keys=True,ensure_ascii=False).encode()).hexdigest()

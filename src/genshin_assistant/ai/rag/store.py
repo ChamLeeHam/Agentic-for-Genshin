@@ -1,7 +1,15 @@
 """Embedded Chroma persistence and bounded daemon lazy writer. Public documents only."""
 from dataclasses import dataclass
 from pathlib import Path
-import hashlib,json,queue,threading,time
+import hashlib,json,queue,threading,time,re
+from urllib.parse import unquote,urlsplit
+
+
+def source_name_aliases(url):
+    """Only named character resource paths, never arbitrary blog keywords."""
+    path=unquote(urlsplit(url).path)
+    found=re.search(r'/(?:character|characters)/([a-z][a-z0-9-]{1,60})/?$',path,re.I)
+    return [found[1].replace('-',' ')] if found else []
 
 
 @dataclass(frozen=True)
@@ -13,6 +21,7 @@ class GuideChunk:
     topic: str
     section: str
     identity_quote: str = ""
+    aliases: str = "[]"
 
 
 def space_name(configuration):
@@ -49,19 +58,36 @@ class ChromaGuides:
             return self.client.get_or_create_collection(name=space_name(configuration), embedding_function=None,
                                                        configuration={'hnsw':{'space':'cosine'}})
 
-    def query(self, configuration, vector, *, topic=None):
+    def _topic_filter(self, configuration, topic):
+        names=self.known_topics(configuration)
+        canonical=names.get(topic,topic)
+        return {'topic':{'$in':list({canonical,topic,*[n for n,c in names.items() if c==canonical]})}}
+
+    def query(self, configuration, vector, *, topic=None, sections=()):
         with self.lock:
             collection = self.collection(configuration)
-            if not collection.count(): return []
+            count=collection.count()
+            if not count: return []
             cutoff = int(time.time()) - configuration['max_age_days'] * 86400
-            rows = collection.query(query_embeddings=[vector], n_results=configuration['top_k'],
-                                    where=({'$and':[{'fetched_at':{'$gte':cutoff}},{'topic':topic}]} if topic else {'fetched_at':{'$gte':cutoff}}), include=['documents','metadatas','distances'])
-        hits = []
+            rows = collection.query(query_embeddings=[vector], n_results=min(count,configuration['top_k']*8),
+                                    where=({'$and':[{'fetched_at':{'$gte':cutoff}},self._topic_filter(configuration,topic)]} if topic else {'fetched_at':{'$gte':cutoff}}), include=['documents','metadatas','distances'])
+        hits = [];seen=set()
         for text, metadata, distance in zip(rows['documents'][0], rows['metadatas'][0], rows['distances'][0]):
             score = 1 - distance
-            if score >= configuration['threshold']:
+            if score >= configuration['threshold'] and text not in seen:
+                seen.add(text)
                 hits.append({'text':text, 'score':score, **metadata})
-        return hits
+        selected=[]
+        for section in sections:
+            match=next((h for h in hits if h.get('section')==section and h not in selected),None)
+            if match:selected.append(match)
+        return (selected+[h for h in hits if h not in selected])[:configuration['top_k']]
+
+    def has_guides(self, configuration, topic=None):
+        with self.lock:
+            where={'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}}
+            if topic:where={'$and':[where,self._topic_filter(configuration,topic)]}
+            return bool(self.collection(configuration).get(where=where,limit=1,include=[])['ids'])
 
     def learned_profiles(self, configuration):
         by_name={};offset=0
@@ -80,6 +106,42 @@ class ChromaGuides:
                 offset+=256
         return sorted(by_name.values(),key=lambda p:p['fetched_at'],reverse=True)[:256]
 
+    def _topic_rows(self, configuration):
+        result=[];offset=0
+        with self.lock:
+            collection=self.collection(configuration)
+            where={'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}}
+            while True:
+                rows=collection.get(where=where,limit=256,offset=offset,include=['metadatas'])
+                result.extend(rows['metadatas'])
+                if len(rows['ids'])<256:break
+                offset+=256
+        return result
+
+    def known_topics(self, configuration):
+        parents={};spellings={};topics=set()
+        def root(value):
+            value=value.casefold();parents.setdefault(value,value)
+            while parents[value]!=value:value=parents[value]
+            return value
+        for row in self._topic_rows(configuration):
+            topic=row['topic'];topics.add(topic);spellings[topic]=topic.casefold()
+            try:aliases=json.loads(row.get('aliases','[]'))
+            except (TypeError,ValueError):aliases=[]
+            for alias in [*aliases,*source_name_aliases(row['url'])]:
+                if isinstance(alias,str) and alias.strip():
+                    spellings[alias]=alias.casefold();parents[root(alias)]=root(topic)
+        preferred={}
+        for topic in sorted(topics,key=lambda n:(not bool(re.search(r'[\u4e00-\u9fff]',n)),n)):
+            preferred.setdefault(root(topic),topic)
+        return {name:preferred[root(key)] for name,key in spellings.items()}
+
+    def resolve_name_hint(self, configuration, hint):
+        names=self.known_topics(configuration)
+        candidates={names.get(row['topic'],row['topic']) for row in self._topic_rows(configuration)
+                    if hint.casefold() in row['title'].casefold()}
+        return next(iter(candidates)) if len(candidates)==1 else None
+
     def upsert(self, configuration, chunks, vectors):
         if len(chunks) != len(vectors): raise ValueError('Chunk/vector count differs')
         # One ID per public source/topic/section/chunk index: refresh replaces old
@@ -88,7 +150,7 @@ class ChromaGuides:
         for c in chunks:
             group=(c.url,c.topic,c.section); index=groups.get(group,0); groups[group]=index+1
             ids.append(hashlib.sha256(json.dumps([*group,index],ensure_ascii=False).encode()).hexdigest())
-        metadata = [{'title':c.title,'url':c.url,'fetched_at':c.fetched_at,'topic':c.topic,'section':c.section,'identity_quote':c.identity_quote} for c in chunks]
+        metadata = [{'title':c.title,'url':c.url,'fetched_at':c.fetched_at,'topic':c.topic,'section':c.section,'identity_quote':c.identity_quote,'aliases':c.aliases} for c in chunks]
         with self.lock:
             collection=self.collection(configuration)
             collection.upsert(ids=ids, documents=[c.text for c in chunks], embeddings=vectors, metadatas=metadata)
@@ -105,13 +167,26 @@ class LazyWriter:
         self.store = store; self.jobs = queue.Queue(maxsize=8); self.lock = threading.RLock()
         self.thread = None; self.pending = set(); self.closed = False
         self.saved = self.failed = 0; self.last_status = 'idle'
+        self.model_calls = self.tokens = 0; self.usage_complete = True
+
+    def record_usage(self, usage):
+        with self.lock:
+            self.model_calls += usage['model_calls']
+            self.tokens += usage.get('known_tokens',{}).get('total_tokens') or 0
+            self.usage_complete = self.usage_complete and usage['usage_complete']
+
+    def submit_lazy(self, configuration, identity, prepare, embeddings, guard=lambda:None):
+        return self._enqueue(configuration,identity,None,embeddings,guard,prepare)
 
     def submit(self, configuration, chunks, embeddings, guard=lambda:None):
-        fingerprint = hashlib.sha256(json.dumps([space_name(configuration),[c.__dict__ for c in chunks]],sort_keys=True).encode()).hexdigest()
+        return self._enqueue(configuration,[c.__dict__ for c in chunks],tuple(chunks),embeddings,guard,None)
+
+    def _enqueue(self, configuration, identity, chunks, embeddings, guard, prepare):
+        fingerprint = hashlib.sha256(json.dumps([space_name(configuration),identity],sort_keys=True).encode()).hexdigest()
         with self.lock:
             if self.closed: return 'closed'
             if fingerprint in self.pending: return 'pending'
-            try: self.jobs.put_nowait((fingerprint,dict(configuration),tuple(chunks),embeddings,guard))
+            try: self.jobs.put_nowait((fingerprint,dict(configuration),chunks,embeddings,guard,prepare))
             except queue.Full: self.last_status = 'queue_full'; return 'queue_full'
             self.pending.add(fingerprint); self.last_status = 'queued'
             if self.thread is None or not self.thread.is_alive():
@@ -125,14 +200,20 @@ class LazyWriter:
                 with self.lock:
                     if self.closed: return
                 continue
-            fingerprint, configuration, chunks, embeddings, guard = job
+            fingerprint, configuration, chunks, embeddings, original_guard, prepare = job
+            def guard():
+                with self.lock:
+                    if self.closed:raise RuntimeError('Lazy writer is closed')
+                original_guard()
             try:
                 guard()
+                if prepare:chunks=prepare(guard)
+                if not chunks:raise ValueError('No reusable guides')
                 vectors=[]
+                deadline=time.monotonic()+(180 if configuration.get('provider')=='local' else 90)
                 if configuration.get('provider')=='local':
                     from dataclasses import replace
                     chunks=tuple(replace(c,text=part) for c in chunks for part in embeddings.split(c.text))
-                deadline=time.monotonic()+(180 if configuration.get('provider')=='local' else 90)
                 for start in range(0,len(chunks),32):
                     vectors.extend(embeddings.embed([c.text for c in chunks[start:start+32]],deadline=deadline,guard=guard))
                 guard(); self.store.upsert(configuration,chunks,vectors)
@@ -145,7 +226,8 @@ class LazyWriter:
                 self.jobs.task_done()
 
     def snapshot(self):
-        with self.lock: return {'pending':len(self.pending),'saved_chunks':self.saved,'failed_updates':self.failed,'status':self.last_status}
+        with self.lock: return {'pending':len(self.pending),'saved_chunks':self.saved,'failed_updates':self.failed,'status':self.last_status,
+                               'model_calls':self.model_calls,'known_tokens':self.tokens,'usage_complete':self.usage_complete}
 
     def close(self, timeout=2):
         with self.lock: self.closed = True; thread = self.thread

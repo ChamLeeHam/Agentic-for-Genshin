@@ -302,6 +302,12 @@ class LLMClient:
                 result=self._chat(messages,group,expected_epoch,web,session_id,pipeline,emit,_model)
             if result.get('commit_allowed') is False:trace.status='fallback'
             trace.event('answer_ready',stage='answer')
+            after_answer=result.pop('_after_answer',None)
+            if after_answer:
+                # Queue only after the answer and its foreground usage are final.
+                # A queue/storage error must never discard a successful answer.
+                try:result['rag']['update']=after_answer()
+                except Exception:result['rag']['update']='failed'
             return {**result,'request_id':trace.request_id}
         except Exception as exc:
             trace.fail(getattr(exc,'code','backend_error'));raise
@@ -361,6 +367,27 @@ class LLMClient:
             if stage in ('intent','format'):settings={**settings,'output_tokens':min(c['output_tokens'],2048)}
             images=any(isinstance(row.get('content'),list) and any(p.get('type')=='image_url' for p in row['content']) for row in rows)
             return self._agent_completion(rows,tools,deadline,settings,int(images),guard)
+        def rag_clean(payload,prompt,check):
+            from dataclasses import replace
+            from langchain_core.messages import AIMessage
+            from genshin_assistant.ai.harness import RunLimits
+            # Runs on the bounded lazy-writer thread. Public sources only;
+            # fresh budget, same provider/model snapshot, no request context.
+            limits=replace(RunLimits(),model_calls=1,tool_calls=0,timeout=min(90,c['time_limits']['model']))
+            background=self.agent.manager.begin(scope,(),check,limits);background.rag=True
+            token=ACTIVE_RUN.set(background);error=None
+            try:
+                with background.stage_span('organize'):
+                    rows=[{'role':'system','content':prompt},{'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
+                    background.budget.model_call(sum(len(r['content']) for r in rows))
+                    choice=self._agent_completion(rows,[],background.effective_deadline(),c,0,check)
+                    message=choice['message']
+                    if message.get('tool_calls') or not isinstance(message.get('content'),str):raise ValueError('Invalid guide response')
+                    return AIMessage(content=message['content'],response_metadata={'finish_reason':choice.get('finish_reason')})
+            except Exception as exc:error=exc;raise
+            finally:
+                self.knowledge.writer.record_usage(background.usage.snapshot())
+                ACTIVE_RUN.reset(token);self.agent.manager.finish(background,error)
         try:
             if session_id is not None and (not isinstance(session_id,str) or not re.fullmatch(r'[0-9a-f]{32}',session_id)):
                 raise LLMError('会话标识无效，请开始新对话。')
@@ -369,7 +396,7 @@ class LLMClient:
             result=self.agent.invoke(c['model'],clean,complete,web_enabled=c['web_enabled'] if web is None else web,
                                      secret=c['api_key'],guard=guard,scope=scope,emit=emit,
                                      time_limits=c['time_limits'],
-                                     knowledge=self.knowledge if model_override is None else None,rag_configuration=c['rag'],rag_write_guard=write_guard,
+                                     knowledge=self.knowledge if model_override is None else None,rag_configuration=c['rag'],rag_write_guard=write_guard,rag_clean=rag_clean,
                                      search_provider=c['search_provider'],search_api_key=c['search_keys'].get(c['search_provider'],''),search_secrets=tuple([*c['search_keys'].values(),c['rag']['api_key']]),
                                      pipeline=PipelineOptions(enabled=c['multi_agent_enabled'] if pipeline is None else pipeline,
                                          intent_model=c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],format_mode=c['format_mode'],review_mode=c['review_mode']))
@@ -385,6 +412,7 @@ class LLMClient:
                     'harness':True,'run_id':result['run_id'],'reported_tokens':result['reported_tokens'],
                     'usage_complete':result['usage_complete'],'usage':result['usage'],'context_compacted':result['context_compacted'],
                     **({'rag':result['rag']} if 'rag' in result else {}),
+                    **({'_after_answer':result['_after_answer']} if '_after_answer' in result else {}),
                     **{key:result[key] for key in ('pipeline','intent','review_status','format_status','stage_calls','commit_allowed','route')}}
         except AgentError as exc:raise LLMError(str(exc),code=exc.code,failure_category=category(exc)) from None
         except LLMError:raise
@@ -399,8 +427,11 @@ class LLMClient:
             active=ACTIVE_RUN.get()
             if active:active.check()
         try:
-            with self.model_slots.hold((c['base_url'],c['model']),c['concurrency_limits']['model'],wait_deadline,check):
-                return self._model_completion(messages,tools,deadline,c,image_count,guard)
+            # Lazy cleaning has no foreground conversation slot, but its actual
+            # HTTP call must still share provider and per-model capacity.
+            with self.model_slots.hold(('provider',c['base_url'],''),c['concurrency_limits']['provider'],wait_deadline,check):
+                with self.model_slots.hold((c['base_url'],c['model']),c['concurrency_limits']['model'],wait_deadline,check):
+                    return self._model_completion(messages,tools,deadline,c,image_count,guard)
         except CapacityTimeout:
             check()
             raise LLMError('等待模型并发名额超时，本次没有发送模型接口请求，请稍后再试。',code='queue_timeout',failure_category='queue_timeout') from None
@@ -419,7 +450,7 @@ class LLMClient:
         if stream:payload['stream_options']={'include_usage':True}
         name=c['model'].rsplit('/',1)[-1].lower()
         if c['fast_mode']:
-            if re.fullmatch(r'deepseek-v4-(?:flash|pro)(?:-\d{4})?',name):payload['thinking']={'type':'disabled'}
+            if re.fullmatch(r'deepseek-(?:v4-(?:flash|pro)|flash)(?:-\d{4})?',name):payload['thinking']={'type':'disabled'}
             elif re.fullmatch(r'glm-5\.3(?:-flash)?',name):payload['reasoning_effort']='low'
         if tools:payload.update(tools=tools,tool_choice='auto')
         active=ACTIVE_RUN.get()
@@ -465,7 +496,7 @@ class LLMClient:
                             first_byte=True
                             if active:active.event('response_started')
                         try:reader.feed(chunk)
-                        except StreamError:raise failure('AI 数据流未完成或格式无效，请核对接口。','invalid_response') from None
+                        except StreamError as exc:raise failure(str(exc),'invalid_response') from None
                         if reader.mode and not mode_recorded:
                             mode_recorded=True
                             if active:active.event('sse_response' if reader.mode=='sse' else 'json_response')

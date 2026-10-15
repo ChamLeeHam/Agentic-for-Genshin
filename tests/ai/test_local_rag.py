@@ -25,6 +25,19 @@ TEXT='丝柯克是原神中的冰元素角色。养成玩法示例：根据队�
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_oversized_embedding_is_rejected_before_loading_model(self):
+        embedding=LocalEmbeddings()
+        with patch.object(embedding,'_load') as load:
+            with self.assertRaises(EmbeddingError):embedding.embed(['x'*1000000],deadline=time.monotonic()+30)
+            with self.assertRaises(EmbeddingError):embedding.split('x'*2000001)
+            load.assert_not_called()
+    def test_unknown_english_name_is_preserved_after_game_prefix(self):
+        store=Mock();store.known_topics.return_value={}
+        embedding=Mock()
+        result=CharacterResolver().resolve('Genshin Impact FictionalNew build guide',LOCAL,embedding,store,deadline=time.monotonic()+30,guard=lambda:None)
+        self.assertEqual(result['status'],'unknown_named')
+        self.assertEqual(result['name_hint'],'FictionalNew')
+        self.assertIn('FictionalNew',result['query']);embedding.embed.assert_not_called()
     def test_local_needs_no_api_and_legacy_api_is_preserved(self):
         with tempfile.TemporaryDirectory() as folder:
             client=LLMClient(folder)
@@ -53,6 +66,11 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(chunks[0].topic,'丝柯克');self.assertIn('冰元素',chunks[0].identity_quote)
         guide['guides'][0]['identity_quote']='不存在的外观描述'
         with self.assertRaises(ValueError):clean_guides(AIMessage(content=json.dumps(guide)),sources,())
+    def test_aliases_must_be_in_actual_source(self):
+        sources=[{'id':'S1','url':URL,'title':'角色甲 (FictionalOne)','content':TEXT}]
+        guide={'guides':[{'topic':'角色甲','section':'操作','text':TEXT,'source_ids':['S1'],'aliases':['FictionalOne','InventedAlias']}]}
+        chunks=clean_guides(AIMessage(content=json.dumps(guide)),sources,())
+        self.assertEqual(json.loads(chunks[0].aliases),['FictionalOne'])
     def test_local_chunking_preserves_all_text_without_truncation(self):
         text=TEXT*8
         guide={'guides':[{'topic':'丝柯克','section':'操作','text':text,'source_ids':['S1']}]}
@@ -123,6 +141,12 @@ class OfflineModelTests(unittest.TestCase):
     def test_no_builtin_description_mapping(self):
         self.assertEqual(self.resolve('穿有特殊图案衣服的角色怎么用')['status'],'missing')
         self.assertEqual(self.store.collection(LOCAL).count(),0)
+    def test_new_corpus_names_and_foreign_aliases_are_shared(self):
+        chunk=GuideChunk(TEXT,'合成角色攻略',URL,int(time.time()),'合成角色甲','操作',aliases='["FictionalOne"]')
+        self.store.upsert(LOCAL,[chunk],self.embedding.embed([TEXT],deadline=time.monotonic()+30))
+        self.assertEqual(self.resolve('FictionalOne guide')['topic'],'合成角色甲')
+        self.assertEqual(self.resolve('合成角色甲攻略')['topic'],'合成角色甲')
+        self.assertEqual(self.resolve('幻想乙攻略')['status'],'unknown_named')
     def test_cross_language_queries_rank_english_gameplay_passages(self):
         documents=['A healer restores the health of injured teammates. Increase healing bonus to improve healing.',
                    'A shield protects the active character against incoming damage. Increase defense for a stronger shield.',

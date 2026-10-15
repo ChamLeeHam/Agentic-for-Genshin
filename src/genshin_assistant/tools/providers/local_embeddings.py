@@ -8,6 +8,9 @@ MODEL_ID='multilingual-e5-base-fp16'
 MODEL_REPOSITORY='Xenova/multilingual-e5-base'
 REVISION='1ec9243030a27d1a115d5c340572074c125b58b2'
 DIMENSIONS=768
+MAX_INPUT_CHARS=8192
+MAX_BATCH_CHARS=131072
+MAX_DOCUMENT_CHARS=2000000
 QUERY_PREFIX='query: '
 PASSAGE_PREFIX='passage: '
 VECTOR_VERSION=REVISION+':fp16:masked-mean:l2:e5-prefix-v1'
@@ -63,6 +66,9 @@ class LocalEmbeddings:
         with self._cache_lock:
             cached=self._cache.get(identity)
             if cached:self.runtime=cached['runtime'];return cached
+            # Device/path changes must not retain an unbounded number of the
+            # 556 MB sessions. In-flight users keep their own session reference.
+            while len(self._cache)>=2:self._cache.pop(next(iter(self._cache)))
             if not all(file_valid(path/name,spec) for name,spec in FILES.items()):
                 raise EmbeddingError('本地 Embedding 文件校验失败，请重新安装。')
             import onnxruntime as ort
@@ -108,14 +114,18 @@ class LocalEmbeddings:
 
     def split(self,text,*,max_tokens=480):
         """Split on tokenizer offsets so no language silently loses long content."""
+        if not isinstance(text,str) or not text.strip() or len(text)>MAX_DOCUMENT_CHARS:raise EmbeddingError('待分块文本为空或超过 200 万字符。')
+        if type(max_tokens) is not int or not 1<=max_tokens<=480:raise EmbeddingError('分块长度无效。')
         _,tokenizer,_=self._components()
-        encoded=tokenizer.encode(text,add_special_tokens=False)
-        if len(encoded.ids)<=max_tokens:return [text]
-        parts=[];start=0
-        for index in range(max_tokens,len(encoded.ids),max_tokens):
-            end=encoded.offsets[index][0]
-            if end>start:parts.append(text[start:end]);start=end
-        if start<len(text):parts.append(text[start:])
+        parts=[]
+        # Tokenize bounded windows, never the entire potentially huge page.
+        for window_start in range(0,len(text),4096):
+            window=text[window_start:window_start+4096]
+            encoded=tokenizer.encode(window,add_special_tokens=False);start=0
+            for index in range(max_tokens,len(encoded.ids),max_tokens):
+                end=encoded.offsets[index][0]
+                if end>start:parts.append(window[start:end]);start=end
+            if start<len(window):parts.append(window[start:])
         return parts
 
     def _components(self):
@@ -123,6 +133,8 @@ class LocalEmbeddings:
 
     def embed(self,texts,*,deadline,guard=lambda:None,query=False):
         if not texts or len(texts)>128 or any(not isinstance(t,str) or not t.strip() for t in texts):raise EmbeddingError('本地 Embedding 文本无效。')
+        if any(len(t)>MAX_INPUT_CHARS for t in texts) or sum(map(len,texts))>MAX_BATCH_CHARS:
+            raise EmbeddingError('Embedding 输入过长，请先分块并分批处理。')
         import numpy as np
         guard()
         if time.monotonic()>=deadline:raise EmbeddingError('本地 Embedding 已超时。')
