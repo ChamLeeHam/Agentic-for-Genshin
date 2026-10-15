@@ -222,6 +222,9 @@ class LLMClient:
             try: result['chunks']=self.knowledge.store.collection(configuration).count()
             except Exception: result['storage_error']='本机知识库暂不可用，请检查依赖和数据目录。'
         return result
+    def rag_clear(self):
+        deleted=self.knowledge.clear()
+        return {**self.rag_status(),**deleted}
     def close(self):
         self.knowledge.writer.close()
         self.knowledge.store.close()
@@ -395,7 +398,7 @@ class LLMClient:
                     **{key:result[key] for key in ('pipeline','intent','review_status','format_status','stage_calls','commit_allowed','route')}}
         except AgentError as exc:raise LLMError(str(exc),code=exc.code,failure_category=category(exc)) from None
         except LLMError:raise
-        except Exception:raise LLMError('Agent 执行未完成，请核对模型的工具调用能力；没有自动重复调用。') from None
+        except Exception:raise LLMError('AI 本机处理未完成，请重新打开软件后再试；没有自动重复调用。',code='backend_error',failure_category='service_error') from None
         finally:
             AGENT_DEADLINE.reset(deadline_token)
             self.slots.release()

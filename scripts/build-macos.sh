@@ -4,7 +4,17 @@ repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_dir"
 output_dir="${GENSHIN_BUILD_DIR:-$repo_dir/build-macos}"
 mkdir -p "$output_dir/module-cache"
+output_dir="$(cd "$output_dir" && pwd -P)"
 app_dir="$output_dir/原神小助手.app"
+# A frozen process imports modules lazily from this directory. Replacing it
+# underneath a running app can mix old Python code with the new bundle.
+running_commands="$(/bin/ps -axo comm=)"
+while IFS= read -r command; do
+  if [[ "$command" == "$app_dir/Contents/MacOS/GenshinAssistant" || "$command" == "$app_dir/Contents/Resources/backend/assistant_service" ]]; then
+    printf '请先退出正在运行的原神小助手，再构建此应用：%s\n' "$app_dir" >&2
+    exit 1
+  fi
+done <<< "$running_commands"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 swiftc -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -O -module-cache-path "$output_dir/module-cache" \
   macos_ui/Sources/CredentialHelper.swift -o "$output_dir/credential-helper"

@@ -122,6 +122,7 @@ struct AIPage: View {
     @State private var requestInfo: Object = [:]
     @State private var showRequests = false
     @State private var clearConfiguration = false
+    @State private var clearKnowledge = false
     var config: Object { ["base_url": base, "api_key": key, "model": selectedModel, "search_api_key": searchKey, "search_provider": provider, "remember": remember, "group_enabled": group, "web_enabled": web, "multi_agent_enabled": multi, "intent_model": intent, "review_model": review, "format_model": format, "format_mode": formatMode, "review_mode": reviewMode, "output_tokens": Int(tokens) ?? 8192, "stream_enabled": stream, "fast_mode": fast] }
     func restore(_ result: Any) {
         let value = result as? Object ?? [:]
@@ -182,9 +183,18 @@ struct AIPage: View {
             Button("清除", role: .destructive) { model.perform("ai_forget") { restore($0); key = ""; searchKey = ""; embeddingKey = ""; ragSnapshot = [:]; model.aiHistory = []; model.aiDisplay = [] } }
             Button("取消", role: .cancel) {}
         } message: { Text("删除本机保存的聊天、搜索和 Embedding 配置，并关闭群 AI 与 RAG。已保存的公用攻略保留。") }
+        .confirmationDialog("清空本机攻略知识库？", isPresented: $clearKnowledge) {
+            Button("清空知识库", role: .destructive) {
+                model.perform("ai_rag_clear") {
+                    ragSnapshot = $0 as? Object ?? [:]
+                    model.notice = "知识库已清空：删除 \(ragSnapshot.text("deleted_chunks", "0")) 条记录、\(ragSnapshot.text("deleted_collections", "0")) 个集合。"
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("删除所有 Embedding 配置下的公用攻略和已学习的角色身份，并取消旧的待写入任务。模型、API 配置和密钥保留。此操作无法撤销。测试 miss 时请另开新对话，避免聊天历史影响回答。") }
         .sheet(isPresented: $showRequests) {
             VStack { ScrollView { AIRecordsPage().environmentObject(model).padding(20) }; Button("关闭") { showRequests = false }.disabled(model.busy) }
-                .padding(12).frame(minWidth: 820, idealWidth: 1000, minHeight: 640, idealHeight: 760)
+                .padding(12).frame(minWidth: 820, idealWidth: 1000, maxWidth: 1100, minHeight: 640, idealHeight: 760, maxHeight: 900)
                 .interactiveDismissDisabled(model.busy)
         }
         .sheet(isPresented: $showPreview) {
@@ -307,6 +317,7 @@ struct AIPage: View {
             TextField("攻略有效期（天）", text: $ragMaxAge)
             Text("当前仅提供中文攻略。Embedding 独立于聊天接口，默认本地运行。DS/GLM 切换共用攻略；更换向量方式、地址或模型会使用独立集合。描述角色时先定位身份，再检索其攻略；不明确时询问确认。").font(.caption).foregroundStyle(.secondary)
             Button("读取本机知识库状态") { model.perform("ai_rag_status") { ragSnapshot = $0 as? Object ?? [:] } }
+            Button("清空知识库…", role: .destructive) { clearKnowledge = true }
             if !ragSnapshot.isEmpty {
                 Text("已保存配置的集合：\(ragSnapshot.text("chunks", "未启用")) 条攻略 · 待更新 \(ragSnapshot.object("writer").text("pending", "0")) · 写入失败 \(ragSnapshot.object("writer").text("failed_updates", "0"))").font(.caption)
                 let job = ragSnapshot.object("writer").object("last_job")

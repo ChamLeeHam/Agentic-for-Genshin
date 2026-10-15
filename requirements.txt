@@ -11,3 +11,4 @@ langgraph==1.2.14
 jsonschema==4.26.0
 chromadb==1.5.9
 tokenizers==0.23.3
+pypinyin==0.55.0

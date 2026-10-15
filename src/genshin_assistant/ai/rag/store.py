@@ -55,20 +55,37 @@ class ChromaGuides:
 
     def collection(self, configuration):
         with self.lock:
-            if self.closed:raise RuntimeError('Knowledge store is closed')
-            if self.client is None:
-                if self.client_factory: self.client = self.client_factory(self.directory)
-                else:
-                    import chromadb
-                    from chromadb.config import Settings
-                    self.directory.mkdir(parents=True, exist_ok=True)
-                    self.client = chromadb.PersistentClient(path=str(self.directory), settings=Settings(anonymized_telemetry=False))
+            self._open()
             name=space_name(configuration)
             if name not in self.collections:
                 self.collections[name]=self.client.get_or_create_collection(name=name,embedding_function=None,configuration={'hnsw':{'space':'cosine'}})
                 while len(self.collections)>8:self.collections.popitem(last=False)
             self.collections.move_to_end(name)
             return self.collections[name]
+
+    def _open(self):
+        # Caller holds the store lock.
+        if self.closed:raise RuntimeError('Knowledge store is closed')
+        if self.client is None:
+            if self.client_factory: self.client = self.client_factory(self.directory)
+            else:
+                import chromadb
+                from chromadb.config import Settings
+                self.directory.mkdir(parents=True, exist_ok=True)
+                self.client = chromadb.PersistentClient(path=str(self.directory), settings=Settings(anonymized_telemetry=False))
+
+    def clear(self):
+        """Remove all guide/model spaces and learned identities, keeping models."""
+        with self.lock:
+            self._open()
+            names=[getattr(c,'name',c) for c in self.client.list_collections()]
+            names=[n for n in names if n.startswith('guides_')]
+            removed=0
+            self.collections.clear();self.topic_cache.clear()
+            for name in names:
+                removed+=self.client.get_collection(name,embedding_function=None).count()
+                self.client.delete_collection(name)
+            return {'deleted_collections':len(names),'deleted_chunks':removed}
 
     def _topic_filter(self, configuration, topic):
         names=self.known_topics(configuration)
@@ -91,8 +108,10 @@ class ChromaGuides:
             if score >= configuration['threshold'] and identity not in seen:
                 seen.add(identity)
                 hits.append({'text':text, 'score':score, **metadata})
-        if expand and topic and hits:
-            # Semantic hits anchor the identity. Fetch neighbouring pieces of
+        if expand and topic:
+            # An exact sourced topic filter already anchors identity. Fetch
+            # its facets even when a short name-only vector scores poorly.
+            # Fetch neighbouring pieces of
             # the same sourced section so token splitting cannot lose an
             # exception/condition, and overview answers can cover all sections.
             groups={}
@@ -105,16 +124,23 @@ class ChromaGuides:
                     if len(related['documents'])<256:break
                     offset+=256
             expanded=[];used=set()
+            def joined(pieces):
+                # Tokenizer chunks of indexed source text are contiguous, not
+                # separate paragraphs. Restore exact boundaries before factoring.
+                separator='' if all(p[1].get('content_kind') in ('source','source_unindexed') for p in pieces) else '\n'
+                return separator.join(p[0] for p in pieces)
             for anchor in hits:
                 key=(anchor['topic'],anchor['section'],anchor['url'])
                 if key in used:continue
                 pieces=sorted(groups.get(key,[]),key=lambda p:p[1].get('chunk_index',0))
-                expanded.append({**anchor,'text':'\n'.join(p[0] for p in pieces) or anchor['text']});used.add(key)
+                expanded.append({**anchor,'text':joined(pieces) or anchor['text']});used.add(key)
             for key,pieces in groups.items():
                 if key in used or key[1] not in sections:continue
                 pieces.sort(key=lambda p:p[1].get('chunk_index',0))
-                expanded.append({'text':'\n'.join(p[0] for p in pieces),'score':None,**pieces[0][1]})
+                expanded.append({'text':joined(pieces),'score':None,**pieces[0][1]})
             hits=expanded
+        if sections:
+            hits=[h for h in hits if h.get('section') in sections]
         selected=[]
         # Cover the requested facets first, then retain a second public source
         # per facet. A single high-scoring source can hide a contradictory
@@ -196,8 +222,9 @@ class ChromaGuides:
 
     def resolve_name_hint(self, configuration, hint):
         names=self.known_topics(configuration)
-        candidates={names.get(row['topic'],row['topic']) for row in self._topic_rows(configuration)
-                    if hint.casefold() in row['title'].casefold()}
+        # A title can mention teammates or comparison targets. Only a sourced
+        # alias/name establishes identity, never an incidental title substring.
+        candidates={topic for alias,topic in names.items() if alias.casefold()==hint.casefold()}
         return next(iter(candidates)) if len(candidates)==1 else None
 
     def upsert(self, configuration, chunks, vectors):
@@ -228,13 +255,30 @@ class LazyWriter:
         self.thread = None; self.pending = set(); self.closed = False
         self.saved = self.failed = 0; self.last_status = 'idle'
         self.completed=0;self.last_job={}
+        self.generation=0
 
-    def submit(self, configuration, chunks, embeddings, guard=lambda:None):
-        fingerprint=hashlib.sha256(json.dumps([space_name(configuration),[c.__dict__ for c in chunks]],sort_keys=True).encode()).hexdigest()
+    def revision(self):
+        with self.lock:return self.generation
+
+    def clear(self):
+        # Share the commit lock: a write either finishes before deletion or is
+        # invalidated. Network/embedding work never holds this lock.
+        with self.lock:
+            self.generation+=1
+            while True:
+                try:self.jobs.get_nowait();self.jobs.task_done()
+                except queue.Empty:break
+            self.pending.clear();self.last_status='cleared';self.last_job={}
+            return self.store.clear()
+
+    def submit(self, configuration, chunks, embeddings, guard=lambda:None, *, generation=None):
         with self.lock:
             if self.closed:return 'closed'
+            if generation is None:generation=self.generation
+            if generation!=self.generation:return 'cancelled'
+            fingerprint=hashlib.sha256(json.dumps([generation,space_name(configuration),[c.__dict__ for c in chunks]],sort_keys=True).encode()).hexdigest()
             if fingerprint in self.pending:return 'pending'
-            try:self.jobs.put_nowait((fingerprint,dict(configuration),tuple(chunks),embeddings,guard))
+            try:self.jobs.put_nowait((fingerprint,dict(configuration),tuple(chunks),embeddings,guard,generation))
             except queue.Full:self.last_status='queue_full';return 'queue_full'
             self.pending.add(fingerprint);self.last_status='queued'
             if self.thread is None or not self.thread.is_alive():
@@ -248,11 +292,12 @@ class LazyWriter:
                 with self.lock:
                     if self.closed: return
                 continue
-            fingerprint, configuration, chunks, embeddings, original_guard = job
+            fingerprint, configuration, chunks, embeddings, original_guard, generation = job
             started=time.perf_counter();timings={}
             def guard():
                 with self.lock:
                     if self.closed:raise RuntimeError('Lazy writer is closed')
+                    if generation!=self.generation:raise RuntimeError('Knowledge cleared')
                 original_guard()
             try:
                 guard()
@@ -268,16 +313,20 @@ class LazyWriter:
                 for start in range(0,len(chunks),32):
                     vectors.extend(embeddings.embed([c.text for c in chunks[start:start+32]],deadline=deadline,guard=guard))
                 timings['embedding_ms']=round((time.perf_counter()-embed_started)*1000,2)
-                guard();write_started=time.perf_counter();self.store.upsert(configuration,chunks,vectors)
-                timings['storage_ms']=round((time.perf_counter()-write_started)*1000,2)
-                with self.lock: self.saved += len(chunks); self.last_status = 'saved'
+                with self.lock:
+                    guard();write_started=time.perf_counter();self.store.upsert(configuration,chunks,vectors)
+                    timings['storage_ms']=round((time.perf_counter()-write_started)*1000,2)
+                    self.saved += len(chunks); self.last_status = 'saved'
             except Exception:
                 # No provider message, keys, user input or retry in status/logs.
-                with self.lock: self.failed += 1; self.last_status = 'failed'
+                with self.lock:
+                    if generation==self.generation:self.failed += 1; self.last_status = 'failed'
             finally:
                 with self.lock:
-                    self.completed+=1;self.last_job={**timings,'total_ms':round((time.perf_counter()-started)*1000,2),'chunks':len(chunks)}
-                    if configuration.get('provider')=='local':self.last_job['device']=getattr(embeddings,'runtime',{}).get('preferred_device','unknown')
+                    self.completed+=1
+                    if generation==self.generation:
+                        self.last_job={**timings,'total_ms':round((time.perf_counter()-started)*1000,2),'chunks':len(chunks)}
+                        if configuration.get('provider')=='local':self.last_job['device']=getattr(embeddings,'runtime',{}).get('preferred_device','unknown')
                     self.pending.discard(fingerprint)
                 self.jobs.task_done()
 

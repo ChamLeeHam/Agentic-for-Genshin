@@ -31,11 +31,34 @@ def descriptive(question):
 
 
 def rewritten(question,topic):
-    words=('武器','圣遗物','配队','天赋','命座','操作','循环','怎么用','怎么玩','养成')
+    words=('武器','圣遗物','配队','天赋','命座','操作','循环')
     terms=[word for word in words if word in question]
     for word,translated in (('weapon','武器'),('artifact','圣遗物'),('team','配队'),('talent','天赋'),('rotation','循环'),('build','养成')):
         if word in question.lower() and translated not in terms:terms.append(translated)
-    return '原神 '+topic+' 中文攻略 '+' '.join(terms)
+    partners=team_partners(question,topic)
+    if same_team_question(question) and '配队' not in terms:terms.append('配队')
+    if not terms or re.search(r'怎么玩|怎么用|玩法',question):
+        terms=list(dict.fromkeys([*terms,'武器','圣遗物','配队']))
+    qualifiers=list(gameplay_terms(question))
+    return '原神 '+topic+' '+' '.join([*partners,*qualifiers,*terms])+' 中文攻略'
+
+
+def same_team_question(question):
+    return bool(re.search(r'同队|同一队|一队|组队|搭配|一起.{0,6}(?:配|组)|(?:和|与|跟).{1,16}配队',question))
+
+
+def team_partners(question,topic):
+    if not same_team_question(question):return []
+    # Use public names and the preceding user-named topic, never an AI answer.
+    names=explicit_names(question)
+    names+=re.findall(r'与([\u4e00-\u9fff]{2,12}?)同队',question)
+    return list(dict.fromkeys(name for name in names if name!=topic))
+
+
+def gameplay_terms(question):
+    """Public gameplay qualifiers that must survive query rewriting/cache checks."""
+    return tuple(word for word in ('超激化','蔓激化','激化','融化','蒸发','冻结','燃烧','绽放','超绽放','烈绽放',
+                 '感电','超载','星扩散','星超导','月感电','月绽放','月结晶','四星','锻造','零命','低命','无盾') if word in question)
 
 
 def retrieval_text(question,topic,limit):
@@ -49,34 +72,63 @@ def retrieval_text(question,topic,limit):
     return ('原神 '+topic+' '+question)[:limit]
 
 
+def name_hint(question):
+    """Recognise a named request without guessing which character it means."""
+    text=re.sub(r'^(?:那么|那麼|请问|請問|我想了解|我想知道|原神\s*)', '', question.strip()).strip()
+    text=re.split(r'[，,。；;？?]',text,maxsplit=1)[0]
+    match=re.fullmatch(r'([\u4e00-\u9fff]{2,12}?)(?:的|\s)*(?:攻略|养成|培养|怎么玩|怎么培养|怎么用|怎么样|怎么配队|如何配队|配队|(?:武器|圣遗物|配队|天赋|操作|循环|机制|命座)(?:呢|怎么选|怎么用)?|呢)[？?！!\s]*',text)
+    if not match:return None
+    name=match[1]
+    if re.search(r'原神|角色|圣遗物|武器|配队|天赋|养成|游戏|操作|循环|机制|命座|充能|伤害|四星|五星|锻造|这个|那个|上面|刚才|之前|我们|你们|还有|然后',name):return None
+    return name
+
+
+@lru_cache(maxsize=512)
+def phonetic(name):
+    from pypinyin import lazy_pinyin
+    return tuple(lazy_pinyin(name))
+
+
+def spelling_candidate(hint,names):
+    if not re.fullmatch(r'[\u4e00-\u9fff]{2,12}',hint):return None
+    candidates={canonical for alias,canonical in names.items() if alias!=hint and len(alias)==len(hint)
+                and re.fullmatch(r'[\u4e00-\u9fff]+',alias) and phonetic(alias)==phonetic(hint)}
+    return next(iter(candidates)) if len(candidates)==1 else None
+
+
 class CharacterResolver:
     def resolve(self,question,configuration,embedding,store,*,deadline,guard):
-        named=explicit_names(question)
+        # A named opening request defines the target; later teammate mentions
+        # and negated ownership must not replace it.
+        hint=name_hint(question) if not descriptive(question) else None
+        target=hint or question
+        named=explicit_names(target)
         if len(named)==1:return {'status':'resolved','topic':named[0],'query':rewritten(question,named[0]),'method':'name'}
         if len(named)>1:return {'status':'multiple','topics':named}
         learned=store.known_topics(configuration)
-        named=explicit_names(question,learned) if isinstance(learned,dict) else []
+        named=explicit_names(target,learned) if isinstance(learned,dict) else []
         if len(named)==1:return {'status':'resolved','topic':named[0],'query':rewritten(question,named[0]),'method':'name'}
         if len(named)>1:return {'status':'multiple','topics':named}
         if not descriptive(question):
             # An unrecognised proper-name build request must not retrieve a
             # different role merely because both documents say "guide".
-            unknown=re.search(r'^([\u4e00-\u9fff]{2,12})(?:攻略|怎么玩|怎么培养)',question.strip())
+            unknown=name_hint(question)
             english=re.search(r'^(?:genshin(?: impact)?\s+)?([a-z][a-z -]{1,35}?)\s+(?:build|guide)\b',question,re.I)
             generic=r'原神|角色|圣遗物|武器|配队|天赋|养成|游戏|genshin|character|artifact|weapon|team|beginner|healer|shield'
-            hint=(unknown or english)
-            if hint and not re.search(generic,hint[1],re.I):
-                name=hint[1].strip()
+            hint=unknown or (english[1].strip() if english else None)
+            if hint and not re.search(generic,hint,re.I):
+                name=hint
                 resolved=store.resolve_name_hint(configuration,name)
                 if isinstance(resolved,str):return {'status':'resolved','topic':resolved,'query':rewritten(question,resolved),'method':'name'}
-                query=rewritten(question,name)
-                return {'status':'unknown_named','name_hint':name,'query':query}
+                candidate=spelling_candidate(name,{**catalog(),**(learned if isinstance(learned,dict) else {})})
+                query=rewritten(question,candidate or name)
+                return {'status':'unknown_named','name_hint':name,'query':query,**({'search_candidate':candidate} if candidate else {})}
             return {'status':'none'}
-        profiles=store.learned_profiles(configuration)
-        if not profiles:return {'status':'missing'}
-        signature=hashlib.sha256(json.dumps(profiles,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-        name=space_name(configuration)+'_entities'
         with store.lock:
+            profiles=store.learned_profiles(configuration)
+            if not profiles:return {'status':'missing'}
+            signature=hashlib.sha256(json.dumps(profiles,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+            name=space_name(configuration)+'_entities'
             store.collection(configuration)
             collection=store.client.get_or_create_collection(name=name,embedding_function=None,configuration={'hnsw':{'space':'cosine'}})
             if (collection.metadata or {}).get('catalog')!=signature:

@@ -33,7 +33,7 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(answer,'Answer [S1]');self.assertEqual(chunks,[])
                 self.assertEqual(status,'incomplete_index')
     def test_missing_optional_index_uses_cited_public_source_without_answer_text(self):
-        answer,chunks,status=parse_evidence('PRIVATE personalised answer [S1]',source_paragraphs([SOURCE]),'角色甲',())
+        answer,chunks,status=parse_evidence('PRIVATE personalised answer [S1]',source_paragraphs([SOURCE]),'角色甲',(),allow_source_fallback=True)
         self.assertEqual(status,'cited_source_fallback');self.assertNotIn('PRIVATE',chunks[0].text)
         self.assertIn(TEXT,chunks[0].text)
     def test_one_invalid_reference_does_not_discard_valid_evidence(self):
@@ -57,6 +57,21 @@ class EvidenceTests(unittest.TestCase):
         paragraphs=payload[0]['paragraphs']
         self.assertEqual(''.join(paragraphs.values()),text)
         self.assertLessEqual(max(map(len,paragraphs.values())),900)
+    def test_unreleased_marker_never_caches_story_as_gameplay(self):
+        data={'gameplay_available':False,'evidence':[{'section':'机制','source_id':'S1','paragraph_ids':[1]}]}
+        text,chunks,status=parse_evidence('尚无已实装玩法。'+OPEN+json.dumps(data)+CLOSE,source_paragraphs([SOURCE]),'角色甲',())
+        self.assertEqual(text,'尚无已实装玩法。');self.assertEqual(chunks,[]);self.assertEqual(status,'no_gameplay')
+    def test_missing_index_fallback_keeps_source_facets_and_paragraph_citations(self):
+        source={**SOURCE,'content':'武器、圣遗物和配队的公开玩法说明。'+TEXT}
+        _,chunks,status=parse_evidence('回答 [S1-2]',source_paragraphs([source]),'角色甲',(),allow_source_fallback=True)
+        self.assertEqual(status,'cited_source_fallback')
+        self.assertEqual({c.section for c in chunks},{'武器','圣遗物','配队'})
+    def test_declined_team_answer_without_index_never_uses_citation_fallback(self):
+        text='无法给出「最强配队」。资料只提供剧情身份，尚无己方可用角色的技能依据。[S1]'
+        _,chunks,status=parse_evidence(text,source_paragraphs([SOURCE]),'角色甲',(),allow_source_fallback=True)
+        self.assertEqual(chunks,[]);self.assertEqual(status,'no_gameplay')
+        _,chunks,status=parse_evidence('可以讲述其剧情身份。[S1]',source_paragraphs([SOURCE]),'未知角色',())
+        self.assertEqual(chunks,[]);self.assertEqual(status,'missing_index')
 
 
 if __name__=='__main__':unittest.main()

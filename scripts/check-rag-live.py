@@ -4,7 +4,7 @@
 No example roles or identity mappings are built into this command. Supply a JSON
 array of strings or {"label": ..., "question": ...} objects via --cases.
 """
-import argparse,json,sys,time,shutil,re
+import argparse,json,sys,time,shutil,re,uuid
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -20,7 +20,12 @@ def main():
     parser.add_argument('--seed-data',type=Path,help='Copy only a previously verified corpus; original remains untouched.')
     args=parser.parse_args()
     cases=json.loads(args.cases.read_text())
-    if not isinstance(cases,list) or not 1<=len(cases)<=10:raise SystemExit('Supply 1–10 explicit test questions.')
+    if not isinstance(cases,list) or not 1<=len(cases)<=32:raise SystemExit('Supply 1–32 explicit test questions.')
+    for case in cases:
+        if isinstance(case,str):continue
+        if not isinstance(case,dict) or not isinstance(case.get('question'),str) or set(case)-{'label','question','web','session'}:
+            raise SystemExit('Cases accept question, label, web and an optional conversation session only.')
+        if 'session' in case and (not isinstance(case['session'],str) or not case['session']):raise SystemExit('Session must be a nonempty label.')
     if args.output.exists():raise SystemExit('Use a fresh output directory to keep the initial corpus empty.')
     loaded=LLMClient(args.settings_data)
     try:
@@ -31,14 +36,34 @@ def main():
     if args.seed_data:
         shutil.copytree(args.seed_data/'知识库'/'chroma',args.output/'data'/'知识库'/'chroma')
     client=LLMClient(args.output/'data')
-    report={'model':settings['model'],'initial_corpus':'copied prior real-API corpus' if args.seed_data else 'empty','cases':[]}
+    completions=[];queries=[]
+    original_completion=client._agent_completion
+    def capture_completion(*values,**kwargs):
+        result=original_completion(*values,**kwargs)
+        message=result.get('message',{})
+        if isinstance(message.get('content'),str):completions.append(message['content'])
+        return result
+    client._agent_completion=capture_completion
+    original_search=client.agent.search.search
+    def capture_search(query,*values,**kwargs):
+        queries.append(query)
+        return original_search(query,*values,**kwargs)
+    client.agent.search.search=capture_search
+    report={'model':settings['model'],'initial_corpus':'copied prior real-API corpus' if args.seed_data else 'empty',
+            'rag_settings':{k:settings['rag'][k] for k in ('provider','model','device','threshold','top_k','max_age_days')},
+            'multi_agent_enabled':settings['multi_agent_enabled'],'cases':[]}
+    sessions={};histories={}
     try:
         client.configure(settings)
         for index,case in enumerate(cases,1):
             case={'question':case} if isinstance(case,str) else case
             question=case['question'];label=case.get('label',str(index))
+            session=case.get('session');history=histories.get(session,[]) if session else []
+            session_id=sessions.setdefault(session,uuid.uuid4().hex) if session else uuid.uuid4().hex
+            messages=[*history,{'role':'user','content':question}]
             print(json.dumps({'event':'starting','index':index,'label':label},ensure_ascii=False),flush=True)
             before=client.knowledge.writer.snapshot();started=time.monotonic()
+            completions.clear();queries.clear()
             preview_times=[]
             def progress(value):
                 if isinstance(value,dict) and value.get('type')=='answer_preview':
@@ -46,9 +71,11 @@ def main():
                     preview_times.append(round((time.monotonic()-started)*1000,2))
                     if len(preview_times)==1:print(json.dumps({'event':'first_preview','index':index,'elapsed_ms':preview_times[0]}),flush=True)
             try:
-                result=client.chat([{'role':'user','content':question}],web=case.get('web'),pipeline=False,emit=progress)
+                result=client.chat(messages,session_id=session_id,web=case.get('web'),emit=progress)
                 elapsed=round((time.monotonic()-started)*1000)
-                row={'label':label,'question':question,'wall_ms':elapsed,**result}
+                row={'label':label,'question':question,'session':session,'history_messages':len(history),'wall_ms':elapsed,**result}
+                if session and result.get('commit_allowed'):
+                    histories[session]=[*messages,{'role':'assistant','content':result['text']}][-10:]
                 traces=client.runs()['requests']['recent']
                 trace=next((t for t in traces if t.get('request_id')==result.get('request_id')),None)
                 if trace:row['request_timing']=trace.get('timing',trace.get('timings'))
@@ -76,6 +103,7 @@ def main():
                 row={'label':label,'question':question,'error':client.redact(str(exc)),'wall_ms':round((time.monotonic()-started)*1000)}
                 print(json.dumps({'event':'failed','index':index,'error':row['error']},ensure_ascii=False),flush=True)
             report['cases'].append(row)
+            row['model_completions']=list(completions);row['search_queries']=list(queries)
             report['runtime']=client.rag_status().get('local_runtime')
             (args.output/'report.json').write_text(client.redact(json.dumps(report,ensure_ascii=False,indent=2)))
         print(json.dumps({'event':'finished','report':str(args.output/'report.json')},ensure_ascii=False),flush=True)

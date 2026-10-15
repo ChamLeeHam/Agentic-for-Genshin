@@ -13,6 +13,11 @@ from genshin_assistant.integrations.tencent_docs import Credentials,TencentClien
 
 HERE=REPO_ROOT
 class NativeServiceTests(unittest.TestCase):
+    def test_clear_knowledge_rpc(self):
+        with patch.object(self.service.llm,'rag_clear',return_value={'deleted_chunks':7}) as clear:
+            self.assertEqual(self.service.dispatch('ai_rag_clear',{}),{'deleted_chunks':7})
+            clear.assert_called_once_with()
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(dir=HERE/'tmp');self.root=Path(self.temp.name)
         self.book=self.root/'塔罗牌.xlsx';self.book.write_bytes((HERE/'assets/塔罗牌.xlsx').read_bytes())

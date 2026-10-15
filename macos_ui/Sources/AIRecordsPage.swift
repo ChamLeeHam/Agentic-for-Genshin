@@ -10,32 +10,44 @@ struct AIRecordsPage: View {
     @State private var caseID = ""
     @State private var days = "7"
     @State private var message = ""
+    @State private var availableWidth: CGFloat = 0
     private var request: Object { detail.object("request") }
     private var records: [Object] { listing.rows("records") }
     var body: some View {
-        Card("AI 运行记录") {
-            Text("查看本机的请求耗时、用量和失败原因，不重新执行任务，也不调用模型、搜索或 QQ 接口。").foregroundStyle(.secondary)
-            HStack {
-                TextField("完整请求编号或至少 4 位前缀", text: $query).onSubmit { load() }
-                Button("查找") { load() }.disabled(model.busy)
-                Button("刷新全部") { query = ""; load() }.disabled(model.busy)
+        VStack(alignment: .leading, spacing: 18) {
+            Card("AI 运行记录") {
+                Text("查看本机的请求耗时、用量和失败原因，不重新执行任务，也不调用模型、搜索或 QQ 接口。").foregroundStyle(.secondary)
+                HStack {
+                    TextField("完整请求编号或至少 4 位前缀", text: $query).onSubmit { load() }
+                    Button("查找") { load() }.disabled(model.busy)
+                    Button("刷新全部") { query = ""; load() }.disabled(model.busy)
+                }
+                if listing.flag("warning") { Label("部分记录未能读取或保存，请检查数据目录。", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                Text(message).font(.caption).foregroundStyle(.secondary)
             }
-            if listing.flag("warning") { Label("部分记录未能读取或保存，请检查数据目录。", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-            Text(message).font(.caption).foregroundStyle(.secondary)
-        }
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 18) { recordList.frame(width: 300); recordDetail.frame(minWidth: 360) }
-            VStack(spacing: 18) { recordList; recordDetail }
-        }
-        Card("记录保留") {
-            HStack {
-                TextField("保留天数", text: $days).frame(width: 100)
-                Text("天（1～90）").foregroundStyle(.secondary)
-                Button("保存保留设置") { saveRetention() }.disabled(model.busy)
+            let wide = availableWidth >= 720
+            let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 18)) : AnyLayout(VStackLayout(spacing: 18))
+            layout {
+                recordList.frame(width: wide ? 300 : nil)
+                recordDetail.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
-            Text("最多保留 \(listing.text("max_records", "100")) 条已结束记录；缩短保留期限时，到期记录会立即清理。正在执行的任务不会因此取消。").font(.caption).foregroundStyle(.secondary)
+            Card("记录保留") {
+                HStack {
+                    TextField("保留天数", text: $days).frame(width: 100)
+                    Text("天（1～90）").foregroundStyle(.secondary)
+                    Button("保存保留设置") { saveRetention() }.disabled(model.busy)
+                }
+                Text("最多保留 \(listing.text("max_records", "100")) 条已结束记录；缩短保留期限时，到期记录会立即清理。正在执行的任务不会因此取消。").font(.caption).foregroundStyle(.secondary)
+            }
         }
-        .task { load() }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onAppear { availableWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, width in availableWidth = width }
+            }
+        }
+        .task { if listing.isEmpty { load() } }
     }
     private var recordList: some View {
         Card("请求列表") {
@@ -62,7 +74,7 @@ struct AIRecordsPage: View {
         Card("记录详情") {
             if request.isEmpty { ContentPlaceholder(title: "选择一条运行记录查看详情", symbol: "doc.text.magnifyingglass") }
             else {
-                Text(selectedID).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                Text(selectedID).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 Text(AIRecordPresentation.state(request.text("status")) + " · " + AIRecordPresentation.date(request)).foregroundStyle(.secondary)
                 Text("总用时：" + AIRecordPresentation.seconds(request, "elapsed_ms"))
                 if request["route"] is Object {
@@ -153,7 +165,7 @@ struct AIRecordsPage: View {
         }
     }
     private func read(_ id: String) {
-        selectedID = ""; detail = [:]; caseID = ""
+        guard !model.busy, !id.isEmpty else { return }
         model.perform("ai_record", ["request_id": id]) {
             detail = $0 as? Object ?? [:]; selectedID = detail.object("request").text("request_id"); caseID = detail.text("case_id")
         }

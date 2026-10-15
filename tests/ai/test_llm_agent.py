@@ -65,6 +65,17 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn('tools',body);self.assertEqual(body['messages'],[{'role':'user','content':'hi'}]);self.assertTrue(result['agent'])
     def test_connection_test_never_exposes_tools_or_searches(self):
         self.client.test();self.assertNotIn('tools',self.http.post.call_args.kwargs['json']);self.search.search.assert_not_called();self.http.post.assert_called_once()
+    def test_internal_failure_is_not_misreported_as_model_tool_incompatibility(self):
+        with patch.object(self.client.agent,'invoke',side_effect=RuntimeError('private implementation details')) as invoke:
+            with self.assertRaisesRegex(LLMError,'本机处理未完成') as caught:
+                self.client.chat([{'role':'user','content':'你好'}])
+        self.assertEqual(caught.exception.code,'backend_error')
+        self.assertEqual(caught.exception.failure_category,'service_error')
+        self.assertNotIn('工具调用能力',str(caught.exception))
+        self.assertNotIn('private implementation details',str(caught.exception))
+        invoke.assert_called_once();self.http.post.assert_not_called()
+        self.client.chat([{'role':'user','content':'你好'}])
+        self.http.post.assert_called_once()
     def test_single_agent_respects_per_request_no_web_without_changing_setting(self):
         result=self.client.group_chat('A','写圣遗物入门指南，不要联网')
         self.assertEqual(result['web_queries'],0);self.assertEqual(result['sources'],[])
