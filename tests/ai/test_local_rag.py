@@ -43,6 +43,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(result['status'],'unknown_named')
         self.assertEqual(result['name_hint'],'FictionalNew')
         self.assertIn('FictionalNew',result['query']);embedding.embed.assert_not_called()
+        self.assertIn('中文攻略',result['query']);self.assertNotIn('build guide',result['query'])
     def test_local_needs_no_api_and_legacy_api_is_preserved(self):
         with tempfile.TemporaryDirectory() as folder:
             client=LLMClient(folder)
@@ -60,6 +61,19 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual([label for label,_ in attempts],['cuda','coreml','cpu'])
         self.assertEqual(attempts[1][1][0][1]['MLComputeUnits'],'CPUAndGPU')
         self.assertEqual(provider_attempts(['CoreMLExecutionProvider'],Path('/tmp/cache'),'cpu'),[('cpu',['CPUExecutionProvider'])])
+    def test_previous_local_model_settings_select_new_vector_space(self):
+        with tempfile.TemporaryDirectory() as folder:
+            client=LLMClient(folder)
+            try:
+                old={**LOCAL,'model':'multilingual-e5-base-fp16','dimensions':768,'threshold':.80}
+                result=client.configure({**CONFIG,'rag':old})['rag']
+                self.assertEqual(result['model'],MODEL_ID)
+                self.assertEqual(result['dimensions'],512)
+                self.assertEqual(result['threshold'],.70)
+                self.assertNotEqual(space_name(result),space_name(old))
+                result=client.configure({**CONFIG,'rag':{**old,'threshold':.85}})['rag']
+                self.assertEqual(result['threshold'],.85)
+            finally:client.close()
     def test_descriptive_questions_enter_rag_and_multiple_names_not_forced(self):
         self.assertTrue(eligible([{'role':'user','content':'穿特殊外套的角色怎么用'}]))
         self.assertEqual(explicit_names('丝柯克和莫娜怎么配队'),['丝柯克','莫娜'])
@@ -143,6 +157,21 @@ class OfflineModelTests(unittest.TestCase):
         query=self.embedding.embed(['丝柯克原神攻略'],query=True,deadline=time.monotonic()+30)[0]
         self.assertFalse(np.allclose(query,docs[0]))
         with self.assertRaises(EmbeddingError):self.embedding.embed(['原神'*1000],deadline=time.monotonic()+30)
+    def test_bge_vectors_use_cls_and_are_invariant_to_batch_padding(self):
+        text='治疗角色的圣遗物优先考虑生命值与治疗加成。'
+        batch=self.embedding.embed([text,TEXT],deadline=time.monotonic()+30)
+        model,tokenizer,_=self.embedding._components()
+        encoded=tokenizer.encode(text)
+        inputs={
+            'input_ids':np.array([encoded.ids],dtype=np.int64),
+            'attention_mask':np.array([encoded.attention_mask],dtype=np.int64),
+            'token_type_ids':np.array([encoded.type_ids],dtype=np.int64),
+        }
+        hidden=model.run(None,{item.name:inputs[item.name] for item in model.get_inputs()})[0]
+        cls=hidden[0,0].astype(np.float32);cls/=np.linalg.norm(cls)
+        self.assertTrue(np.allclose(batch[0],cls,atol=1e-5))
+        mean=hidden[0].mean(axis=0);mean/=np.linalg.norm(mean)
+        self.assertFalse(np.allclose(batch[0],mean,atol=1e-3))
     def test_no_builtin_description_mapping(self):
         self.assertEqual(self.resolve('穿有特殊图案衣服的角色怎么用')['status'],'missing')
         self.assertEqual(self.store.collection(LOCAL).count(),0)
@@ -152,16 +181,16 @@ class OfflineModelTests(unittest.TestCase):
         self.assertEqual(self.resolve('FictionalOne guide')['topic'],'合成角色甲')
         self.assertEqual(self.resolve('合成角色甲攻略')['topic'],'合成角色甲')
         self.assertEqual(self.resolve('幻想乙攻略')['status'],'unknown_named')
-    def test_cross_language_queries_rank_english_gameplay_passages(self):
-        documents=['A healer restores the health of injured teammates. Increase healing bonus to improve healing.',
-                   'A shield protects the active character against incoming damage. Increase defense for a stronger shield.',
-                   'A sword damage dealer relies on critical rate and critical damage to increase damage.']
+    def test_chinese_queries_rank_chinese_gameplay_passages(self):
+        documents=['治疗角色为受伤的队友恢复生命，治疗加成可以提高治疗量。',
+                   '护盾角色保护场上角色免受伤害，提高防御力可以让护盾更厚。',
+                   '单手剑输出角色依靠暴击率和暴击伤害提升输出。']
         vectors=np.array(self.embedding.embed(documents,deadline=time.monotonic()+60))
         queries=['给队友恢复生命的治疗角色怎么培养','怎么提高护盾保护能力']
         queries=np.array(self.embedding.embed(queries,query=True,deadline=time.monotonic()+60))
         self.assertEqual(np.argmax(queries@vectors.T,axis=1).tolist(),[0,1])
     def test_identity_candidates_require_public_quotes(self):
-        quote='Synthetic Character A wears a turquoise cape and a brass monocle.'
+        quote='合成角色甲身穿蓝绿色斗篷，佩戴黄铜单片眼镜。'
         chunk=GuideChunk(TEXT,'合成身份来源',URL,int(time.time()),'角色甲','操作',quote)
         self.store.upsert(LOCAL,[chunk],self.embedding.embed([TEXT],deadline=time.monotonic()+30))
         result=self.resolve('戴黄铜单片眼镜披蓝绿斗篷的角色怎么用')

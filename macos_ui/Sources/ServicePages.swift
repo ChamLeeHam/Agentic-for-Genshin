@@ -97,9 +97,9 @@ struct AIPage: View {
     @State private var embeddingDevice = "auto"
     @State private var embeddingBase = ""
     @State private var embeddingKey = ""
-    @State private var embeddingModel = "multilingual-e5-base-fp16"
-    @State private var embeddingDimensions = "768"
-    @State private var ragThreshold = "0.80"
+    @State private var embeddingModel = "bge-small-zh-v1.5-fp32"
+    @State private var embeddingDimensions = "512"
+    @State private var ragThreshold = "0.70"
     @State private var ragTopK = "3"
     @State private var ragMaxAge = "30"
     @State private var ragSnapshot: Object = [:]
@@ -131,8 +131,8 @@ struct AIPage: View {
         embeddingDevice = rag.text("device", "auto")
         embeddingProvider = rag.text("provider", rag.text("base_url").isEmpty ? "local" : "api")
         ragEnabled = rag.flag("enabled"); embeddingBase = rag.text("base_url")
-        embeddingModel = rag.text("model", "multilingual-e5-base-fp16"); embeddingDimensions = rag.text("dimensions", "768")
-        ragThreshold = rag.text("threshold", "0.80"); ragTopK = rag.text("top_k", "3"); ragMaxAge = rag.text("max_age_days", "30")
+        embeddingModel = rag.text("model", "bge-small-zh-v1.5-fp32"); embeddingDimensions = rag.text("dimensions", "512")
+        ragThreshold = rag.text("threshold", "0.70"); ragTopK = rag.text("top_k", "3"); ragMaxAge = rag.text("max_age_days", "30")
         base = value.text("base_url"); selectedModel = value.text("model"); provider = value.text("search_provider", "tavily"); remember = value.flag("remember"); group = value.flag("group_enabled"); web = value.flag("web_enabled"); multi = value.flag("multi_agent_enabled"); intent = value.text("intent_model"); review = value.text("review_model"); format = value.text("format_model"); reviewMode = value.text("review_mode", "auto"); formatMode = value.text("format_mode", "program"); capabilities.restore(value); tokens = value.text("output_tokens", "8192"); stream = value.flag("stream_enabled"); fast = value.flag("fast_mode")
     }
     var body: some View {
@@ -287,13 +287,13 @@ struct AIPage: View {
         case "知识库":
             Toggle("启用本机公用攻略知识库", isOn: $ragEnabled)
             Picker("Embedding 方式", selection: $embeddingProvider) {
-                Text("本地多语言模型（无需密钥）").tag("local"); Text("OpenAI 兼容 API").tag("api")
+                Text("本地中文模型（无需密钥）").tag("local"); Text("OpenAI 兼容 API").tag("api")
             }.onChange(of: embeddingProvider) {
-                if embeddingProvider == "local" { embeddingModel = "multilingual-e5-base-fp16"; embeddingDimensions = "768"; ragThreshold = "0.80" }
-                else if embeddingModel == "multilingual-e5-base-fp16" { embeddingModel = "text-embedding-3-small"; embeddingDimensions = "1536"; ragThreshold = "0.75" }
+                if embeddingProvider == "local" { embeddingModel = "bge-small-zh-v1.5-fp32"; embeddingDimensions = "512"; ragThreshold = "0.70" }
+                else if embeddingModel == "bge-small-zh-v1.5-fp32" { embeddingModel = "text-embedding-3-small"; embeddingDimensions = "1536"; ragThreshold = "0.75" }
             }
             if embeddingProvider == "local" {
-                Text("多语言 E5 base FP16 · 768 维 · 模型与 tokenizer 约 572 MB").font(.caption)
+                Text("中文 BGE small FP32 · 512 维 · 模型与分词器约 95 MB").font(.caption)
                 Picker("推理设备", selection: $embeddingDevice) { Text("自动：CUDA → Apple GPU(Core ML) → CPU").tag("auto"); Text("仅 CPU").tag("cpu") }
                 Button("安装/修复本地模型") { model.performSequence([("ai_rag_install", [:]), ("ai_rag_status", [:])], then: { ragSnapshot = $0 as? Object ?? [:]; model.notice = "本地 Embedding 已安装。" }) }
             } else {
@@ -305,7 +305,7 @@ struct AIPage: View {
             TextField("相关性阈值 0～1", text: $ragThreshold)
             TextField("最多检索条数 1～5", text: $ragTopK)
             TextField("攻略有效期（天）", text: $ragMaxAge)
-            Text("Embedding 独立于聊天接口，默认本地运行。DS/GLM 切换共用攻略；更换向量方式、地址或模型会使用独立集合。描述角色时先定位身份，再检索其攻略；不明确时询问确认。").font(.caption).foregroundStyle(.secondary)
+            Text("当前仅提供中文攻略。Embedding 独立于聊天接口，默认本地运行。DS/GLM 切换共用攻略；更换向量方式、地址或模型会使用独立集合。描述角色时先定位身份，再检索其攻略；不明确时询问确认。").font(.caption).foregroundStyle(.secondary)
             Button("读取本机知识库状态") { model.perform("ai_rag_status") { ragSnapshot = $0 as? Object ?? [:] } }
             if !ragSnapshot.isEmpty {
                 Text("已保存配置的集合：\(ragSnapshot.text("chunks", "未启用")) 条攻略 · 待更新 \(ragSnapshot.object("writer").text("pending", "0")) · 写入失败 \(ragSnapshot.object("writer").text("failed_updates", "0"))").font(.caption)

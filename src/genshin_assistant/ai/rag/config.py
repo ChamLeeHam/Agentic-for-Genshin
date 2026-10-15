@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from genshin_assistant.tools.providers.local_embeddings import MODEL_ID,DIMENSIONS
 
 DEFAULTS = {'enabled': False, 'provider':'local', 'device':'auto', 'base_url': '', 'model': MODEL_ID,
-            'api_key': '', 'dimensions': DIMENSIONS, 'threshold': .80, 'top_k': 3, 'max_age_days': 30}
+            'api_key': '', 'dimensions': DIMENSIONS, 'threshold': .70, 'top_k': 3, 'max_age_days': 30}
 
 
 def validated(value, previous, normalize_url, normalize_model):
@@ -17,6 +17,10 @@ def validated(value, previous, normalize_url, normalize_model):
     if result['provider'] not in ('local','api'):raise ValueError('Embedding 方式请选择本地或 API。')
     if result['device'] not in ('auto','cpu'):raise ValueError('本地推理设备请选择自动或 CPU。')
     if result['provider']=='local':
+        # E5's default cutoff rejects valid BGE Chinese guide passages. Only
+        # migrate that old default; preserve deliberately chosen other values.
+        if result['model']=='multilingual-e5-base-fp16' and result['threshold']==.80:
+            result['threshold']=DEFAULTS['threshold']
         result.update(base_url='',api_key='',model=MODEL_ID,dimensions=DIMENSIONS)
     if type(result['enabled']) is not bool: raise ValueError('知识库开关格式无效。')
     endpoint = normalize_url(result['base_url']) if result['base_url'] else ''

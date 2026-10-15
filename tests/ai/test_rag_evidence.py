@@ -26,6 +26,12 @@ class EvidenceTests(unittest.TestCase):
         for value in ('Answer', 'Answer'+OPEN+'{"evidence":'):
             answer,chunks,status=parse_evidence(value,source_paragraphs([SOURCE]),'角色甲',())
             self.assertEqual(answer,'Answer');self.assertEqual(chunks,[])
+    def test_partial_opening_tag_is_hidden_and_never_cached(self):
+        for size in range(5,len(OPEN)):
+            with self.subTest(size=size):
+                answer,chunks,status=parse_evidence('Answer [S1]\n'+OPEN[:size],source_paragraphs([SOURCE]),'角色甲',(),finished=False)
+                self.assertEqual(answer,'Answer [S1]');self.assertEqual(chunks,[])
+                self.assertEqual(status,'incomplete_index')
     def test_missing_optional_index_uses_cited_public_source_without_answer_text(self):
         answer,chunks,status=parse_evidence('PRIVATE personalised answer [S1]',source_paragraphs([SOURCE]),'角色甲',())
         self.assertEqual(status,'cited_source_fallback');self.assertNotIn('PRIVATE',chunks[0].text)

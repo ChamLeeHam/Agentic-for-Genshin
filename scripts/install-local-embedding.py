@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the pinned multilingual ONNX model, without installing another runtime."""
+"""Install the pinned Chinese BGE FP32 ONNX model, without installing another runtime."""
 import argparse,sys
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]

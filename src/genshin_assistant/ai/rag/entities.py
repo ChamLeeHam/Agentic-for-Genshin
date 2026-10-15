@@ -31,8 +31,22 @@ def descriptive(question):
 
 
 def rewritten(question,topic):
-    terms=[word for word in ('武器','圣遗物','配队','天赋','命座','操作','循环','怎么用','怎么玩','养成','weapon','artifact','team','talent','rotation','build') if word in question.lower()]
-    return 'Genshin Impact 原神 '+topic+' 攻略 guide '+' '.join(terms)
+    words=('武器','圣遗物','配队','天赋','命座','操作','循环','怎么用','怎么玩','养成')
+    terms=[word for word in words if word in question]
+    for word,translated in (('weapon','武器'),('artifact','圣遗物'),('team','配队'),('talent','天赋'),('rotation','循环'),('build','养成')):
+        if word in question.lower() and translated not in terms:terms.append(translated)
+    return '原神 '+topic+' 中文攻略 '+' '.join(terms)
+
+
+def retrieval_text(question,topic,limit):
+    """Only exact generic guides share a vector; specific conditions survive."""
+    if not topic:return question[:limit]
+    names={topic,*[alias for alias,name in catalog().items() if name==topic]}
+    compact=re.sub(r'[\s?？。.!！]+','',question).casefold()
+    generic=('攻略','养成','养成攻略','培养','培养攻略','怎么玩','怎么用','玩法','guide','build','buildguide')
+    if any(compact==(name+suffix).replace(' ','').casefold() for name in names for suffix in generic):
+        return ('原神 '+topic+' 攻略')[:limit]
+    return ('原神 '+topic+' '+question)[:limit]
 
 
 class CharacterResolver:
@@ -55,7 +69,7 @@ class CharacterResolver:
                 name=hint[1].strip()
                 resolved=store.resolve_name_hint(configuration,name)
                 if isinstance(resolved,str):return {'status':'resolved','topic':resolved,'query':rewritten(question,resolved),'method':'name'}
-                query=('Genshin Impact '+name+' build guide') if english else rewritten(question,name)
+                query=rewritten(question,name)
                 return {'status':'unknown_named','name_hint':name,'query':query}
             return {'status':'none'}
         profiles=store.learned_profiles(configuration)

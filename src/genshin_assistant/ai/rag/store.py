@@ -33,7 +33,7 @@ class GuideChunk:
 def space_name(configuration):
     # Key and chat model are intentionally absent. Never mix same-dimensional
     # embeddings from different providers or models.
-    identity = ['guides-v3', configuration.get('provider','api'), configuration['base_url'], configuration['model'], configuration['dimensions']]
+    identity = ['guides-v4-zh', configuration.get('provider','api'), configuration['base_url'], configuration['model'], configuration['dimensions']]
     if configuration.get('provider')=='local':
         from genshin_assistant.tools.providers.local_embeddings import VECTOR_VERSION
         identity.append(VECTOR_VERSION)
@@ -87,17 +87,23 @@ class ChromaGuides:
         hits = [];seen=set()
         for text, metadata, distance in zip(rows['documents'][0], rows['metadatas'][0], rows['distances'][0]):
             score = 1 - distance
-            if score >= configuration['threshold'] and text not in seen:
-                seen.add(text)
+            identity=(metadata.get('url'),metadata.get('section'),text)
+            if score >= configuration['threshold'] and identity not in seen:
+                seen.add(identity)
                 hits.append({'text':text, 'score':score, **metadata})
         if expand and topic and hits:
             # Semantic hits anchor the identity. Fetch neighbouring pieces of
             # the same sourced section so token splitting cannot lose an
             # exception/condition, and overview answers can cover all sections.
-            with self.lock:related=collection.get(where=where,limit=256,include=['documents','metadatas'])
             groups={}
-            for text,meta in zip(related['documents'],related['metadatas']):
-                groups.setdefault((meta['topic'],meta['section'],meta['url']),[]).append((text,meta))
+            with self.lock:
+                offset=0
+                while True:
+                    related=collection.get(where=where,limit=256,offset=offset,include=['documents','metadatas'])
+                    for text,meta in zip(related['documents'],related['metadatas']):
+                        groups.setdefault((meta['topic'],meta['section'],meta['url']),[]).append((text,meta))
+                    if len(related['documents'])<256:break
+                    offset+=256
             expanded=[];used=set()
             for anchor in hits:
                 key=(anchor['topic'],anchor['section'],anchor['url'])
@@ -110,15 +116,24 @@ class ChromaGuides:
                 expanded.append({'text':'\n'.join(p[0] for p in pieces),'score':None,**pieces[0][1]})
             hits=expanded
         selected=[]
-        for section in sections:
-            match=next((h for h in hits if h.get('section')==section and h not in selected),None)
-            if match:selected.append(match)
-        limit=max(configuration['top_k'],len(sections)) if expand else configuration['top_k']
-        result=[];size=0;seen=set()
+        # Cover the requested facets first, then retain a second public source
+        # per facet. A single high-scoring source can hide a contradictory
+        # condition that is present in another cached source.
+        for _ in range(2 if expand else 1):
+            for section in sections:
+                urls={h.get('url') for h in selected if h.get('section')==section}
+                match=next((h for h in hits if h.get('section')==section and h.get('url') not in urls and h not in selected),None)
+                if match:selected.append(match)
+        limit=max(configuration['top_k'],len(sections)*2) if expand else configuration['top_k']
+        result=[];size=0;seen=set();bodies=set()
         for hit in (selected+[h for h in hits if h not in selected]):
-            if hit['text'] in seen or len(result)>=limit:continue
-            if size+len(hit['text'])>16000:continue
-            result.append(hit);seen.add(hit['text']);size+=len(hit['text'])
+            identity=(hit.get('url'),hit.get('section'),hit['text'])
+            if identity in seen or len(result)>=limit:continue
+            body=hit['text'].removeprefix(f"{hit.get('topic',topic)} · {hit.get('section')}\n")
+            content=(hit.get('url'),body)
+            additional=0 if content in bodies else len(body)
+            if size+additional>16000:continue
+            result.append(hit);seen.add(identity);bodies.add(content);size+=additional
         return result
 
     def has_guides(self, configuration, topic=None):

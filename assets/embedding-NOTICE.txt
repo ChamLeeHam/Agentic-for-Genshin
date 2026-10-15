@@ -1,7 +1,7 @@
-Local embedding: intfloat/multilingual-e5-base (MIT per original model card).
-https://huggingface.co/intfloat/multilingual-e5-base
-ONNX export: Xenova/multilingual-e5-base
-Revision: 1ec9243030a27d1a115d5c340572074c125b58b2
-https://huggingface.co/Xenova/multilingual-e5-base
-FP16 weights; masked mean pooling; query/passage prefixes; L2 normalization.
+Local embedding: BAAI/bge-small-zh-v1.5 (MIT per original model card).
+https://huggingface.co/BAAI/bge-small-zh-v1.5
+ONNX export: Xenova/bge-small-zh-v1.5
+Revision: 75c43b069aac4d136ba6bc1122f995fedcfd2781
+https://huggingface.co/Xenova/bge-small-zh-v1.5
+FP32 weights (no integer quantization); CLS pooling; Chinese query instruction; L2 normalization.
 No remote model code is executed.

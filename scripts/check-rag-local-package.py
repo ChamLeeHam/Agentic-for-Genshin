@@ -20,7 +20,7 @@ class ChatFixture(BaseHTTPRequestHandler):
         calls.append(body)
         if 'candidates' not in body['messages'][-1]['content']:
             self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
-            for part in ('角色甲玩法：本机攻略测试回答。'*5,' Synthetic public gameplay fixture.'):
+            for part in ('角色甲玩法：本机攻略测试回答。'*5,'仅使用公开中文资料回答。'):
                 event={'choices':[{'index':0,'delta':{'content':part},'finish_reason':None}]}
                 self.wfile.write(('data: '+json.dumps(event,ensure_ascii=False)+'\n\n').encode());self.wfile.flush();time.sleep(.2)
             self.wfile.write(b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');self.wfile.flush();return
@@ -35,8 +35,8 @@ try:
     (root/'tmp').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root/'tmp',prefix='rag-package-') as folder:
         data=Path(folder);configuration={**DEFAULTS,'enabled':True,'device':args.device}
-        quote='Synthetic Character A wears a turquoise cape and a brass monocle.'
-        text='角色甲 · 操作\n'+quote+' This is a fictional fixture. It describes a sword damage dealer that uses critical rate and critical damage, with water and ice teammates to improve its attack rotation.'
+        quote='合成角色甲身穿蓝绿色斗篷，佩戴黄铜单片眼镜。'
+        text='角色甲 · 操作\n角色甲是原神中的单手剑输出角色。角色甲养成攻略：武器选择暴击与暴击伤害，圣遗物提升攻击力和元素伤害，配队选择水与冰元素队友，先让辅助施放技能，再切角色甲站场输出。'+quote
         store=ChromaGuides(data/'知识库'/'chroma')
         chunk=GuideChunk(text,'角色甲合成离线来源','https://example.com/fixture-role',int(time.time()),'角色甲','操作',quote)
         store.upsert(configuration,[chunk],LocalEmbeddings(device='cpu').embed([text],deadline=time.monotonic()+60))
@@ -45,7 +45,7 @@ try:
         base=f'http://127.0.0.1:{server.server_port}/v1'
         settings={'base_url':base,'model':'deepseek-fixture','remember':False,'web_enabled':True,'rag':configuration}
         operations=[('ai_configure',settings),('ai_rag_status',{}),('ai_chat',{'messages':[{'role':'user','content':'戴黄铜单片眼镜披蓝绿斗篷的角色怎么用'}]}),
-                    ('ai_configure',{**settings,'model':'glm-fixture'}),('ai_chat',{'messages':[{'role':'user','content':'How do I play the character wearing a turquoise cape and a brass monocle?'}]}),('ai_rag_status',{})]
+                    ('ai_configure',{**settings,'model':'glm-fixture'}),('ai_chat',{'messages':[{'role':'user','content':'戴黄铜单片眼镜披蓝绿斗篷的角色怎么用'}]}),('ai_rag_status',{})]
         wire=''.join(json.dumps({'id':i,'method':method,'params':params})+'\n' for i,(method,params) in enumerate(operations,1))
         result=subprocess.run([str(args.service.resolve()),'--data-dir',str(data),'--workbook',str(data/'cards.xlsx')],input=wire,text=True,capture_output=True,
                               timeout=90,env={**os.environ,'GENSHIN_DATA_DIR':str(data)})
@@ -60,6 +60,7 @@ try:
             rag=replies[identity]['result']['rag']
             assert rag['status']=='hit' and rag['entity']=='角色甲' and rag['retrieval_passes']==2,rag
         assert len(calls)==4 and [row['model'] for row in calls]==['deepseek-fixture','deepseek-fixture','glm-fixture','glm-fixture']
+        assert all('统一使用简体中文' in row['messages'][0]['content'] for row in calls if 'candidates' not in row['messages'][-1]['content'])
         assert all('tools' not in row and 'chat/completions' not in row['messages'][0]['content'] for row in calls)
         runtime=replies[6]['result']['local_runtime']
         assert runtime['loaded'] is True

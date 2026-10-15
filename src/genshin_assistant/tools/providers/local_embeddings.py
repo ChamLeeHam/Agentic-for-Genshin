@@ -1,22 +1,22 @@
-"""Multilingual E5 ONNX embeddings with accelerator preference and CPU fallback."""
+"""Chinese BGE FP32 ONNX embeddings with accelerator preference and CPU fallback."""
 from pathlib import Path
 import hashlib,threading,time,sys
 from genshin_assistant.common.paths import ASSETS,PROJECT_ROOT
 from genshin_assistant.tools.providers.embeddings import EmbeddingError
 
-MODEL_ID='multilingual-e5-base-fp16'
-MODEL_REPOSITORY='Xenova/multilingual-e5-base'
-REVISION='1ec9243030a27d1a115d5c340572074c125b58b2'
-DIMENSIONS=768
+MODEL_ID='bge-small-zh-v1.5-fp32'
+MODEL_REPOSITORY='Xenova/bge-small-zh-v1.5'
+REVISION='75c43b069aac4d136ba6bc1122f995fedcfd2781'
+DIMENSIONS=512
 MAX_INPUT_CHARS=8192
 MAX_BATCH_CHARS=131072
 MAX_DOCUMENT_CHARS=2000000
-QUERY_PREFIX='query: '
-PASSAGE_PREFIX='passage: '
-VECTOR_VERSION=REVISION+':fp16:masked-mean:l2:e5-prefix-v1'
+QUERY_PREFIX='为这个句子生成表示以用于检索相关文章：'
+PASSAGE_PREFIX=''
+VECTOR_VERSION=REVISION+':fp32:cls:l2:bge-zh-query-v1'
 FILES={
-    'model.onnx':('onnx/model_fp16.onnx','5d760477f691b665da2b94e1528eb6938b795f76064d9392e6af7118b8a3f54a',555234024),
-    'tokenizer.json':('tokenizer.json','62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626',17082660),
+    'model.onnx':('onnx/model.onnx','69a0b846f4f116b5e6aabf9546ea6754d02264f3211a13a1bd69b31b8040749a',94851877),
+    'tokenizer.json':('tokenizer.json','48cea5d44424912a6fd1ea647bf4fe50b55ab8b1e5879c3275f80e339e8fae26',439125),
 }
 
 
@@ -33,7 +33,7 @@ def locate(directory=None):
     candidates.extend([ASSETS.parent/'embedding'/MODEL_ID,PROJECT_ROOT/'.models'/'embedding'/MODEL_ID])
     for candidate in candidates:
         if all((candidate/name).is_file() for name in FILES):return candidate
-    raise EmbeddingError('本地多语言 Embedding 尚未安装，请点击安装/修复本地模型。')
+    raise EmbeddingError('本地中文 Embedding 尚未安装，请点击安装/修复本地模型。')
 
 
 def provider_attempts(available, cache, device='auto'):
@@ -67,7 +67,7 @@ class LocalEmbeddings:
             cached=self._cache.get(identity)
             if cached:self.runtime=cached['runtime'];return cached
             # Device/path changes must not retain an unbounded number of the
-            # 556 MB sessions. In-flight users keep their own session reference.
+            # 95 MB sessions. In-flight users keep their own session reference.
             while len(self._cache)>=2:self._cache.pop(next(iter(self._cache)))
             if not all(file_valid(path/name,spec) for name,spec in FILES.items()):
                 raise EmbeddingError('本地 Embedding 文件校验失败，请重新安装。')
@@ -90,7 +90,7 @@ class LocalEmbeddings:
                     if label=='coreml':
                         attempt_options=ort.SessionOptions();attempt_options.intra_op_num_threads=4;attempt_options.inter_op_num_threads=1;attempt_options.log_severity_level=3
                         # Core ML requires bounded shapes. A single padded input
-                        # avoids unbounded XLM-R attention shapes on Apple GPUs.
+                        # avoids unbounded BERT attention shapes on Apple GPUs.
                         attempt_options.add_free_dimension_override_by_name('batch_size',1)
                         attempt_options.add_free_dimension_override_by_name('sequence_length',512)
                     candidate=ort.InferenceSession(str(path/'model.onnx'),sess_options=attempt_options,providers=providers)
@@ -153,8 +153,8 @@ class LocalEmbeddings:
                 if time.monotonic()>=deadline:raise EmbeddingError('本地 Embedding 已超时。')
                 encoded=tokenizer.encode_batch([(QUERY_PREFIX if query else PASSAGE_PREFIX)+t for t in texts[start:start+batch_size]])
                 if any(len(e.ids)>512 for e in encoded):raise EmbeddingError('本地 Embedding 文本超过 512 tokens，请缩短问题或分块。')
-                length=512 if loaded['runtime'].get('fixed_shape') else max(len(e.ids) for e in encoded);pad_id=tokenizer.token_to_id('<pad>')
-                pad_id=1 if pad_id is None else pad_id
+                length=512 if loaded['runtime'].get('fixed_shape') else max(len(e.ids) for e in encoded);pad_id=tokenizer.token_to_id('[PAD]')
+                pad_id=0 if pad_id is None else pad_id
                 inputs={'input_ids':np.array([e.ids+[pad_id]*(length-len(e.ids)) for e in encoded],dtype=np.int64),
                         'attention_mask':np.array([e.attention_mask+[0]*(length-len(e.ids)) for e in encoded],dtype=np.int64),
                         'token_type_ids':np.array([e.type_ids+[0]*(length-len(e.ids)) for e in encoded],dtype=np.int64)}
@@ -168,8 +168,8 @@ class LocalEmbeddings:
                     model=loaded['model'];outputs=model.run(None,{item.name:inputs[item.name] for item in model.get_inputs()})
                 result=outputs[0].astype(np.float32)
                 if result.ndim==3:
-                    mask=inputs['attention_mask'][...,None].astype(np.float32)
-                    pooled=(result*mask).sum(axis=1)/np.maximum(mask.sum(axis=1),1)
+                    # BGE retrieval uses the first [CLS] token, not E5 mean pooling.
+                    pooled=result[:,0]
                 else:pooled=result
                 norm=np.linalg.norm(pooled,axis=1,keepdims=True)
                 if pooled.shape[1]!=DIMENSIONS or not np.isfinite(pooled).all() or (norm==0).any():raise EmbeddingError('本地 Embedding 输出无效。')

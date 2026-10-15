@@ -37,6 +37,10 @@ def source_paragraphs(sources):
 def parse_evidence(content,payload,topic,secrets,*,finished=True,known_names=()):
     """Malformed/truncated metadata never discards an otherwise usable answer."""
     if OPEN not in content:
+        # A length-limited response can stop inside the opening tag itself.
+        for size in range(len(OPEN)-1,4,-1):
+            if content.endswith(OPEN[:size]):
+                return content[:-size].rstrip(),[],'incomplete_index'
         # A provider may omit the optional index. A known topic and real cited
         # source IDs still permit caching original public text, never the answer.
         if finished and topic:

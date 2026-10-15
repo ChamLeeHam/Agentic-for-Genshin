@@ -53,7 +53,7 @@ def healthy(path,cache,label,version):
 def main(arguments=None):
     import numpy as np,onnxruntime as ort
     from tokenizers import Tokenizer
-    from genshin_assistant.tools.providers.local_embeddings import provider_attempts
+    from genshin_assistant.tools.providers.local_embeddings import provider_attempts,QUERY_PREFIX,PASSAGE_PREFIX
     args=arguments if arguments is not None else sys.argv[1:]
     if len(args)!=3:raise SystemExit(2)
     path,cache,label=Path(args[0]),Path(args[1]),args[2]
@@ -67,11 +67,13 @@ def main(arguments=None):
     expected='CoreMLExecutionProvider' if label=='coreml' else 'CUDAExecutionProvider'
     if expected not in session.get_providers():raise SystemExit(2)
     tokenizer=Tokenizer.from_file(str(path/'tokenizer.json'))
-    for text in ('query: multilingual embedding health check. 中文检查。','passage: '+('A sample passage with several words. '*20)):
+    for text in (QUERY_PREFIX+'中文检索健康检查。',PASSAGE_PREFIX+('原神攻略介绍武器、圣遗物与配队条件。'*20)):
         encoded=tokenizer.encode(text)
         size=512 if label=='coreml' else len(encoded.ids)
-        inputs={'input_ids':np.array([encoded.ids+[1]*(size-len(encoded.ids))],dtype=np.int64),
-                'attention_mask':np.array([encoded.attention_mask+[0]*(size-len(encoded.ids))],dtype=np.int64)}
+        pad_id=tokenizer.token_to_id('[PAD]') or 0
+        inputs={'input_ids':np.array([encoded.ids+[pad_id]*(size-len(encoded.ids))],dtype=np.int64),
+                'attention_mask':np.array([encoded.attention_mask+[0]*(size-len(encoded.ids))],dtype=np.int64),
+                'token_type_ids':np.array([encoded.type_ids+[0]*(size-len(encoded.ids))],dtype=np.int64)}
         result=session.run(None,{item.name:inputs[item.name] for item in session.get_inputs()})[0]
         if not np.isfinite(result).all():raise SystemExit(2)
     print(json.dumps({'healthy':True}))
