@@ -1,6 +1,6 @@
 """Multilingual E5 ONNX embeddings with accelerator preference and CPU fallback."""
 from pathlib import Path
-import hashlib,threading,time
+import hashlib,threading,time,sys
 from genshin_assistant.common.paths import ASSETS,PROJECT_ROOT
 from genshin_assistant.tools.providers.embeddings import EmbeddingError
 
@@ -135,6 +135,13 @@ class LocalEmbeddings:
         if not texts or len(texts)>128 or any(not isinstance(t,str) or not t.strip() for t in texts):raise EmbeddingError('本地 Embedding 文本无效。')
         if any(len(t)>MAX_INPUT_CHARS for t in texts) or sum(map(len,texts))>MAX_BATCH_CHARS:
             raise EmbeddingError('Embedding 输入过长，请先分块并分批处理。')
+        if query and self.device=='auto' and sys.platform=='darwin' and max(map(len,texts))<=400:
+            # Core ML's fixed 512-token graph is much slower for short queries
+            # than dynamic CPU inference. Passage batches still prefer GPU.
+            short=LocalEmbeddings(self.directory,device='cpu')
+            result=short.embed(texts,deadline=deadline,guard=guard,query=True)
+            self.runtime={**short.runtime,'query_optimization':'short_query_dynamic_cpu'}
+            return result
         import numpy as np
         guard()
         if time.monotonic()>=deadline:raise EmbeddingError('本地 Embedding 已超时。')

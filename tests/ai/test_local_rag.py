@@ -25,6 +25,11 @@ TEXT='丝柯克是原神中的冰元素角色。养成玩法示例：根据队�
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_short_mac_query_uses_dynamic_cpu_without_loading_fixed_gpu_graph(self):
+        embedding=LocalEmbeddings(device='auto');cpu=Mock();cpu.embed.return_value=[[1.,0.]];cpu.runtime={'preferred_device':'cpu'}
+        with patch('genshin_assistant.tools.providers.local_embeddings.sys.platform','darwin'),patch('genshin_assistant.tools.providers.local_embeddings.LocalEmbeddings',return_value=cpu) as factory,patch.object(embedding,'_load') as load:
+            self.assertEqual(embedding.embed(['short query'],query=True,deadline=time.monotonic()+10),[[1.,0.]])
+            factory.assert_called_once_with(None,device='cpu');load.assert_not_called()
     def test_oversized_embedding_is_rejected_before_loading_model(self):
         embedding=LocalEmbeddings()
         with patch.object(embedding,'_load') as load:

@@ -79,7 +79,7 @@ class HarnessAgent:
         self.pipeline_limits=RunLimits(model_calls=4,tool_calls=2,total_input_chars=180000,total_reported_tokens=196608)
     def invoke(self,name,messages,complete,*,web_enabled=True,secret='',guard=None,scope=None,pipeline=None,emit=None,
                search_provider='tavily',search_api_key='',search_secrets=(),time_limits=None,
-               knowledge=None,rag_configuration=None,rag_write_guard=None,rag_clean=None):
+               knowledge=None,rag_configuration=None,rag_write_guard=None):
         pipeline=pipeline or PipelineOptions()
         secrets=tuple(k for k in {secret,search_api_key,*search_secrets} if k)
         scope=scope or RUN_SCOPE.get() or RunScope('desktop',owner_key('anonymous-local'),uuid.uuid4().hex)
@@ -118,6 +118,9 @@ class HarnessAgent:
             limits=replace(limits,timeout=policy['total'],tool_timeout=policy['tools'],
                            stage_timeouts=tuple((s,policy[s]) for s in STAGES))
         run=self.manager.begin(scope,registry.tools,guard,limits)
+        if rag_active and emit and scope.origin=='desktop':
+            from genshin_assistant.ai.rag.preview import AnswerPreview
+            run.answer_preview=AnswerPreview(emit,secrets)
         if pipeline.enabled:
             run.stage_limits={'intent':1,'answer':1,'research':2,'organize':1,'format':1}
             run.stage_tool_limits={'research':2}
@@ -189,7 +192,7 @@ class HarnessAgent:
         try:
             with tracing_context(enabled=False):
                 if rag_active:
-                    outcome=knowledge.invoke(rag_configuration,messages,run,call,name,direct_search,self.reader,secrets,emit,rag_write_guard,allow_search=web_enabled,force_search=web_enabled and requests_online(question),defer_clean=rag_clean)
+                    outcome=knowledge.invoke(rag_configuration,messages,run,call,name,direct_search,self.reader,secrets,emit,rag_write_guard,allow_search=web_enabled,force_search=web_enabled and requests_online(question))
                     text=outcome['text'];finish_reason=outcome['finish_reason'];sources=outcome['sources'];commit_allowed=outcome['commit_allowed']
                 elif pipeline.enabled:
                     outcome=AgentPipeline(run,pipeline,name,messages,call,prompt,web_enabled,

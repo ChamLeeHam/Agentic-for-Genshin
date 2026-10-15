@@ -3,13 +3,18 @@ from dataclasses import dataclass
 from pathlib import Path
 import hashlib,json,queue,threading,time,re
 from urllib.parse import unquote,urlsplit
+from collections import OrderedDict
 
 
-def source_name_aliases(url):
+def source_name_aliases(url,candidates=()):
     """Only named character resource paths, never arbitrary blog keywords."""
     path=unquote(urlsplit(url).path)
     found=re.search(r'/(?:character|characters)/([a-z][a-z0-9-]{1,60})/?$',path,re.I)
-    return [found[1].replace('-',' ')] if found else []
+    if found:return [found[1].replace('-',' ')]
+    matches={name.casefold():name for name in candidates if re.fullmatch(r'[A-Za-z][A-Za-z -]{1,60}',name)
+             and re.search(r'(?<![A-Za-z])'+re.escape(name).replace(r'\ ',r'[-_ ]')+r'(?![A-Za-z])',path,re.I)}
+    # A multi-role comparison URL cannot establish a unique identity mapping.
+    return list(matches.values()) if len(matches)==1 else []
 
 
 @dataclass(frozen=True)
@@ -22,6 +27,7 @@ class GuideChunk:
     section: str
     identity_quote: str = ""
     aliases: str = "[]"
+    content_kind: str = "summary"
 
 
 def space_name(configuration):
@@ -38,10 +44,12 @@ class ChromaGuides:
     def __init__(self, directory, client_factory=None):
         self.directory = Path(directory); self.client_factory = client_factory
         self.lock = threading.RLock(); self.client = None; self.closed = False
+        self.collections=OrderedDict();self.topic_cache=OrderedDict()
 
     def close(self):
         with self.lock:
             self.closed = True
+            self.collections.clear();self.topic_cache.clear()
             if self.client is not None:
                 self.client.close();self.client = None
 
@@ -55,33 +63,63 @@ class ChromaGuides:
                     from chromadb.config import Settings
                     self.directory.mkdir(parents=True, exist_ok=True)
                     self.client = chromadb.PersistentClient(path=str(self.directory), settings=Settings(anonymized_telemetry=False))
-            return self.client.get_or_create_collection(name=space_name(configuration), embedding_function=None,
-                                                       configuration={'hnsw':{'space':'cosine'}})
+            name=space_name(configuration)
+            if name not in self.collections:
+                self.collections[name]=self.client.get_or_create_collection(name=name,embedding_function=None,configuration={'hnsw':{'space':'cosine'}})
+                while len(self.collections)>8:self.collections.popitem(last=False)
+            self.collections.move_to_end(name)
+            return self.collections[name]
 
     def _topic_filter(self, configuration, topic):
         names=self.known_topics(configuration)
         canonical=names.get(topic,topic)
         return {'topic':{'$in':list({canonical,topic,*[n for n,c in names.items() if c==canonical]})}}
 
-    def query(self, configuration, vector, *, topic=None, sections=()):
+    def query(self, configuration, vector, *, topic=None, sections=(), expand=False):
         with self.lock:
             collection = self.collection(configuration)
             count=collection.count()
             if not count: return []
             cutoff = int(time.time()) - configuration['max_age_days'] * 86400
+            where=({'$and':[{'fetched_at':{'$gte':cutoff}},self._topic_filter(configuration,topic)]} if topic else {'fetched_at':{'$gte':cutoff}})
             rows = collection.query(query_embeddings=[vector], n_results=min(count,configuration['top_k']*8),
-                                    where=({'$and':[{'fetched_at':{'$gte':cutoff}},self._topic_filter(configuration,topic)]} if topic else {'fetched_at':{'$gte':cutoff}}), include=['documents','metadatas','distances'])
+                                    where=where,include=['documents','metadatas','distances'])
         hits = [];seen=set()
         for text, metadata, distance in zip(rows['documents'][0], rows['metadatas'][0], rows['distances'][0]):
             score = 1 - distance
             if score >= configuration['threshold'] and text not in seen:
                 seen.add(text)
                 hits.append({'text':text, 'score':score, **metadata})
+        if expand and topic and hits:
+            # Semantic hits anchor the identity. Fetch neighbouring pieces of
+            # the same sourced section so token splitting cannot lose an
+            # exception/condition, and overview answers can cover all sections.
+            with self.lock:related=collection.get(where=where,limit=256,include=['documents','metadatas'])
+            groups={}
+            for text,meta in zip(related['documents'],related['metadatas']):
+                groups.setdefault((meta['topic'],meta['section'],meta['url']),[]).append((text,meta))
+            expanded=[];used=set()
+            for anchor in hits:
+                key=(anchor['topic'],anchor['section'],anchor['url'])
+                if key in used:continue
+                pieces=sorted(groups.get(key,[]),key=lambda p:p[1].get('chunk_index',0))
+                expanded.append({**anchor,'text':'\n'.join(p[0] for p in pieces) or anchor['text']});used.add(key)
+            for key,pieces in groups.items():
+                if key in used or key[1] not in sections:continue
+                pieces.sort(key=lambda p:p[1].get('chunk_index',0))
+                expanded.append({'text':'\n'.join(p[0] for p in pieces),'score':None,**pieces[0][1]})
+            hits=expanded
         selected=[]
         for section in sections:
             match=next((h for h in hits if h.get('section')==section and h not in selected),None)
             if match:selected.append(match)
-        return (selected+[h for h in hits if h not in selected])[:configuration['top_k']]
+        limit=max(configuration['top_k'],len(sections)) if expand else configuration['top_k']
+        result=[];size=0;seen=set()
+        for hit in (selected+[h for h in hits if h not in selected]):
+            if hit['text'] in seen or len(result)>=limit:continue
+            if size+len(hit['text'])>16000:continue
+            result.append(hit);seen.add(hit['text']);size+=len(hit['text'])
+        return result
 
     def has_guides(self, configuration, topic=None):
         with self.lock:
@@ -109,6 +147,9 @@ class ChromaGuides:
     def _topic_rows(self, configuration):
         result=[];offset=0
         with self.lock:
+            identity=(space_name(configuration),configuration['max_age_days'])
+            cached=self.topic_cache.get(identity)
+            if cached and time.monotonic()-cached[0]<5:return cached[1]
             collection=self.collection(configuration)
             where={'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}}
             while True:
@@ -116,6 +157,8 @@ class ChromaGuides:
                 result.extend(rows['metadatas'])
                 if len(rows['ids'])<256:break
                 offset+=256
+            self.topic_cache[identity]=(time.monotonic(),result)
+            while len(self.topic_cache)>8:self.topic_cache.popitem(last=False)
         return result
 
     def known_topics(self, configuration):
@@ -146,12 +189,14 @@ class ChromaGuides:
         if len(chunks) != len(vectors): raise ValueError('Chunk/vector count differs')
         # One ID per public source/topic/section/chunk index: refresh replaces old
         # claims instead of accumulating conflicting historical variants.
-        ids=[]; groups={}
+        ids=[]; groups={};indices=[]
         for c in chunks:
             group=(c.url,c.topic,c.section); index=groups.get(group,0); groups[group]=index+1
+            indices.append(index)
             ids.append(hashlib.sha256(json.dumps([*group,index],ensure_ascii=False).encode()).hexdigest())
-        metadata = [{'title':c.title,'url':c.url,'fetched_at':c.fetched_at,'topic':c.topic,'section':c.section,'identity_quote':c.identity_quote,'aliases':c.aliases} for c in chunks]
+        metadata = [{'title':c.title,'url':c.url,'fetched_at':c.fetched_at,'topic':c.topic,'section':c.section,'identity_quote':c.identity_quote,'aliases':c.aliases,'chunk_index':i,'content_kind':c.content_kind} for c,i in zip(chunks,indices)]
         with self.lock:
+            self.topic_cache.clear()
             collection=self.collection(configuration)
             collection.upsert(ids=ids, documents=[c.text for c in chunks], embeddings=vectors, metadatas=metadata)
             keep=set(ids)
@@ -167,30 +212,18 @@ class LazyWriter:
         self.store = store; self.jobs = queue.Queue(maxsize=8); self.lock = threading.RLock()
         self.thread = None; self.pending = set(); self.closed = False
         self.saved = self.failed = 0; self.last_status = 'idle'
-        self.model_calls = self.tokens = 0; self.usage_complete = True
-
-    def record_usage(self, usage):
-        with self.lock:
-            self.model_calls += usage['model_calls']
-            self.tokens += usage.get('known_tokens',{}).get('total_tokens') or 0
-            self.usage_complete = self.usage_complete and usage['usage_complete']
-
-    def submit_lazy(self, configuration, identity, prepare, embeddings, guard=lambda:None):
-        return self._enqueue(configuration,identity,None,embeddings,guard,prepare)
+        self.completed=0;self.last_job={}
 
     def submit(self, configuration, chunks, embeddings, guard=lambda:None):
-        return self._enqueue(configuration,[c.__dict__ for c in chunks],tuple(chunks),embeddings,guard,None)
-
-    def _enqueue(self, configuration, identity, chunks, embeddings, guard, prepare):
-        fingerprint = hashlib.sha256(json.dumps([space_name(configuration),identity],sort_keys=True).encode()).hexdigest()
+        fingerprint=hashlib.sha256(json.dumps([space_name(configuration),[c.__dict__ for c in chunks]],sort_keys=True).encode()).hexdigest()
         with self.lock:
-            if self.closed: return 'closed'
-            if fingerprint in self.pending: return 'pending'
-            try: self.jobs.put_nowait((fingerprint,dict(configuration),chunks,embeddings,guard,prepare))
-            except queue.Full: self.last_status = 'queue_full'; return 'queue_full'
-            self.pending.add(fingerprint); self.last_status = 'queued'
+            if self.closed:return 'closed'
+            if fingerprint in self.pending:return 'pending'
+            try:self.jobs.put_nowait((fingerprint,dict(configuration),tuple(chunks),embeddings,guard))
+            except queue.Full:self.last_status='queue_full';return 'queue_full'
+            self.pending.add(fingerprint);self.last_status='queued'
             if self.thread is None or not self.thread.is_alive():
-                self.thread = threading.Thread(target=self._work,name='rag-lazy-update',daemon=True); self.thread.start()
+                self.thread=threading.Thread(target=self._work,name='rag-lazy-update',daemon=True);self.thread.start()
         return 'queued'
 
     def _work(self):
@@ -200,34 +233,42 @@ class LazyWriter:
                 with self.lock:
                     if self.closed: return
                 continue
-            fingerprint, configuration, chunks, embeddings, original_guard, prepare = job
+            fingerprint, configuration, chunks, embeddings, original_guard = job
+            started=time.perf_counter();timings={}
             def guard():
                 with self.lock:
                     if self.closed:raise RuntimeError('Lazy writer is closed')
                 original_guard()
             try:
                 guard()
-                if prepare:chunks=prepare(guard)
                 if not chunks:raise ValueError('No reusable guides')
                 vectors=[]
                 deadline=time.monotonic()+(180 if configuration.get('provider')=='local' else 90)
+                split_started=time.perf_counter()
                 if configuration.get('provider')=='local':
                     from dataclasses import replace
                     chunks=tuple(replace(c,text=part) for c in chunks for part in embeddings.split(c.text))
+                timings['split_ms']=round((time.perf_counter()-split_started)*1000,2)
+                embed_started=time.perf_counter()
                 for start in range(0,len(chunks),32):
                     vectors.extend(embeddings.embed([c.text for c in chunks[start:start+32]],deadline=deadline,guard=guard))
-                guard(); self.store.upsert(configuration,chunks,vectors)
+                timings['embedding_ms']=round((time.perf_counter()-embed_started)*1000,2)
+                guard();write_started=time.perf_counter();self.store.upsert(configuration,chunks,vectors)
+                timings['storage_ms']=round((time.perf_counter()-write_started)*1000,2)
                 with self.lock: self.saved += len(chunks); self.last_status = 'saved'
             except Exception:
                 # No provider message, keys, user input or retry in status/logs.
                 with self.lock: self.failed += 1; self.last_status = 'failed'
             finally:
-                with self.lock: self.pending.discard(fingerprint)
+                with self.lock:
+                    self.completed+=1;self.last_job={**timings,'total_ms':round((time.perf_counter()-started)*1000,2),'chunks':len(chunks)}
+                    if configuration.get('provider')=='local':self.last_job['device']=getattr(embeddings,'runtime',{}).get('preferred_device','unknown')
+                    self.pending.discard(fingerprint)
                 self.jobs.task_done()
 
     def snapshot(self):
         with self.lock: return {'pending':len(self.pending),'saved_chunks':self.saved,'failed_updates':self.failed,'status':self.last_status,
-                               'model_calls':self.model_calls,'known_tokens':self.tokens,'usage_complete':self.usage_complete}
+                               'model_calls':0,'known_tokens':0,'usage_complete':True,'completed_jobs':self.completed,'last_job':dict(self.last_job)}
 
     def close(self, timeout=2):
         with self.lock: self.closed = True; thread = self.thread

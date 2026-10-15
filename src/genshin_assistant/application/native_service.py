@@ -680,7 +680,11 @@ def main():
     if hasattr(sys.stdin,'reconfigure'):sys.stdin.reconfigure(encoding='utf-8')
     def send(body):output.write(json.dumps(body,ensure_ascii=False,default=str)+'\n');output.flush()
     request_id=None
-    service=AssistantService(args.data_dir,args.workbook,lambda value:send({'event':'progress','id':request_id,'message':value if isinstance(value,str) else value.get('target','')+'：'+value.get('status','')}))
+    def progress(value):
+        if isinstance(value,dict) and value.get('type')=='answer_preview':
+            send({'event':'ai_answer_preview','id':request_id,'text':value['text']})
+        else:send({'event':'progress','id':request_id,'message':value if isinstance(value,str) else value.get('target','')+'：'+value.get('status','')})
+    service=AssistantService(args.data_dir,args.workbook,progress)
     for line in sys.stdin:
         if len(line)>4_000_000:send({'id':None,'ok':False,'error':'请求过大。'});continue
         trace=None;context_token=None

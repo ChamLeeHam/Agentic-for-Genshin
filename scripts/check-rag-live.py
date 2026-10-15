@@ -4,7 +4,7 @@
 No example roles or identity mappings are built into this command. Supply a JSON
 array of strings or {"label": ..., "question": ...} objects via --cases.
 """
-import argparse,json,sys,time,shutil
+import argparse,json,sys,time,shutil,re
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -39,10 +39,22 @@ def main():
             question=case['question'];label=case.get('label',str(index))
             print(json.dumps({'event':'starting','index':index,'label':label},ensure_ascii=False),flush=True)
             before=client.knowledge.writer.snapshot();started=time.monotonic()
+            preview_times=[]
+            def progress(value):
+                if isinstance(value,dict) and value.get('type')=='answer_preview':
+                    assert '<rag_evidence>' not in value['text']
+                    preview_times.append(round((time.monotonic()-started)*1000,2))
+                    if len(preview_times)==1:print(json.dumps({'event':'first_preview','index':index,'elapsed_ms':preview_times[0]}),flush=True)
             try:
-                result=client.chat([{'role':'user','content':question}],web=case.get('web'),pipeline=False)
+                result=client.chat([{'role':'user','content':question}],web=case.get('web'),pipeline=False,emit=progress)
                 elapsed=round((time.monotonic()-started)*1000)
                 row={'label':label,'question':question,'wall_ms':elapsed,**result}
+                traces=client.runs()['requests']['recent']
+                trace=next((t for t in traces if t.get('request_id')==result.get('request_id')),None)
+                if trace:row['request_timing']=trace.get('timing',trace.get('timings'))
+                row['answer_chars']=len(result['text'])
+                row['preview']={'first_ms':preview_times[0] if preview_times else None,'updates':len(preview_times)}
+                row['cited_source_ids']=sorted(set(re.findall(r'\[(S\d+)\]',result['text'])))
                 print(json.dumps({'event':'answer_ready','index':index,'elapsed_ms':elapsed,'rag':result.get('rag'),'web_queries':result['web_queries'],'tokens':result['reported_tokens']},ensure_ascii=False),flush=True)
                 # Deliberately excluded from answer latency; ensure the next case
                 # observes a fully completed lazy update, not an arbitrary sleep.
@@ -53,10 +65,12 @@ def main():
                                    'known_tokens':after['known_tokens']-before['known_tokens'],
                                    'failed_updates':after['failed_updates']-before['failed_updates'],
                                    'saved_chunks':after['saved_chunks']-before['saved_chunks'],'usage_complete':after['usage_complete']}
+                row['background']['local_processing']=after.get('last_job') if after.get('completed_jobs',0)>before.get('completed_jobs',0) else None
                 row['corpus_topics']=sorted(set(client.knowledge.store.known_topics(client.config['rag']).values()))
                 corpus=client.knowledge.store.collection(client.config['rag']).get(include=['documents','metadatas'],limit=300)
                 row['corpus_evidence']=[{'topic':meta['topic'],'aliases':json.loads(meta.get('aliases','[]')),
-                                         'identity_quote':meta.get('identity_quote',''),'url':meta['url'],'excerpt':text[:500]}
+                                         'identity_quote':meta.get('identity_quote',''),'section':meta['section'],'content_kind':meta.get('content_kind','summary'),
+                                         'url':meta['url'],'excerpt':text[:4096]}
                                         for text,meta in zip(corpus['documents'],corpus['metadatas'])]
             except Exception as exc:
                 row={'label':label,'question':question,'error':client.redact(str(exc)),'wall_ms':round((time.monotonic()-started)*1000)}

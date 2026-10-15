@@ -156,6 +156,7 @@ struct AIPage: View {
                 ForEach(model.aiDisplay.indices, id: \.self) { i in let message = model.aiDisplay[i]
                     VStack(alignment: .leading, spacing: 8) { Text(message.text("role") == "user" ? "你" : "AI 助手").font(.caption.bold()).foregroundStyle(.secondary); Text(message.text("content")).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.padding(14).background(message.text("role") == "user" ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                 }
+                AIStreamingPreview(backend: model.backend)
                 Toggle("本次离线回答（不调用联网工具）", isOn: $offline)
                 TextEditor(text: $input).font(.body).frame(minHeight: 110).overlay(RoundedRectangle(cornerRadius: 8).stroke(.secondary.opacity(0.3)))
                 ForEach(attachments, id: \.self) { Text(URL(fileURLWithPath: $0).lastPathComponent).font(.caption) }
@@ -169,6 +170,8 @@ struct AIPage: View {
                 if !requestInfo.object("rag").isEmpty {
                     let rag = requestInfo.object("rag")
                     Text(ragSummary(rag)).font(.caption).foregroundStyle(.secondary)
+                    let timing = rag.object("timings_ms")
+                    Text("本机检索 " + AIRecordPresentation.seconds(timing, "retrieval_ms") + " · 模型回答 " + AIRecordPresentation.seconds(timing, "answer_model_ms")).font(.caption).foregroundStyle(.secondary)
                 }
                 Button("查看运行记录") { showRequests = true }
                 Text("聊天仅保留在内存中。模型和搜索请求按服务商额度计费。").font(.caption).foregroundStyle(.secondary)
@@ -284,7 +287,7 @@ struct AIPage: View {
         case "知识库":
             Toggle("启用本机公用攻略知识库", isOn: $ragEnabled)
             Picker("Embedding 方式", selection: $embeddingProvider) {
-                Text("本地中文模型（无需密钥）").tag("local"); Text("OpenAI 兼容 API").tag("api")
+                Text("本地多语言模型（无需密钥）").tag("local"); Text("OpenAI 兼容 API").tag("api")
             }.onChange(of: embeddingProvider) {
                 if embeddingProvider == "local" { embeddingModel = "multilingual-e5-base-fp16"; embeddingDimensions = "768"; ragThreshold = "0.80" }
                 else if embeddingModel == "multilingual-e5-base-fp16" { embeddingModel = "text-embedding-3-small"; embeddingDimensions = "1536"; ragThreshold = "0.75" }
@@ -306,6 +309,8 @@ struct AIPage: View {
             Button("读取本机知识库状态") { model.perform("ai_rag_status") { ragSnapshot = $0 as? Object ?? [:] } }
             if !ragSnapshot.isEmpty {
                 Text("已保存配置的集合：\(ragSnapshot.text("chunks", "未启用")) 条攻略 · 待更新 \(ragSnapshot.object("writer").text("pending", "0")) · 写入失败 \(ragSnapshot.object("writer").text("failed_updates", "0"))").font(.caption)
+                let job = ragSnapshot.object("writer").object("last_job")
+                if !job.isEmpty { Text("最近本地更新：分块 " + AIRecordPresentation.seconds(job, "split_ms") + " · Embedding " + AIRecordPresentation.seconds(job, "embedding_ms") + " · 写入 " + AIRecordPresentation.seconds(job, "storage_ms")).font(.caption).foregroundStyle(.secondary) }
                 if embeddingProvider == "local" {
                     Text(ragSnapshot.flag("local_installed") ? "本地模型已安装" : "本地模型尚未安装").font(.caption)
                     let runtime = ragSnapshot.object("local_runtime")
@@ -395,5 +400,17 @@ struct FAQPage: View {
     var body: some View {
         VStack(spacing: 18) { ForEach(sections.indices, id: \.self) { i in let section = sections[i]; Card(section.text("section")) { ForEach(section.rows("items").indices, id: \.self) { j in let item = section.rows("items")[j]; DisclosureGroup(item.text("question")) { Text(item.text("answer")).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10).textSelection(.enabled) } } } } }
         .onAppear { model.perform("faq") { sections = $0 as? [Object] ?? [] } }
+    }
+}
+
+private struct AIStreamingPreview: View {
+    @ObservedObject var backend: Backend
+    var body: some View {
+        if !backend.aiPreview.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("AI 助手 · 正在生成，完成后保存到本轮对话").font(.caption.bold()).foregroundStyle(.secondary)
+                Text(backend.aiPreview).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(14).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 }

@@ -18,7 +18,13 @@ class ChatFixture(BaseHTTPRequestHandler):
         if self.path!='/v1/chat/completions':self.send_error(404);return
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         calls.append(body)
-        text=json.dumps({'topic':'角色甲','confidence':.95},ensure_ascii=False) if 'candidates' in body['messages'][-1]['content'] else '角色甲玩法：本机攻略测试回答。'
+        if 'candidates' not in body['messages'][-1]['content']:
+            self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+            for part in ('角色甲玩法：本机攻略测试回答。'*5,' Synthetic public gameplay fixture.'):
+                event={'choices':[{'index':0,'delta':{'content':part},'finish_reason':None}]}
+                self.wfile.write(('data: '+json.dumps(event,ensure_ascii=False)+'\n\n').encode());self.wfile.flush();time.sleep(.2)
+            self.wfile.write(b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');self.wfile.flush();return
+        text=json.dumps({'topic':'角色甲','confidence':.95},ensure_ascii=False)
         raw=json.dumps({'choices':[{'message':{'role':'assistant','content':text},'finish_reason':'stop'}]},ensure_ascii=False).encode()
         self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
     def log_message(self,*args):pass
@@ -46,6 +52,9 @@ try:
         replies={row['id']:row for line in result.stdout.splitlines() if (row:=json.loads(line)).get('id') and 'ok' in row}
         assert result.returncode==0 and len(replies)==6,'Packaged service failed'
         assert all(row['ok'] for row in replies.values()),{i:row.get('error') for i,row in replies.items() if not row['ok']}
+        previews=[json.loads(line) for line in result.stdout.splitlines() if json.loads(line).get('event')=='ai_answer_preview']
+        assert {p['id'] for p in previews}=={3,5},'Packaged streamed answer previews missing'
+        assert all('rag_evidence' not in p['text'] for p in previews)
         assert replies[2]['result']['local_installed'] is True
         for identity in (3,5):
             rag=replies[identity]['result']['rag']

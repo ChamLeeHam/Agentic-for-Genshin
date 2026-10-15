@@ -367,27 +367,6 @@ class LLMClient:
             if stage in ('intent','format'):settings={**settings,'output_tokens':min(c['output_tokens'],2048)}
             images=any(isinstance(row.get('content'),list) and any(p.get('type')=='image_url' for p in row['content']) for row in rows)
             return self._agent_completion(rows,tools,deadline,settings,int(images),guard)
-        def rag_clean(payload,prompt,check):
-            from dataclasses import replace
-            from langchain_core.messages import AIMessage
-            from genshin_assistant.ai.harness import RunLimits
-            # Runs on the bounded lazy-writer thread. Public sources only;
-            # fresh budget, same provider/model snapshot, no request context.
-            limits=replace(RunLimits(),model_calls=1,tool_calls=0,timeout=min(90,c['time_limits']['model']))
-            background=self.agent.manager.begin(scope,(),check,limits);background.rag=True
-            token=ACTIVE_RUN.set(background);error=None
-            try:
-                with background.stage_span('organize'):
-                    rows=[{'role':'system','content':prompt},{'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
-                    background.budget.model_call(sum(len(r['content']) for r in rows))
-                    choice=self._agent_completion(rows,[],background.effective_deadline(),c,0,check)
-                    message=choice['message']
-                    if message.get('tool_calls') or not isinstance(message.get('content'),str):raise ValueError('Invalid guide response')
-                    return AIMessage(content=message['content'],response_metadata={'finish_reason':choice.get('finish_reason')})
-            except Exception as exc:error=exc;raise
-            finally:
-                self.knowledge.writer.record_usage(background.usage.snapshot())
-                ACTIVE_RUN.reset(token);self.agent.manager.finish(background,error)
         try:
             if session_id is not None and (not isinstance(session_id,str) or not re.fullmatch(r'[0-9a-f]{32}',session_id)):
                 raise LLMError('会话标识无效，请开始新对话。')
@@ -396,7 +375,7 @@ class LLMClient:
             result=self.agent.invoke(c['model'],clean,complete,web_enabled=c['web_enabled'] if web is None else web,
                                      secret=c['api_key'],guard=guard,scope=scope,emit=emit,
                                      time_limits=c['time_limits'],
-                                     knowledge=self.knowledge if model_override is None else None,rag_configuration=c['rag'],rag_write_guard=write_guard,rag_clean=rag_clean,
+                                     knowledge=self.knowledge if model_override is None else None,rag_configuration=c['rag'],rag_write_guard=write_guard,
                                      search_provider=c['search_provider'],search_api_key=c['search_keys'].get(c['search_provider'],''),search_secrets=tuple([*c['search_keys'].values(),c['rag']['api_key']]),
                                      pipeline=PipelineOptions(enabled=c['multi_agent_enabled'] if pipeline is None else pipeline,
                                          intent_model=c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],format_mode=c['format_mode'],review_mode=c['review_mode']))
@@ -504,6 +483,8 @@ class LLMClient:
                             first_content=True
                             if active:active.event('first_content')
                         check_interface()
+                        if active and active.stage=='answer' and hasattr(active,'answer_preview'):
+                            active.answer_preview.publish(''.join(reader.text))
             try:
                 body=reader.result();choice=body['choices'][0]
                 if not isinstance(choice,dict) or not isinstance(choice.get('message'),dict):raise ValueError()

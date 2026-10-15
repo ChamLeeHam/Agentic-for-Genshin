@@ -21,6 +21,11 @@ def chunk(text=TEXT, timestamp=None):
     return GuideChunk(text,'原神测试攻略',SOURCE['url'],int(time.time()) if timestamp is None else timestamp,'测试角色','圣遗物')
 
 
+def indexed(text='依据正文具体回答',topic='原神角色',source='S1'):
+    data={'evidence':[{'topic':topic,'section':'圣遗物','source_id':source,'paragraph_ids':[1]}]}
+    return text+'\n<rag_evidence>'+json.dumps(data,ensure_ascii=False)+'</rag_evidence>'
+
+
 class StoreTests(unittest.TestCase):
     def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.store=ChromaGuides(self.tmp.name)
     def tearDown(self):self.tmp.cleanup()
@@ -59,6 +64,14 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.resolve_name_hint(RAG,'别名甲'),'角色甲')
         hits=self.store.query(RAG,[1.,0.],topic='FictionalOne')
         self.assertEqual({h['section'] for h in hits},{'武器','配队'})
+    def test_neighbour_expansion_preserves_conditions_and_six_sections(self):
+        sections=('机制','武器','圣遗物','配队','操作','天赋')
+        chunks=[GuideChunk('公开内容 '+section,'来源',SOURCE['url'],int(time.time()),'角色甲',section) for section in sections]
+        chunks.insert(2,GuideChunk('仅限护盾生效，无盾不获得增益','来源',SOURCE['url'],int(time.time()),'角色甲','武器'))
+        self.store.upsert(RAG,chunks,[[1.,0.]]*len(chunks))
+        hits=self.store.query(RAG,[1.,0.],topic='角色甲',sections=sections,expand=True)
+        self.assertEqual(len(hits),6)
+        self.assertIn('无盾不获得增益',next(h['text'] for h in hits if h['section']=='武器'))
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -162,42 +175,45 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertEqual(body['model'],CONFIG['model']);self.assertNotIn('tools',body)
         self.assertIn(TEXT,body['messages'][0]['content'])
         self.assertEqual(self.journal()['usage']['model_calls'],1)
-    def test_miss_answers_before_cleaning_and_keeps_private_context_out_of_cache(self):
-        self.http.post.side_effect=[response(json.dumps({'query':'原神 测试角色 圣遗物 攻略'})),response('依据正文具体回答'),response(json.dumps(GUIDE,ensure_ascii=False))]
-        result=self.client.chat([{'role':'user','content':'PRIVATE 之前的会话'},{'role':'assistant','content':'PRIVATE 回答'},{'role':'user','content':'原神角色圣遗物攻略'}])
+    def test_named_cross_language_hits_reuse_query_vector_not_answers(self):
+        self.store.query.return_value=[{'text':TEXT,'title':SOURCE['title'],'url':SOURCE['url'],'fetched_at':int(time.time()),'section':'圣遗物'}]
+        self.http.post.side_effect=[response('中文回答'),response('English answer')]
+        self.client.chat([{'role':'user','content':'丝柯克攻略'}])
+        result=self.client.chat([{'role':'user','content':'Skirk build guide'}])
+        self.assertTrue(result['rag']['timings_ms']['query_vector_cached'])
+        self.embedding.embed.assert_called_once();self.assertEqual(self.http.post.call_count,2)
+    def test_miss_reuses_foreground_index_without_background_llm(self):
+        self.http.post.side_effect=[response('{"query":"原神 攻略"}'),response(indexed('PRIVATE 个性化回答'))]
+        result=self.client.chat([{'role':'user','content':'PRIVATE 旧会话'},{'role':'assistant','content':'PRIVATE'},{'role':'user','content':'原神角色圣遗物攻略'}])
         self.client.knowledge.writer.jobs.join()
-        self.assertEqual(result['rag']['status'],'miss');self.assertEqual(result['rag']['update'],'queued')
-        self.assertEqual(result['model_calls'],2);self.assertEqual(result['web_queries'],1)
-        self.assertEqual(result['text'].split('\n')[0],'依据正文具体回答')
-        bodies=[c.kwargs['json'] for c in self.http.post.call_args_list]
-        self.assertTrue(all(b['model']==CONFIG['model'] and 'tools' not in b for b in bodies))
-        self.assertIn('PRIVATE',json.dumps(bodies[1]));self.assertNotIn('PRIVATE',json.dumps(bodies[2]))
+        self.assertEqual(result['rag']['update'],'queued');self.assertEqual(result['model_calls'],2)
+        self.assertEqual(self.http.post.call_count,2)
         chunks=self.store.upsert.call_args.args[1]
-        self.assertTrue(all('PRIVATE' not in c.text for c in chunks));self.assertEqual(self.journal()['usage']['model_calls'],2)
-        self.assertEqual(self.client.knowledge.writer.snapshot()['model_calls'],1)
-    def test_bad_background_cleaning_does_not_discard_answer_or_write(self):
-        bad={'guides':[{**GUIDE['guides'][0],'source_ids':['fake']}]}
-        self.http.post.side_effect=[response('{"query":"原神 攻略"}'),response('正文回答'),response(json.dumps(bad))]
+        self.assertTrue(all(c.content_kind=='source' and 'PRIVATE' not in c.text for c in chunks))
+        self.assertIn(TEXT,chunks[0].text);self.assertNotIn('rag_evidence',result['text'])
+        self.assertEqual(self.client.knowledge.writer.snapshot()['model_calls'],0)
+        self.assertEqual(self.journal()['usage']['model_calls'],2)
+
+    def test_bad_index_does_not_discard_answer_or_start_another_call(self):
+        self.http.post.side_effect=[response('{"query":"原神 攻略"}'),response(indexed('正文回答',source='fake'))]
         result=self.client.chat([{'role':'user','content':'原神攻略'}])
-        self.client.knowledge.writer.jobs.join()
-        self.assertTrue(result['commit_allowed']);self.store.upsert.assert_not_called();self.assertEqual(self.http.post.call_count,3)
-        self.assertEqual(self.client.knowledge.writer.snapshot()['failed_updates'],1)
-        self.journal()
-    def test_slow_background_model_does_not_hold_answer(self):
-        entered=threading.Event();release=threading.Event();calls=[]
-        def complete(*args,**kwargs):
-            calls.append(kwargs['json'])
-            if len(calls)==1:return response('{"query":"原神 攻略"}')
-            if len(calls)==2:return response('先交付的回答')
-            entered.set();release.wait(5);return response(json.dumps(GUIDE))
-        self.http.post.side_effect=complete
+        self.assertTrue(result['commit_allowed']);self.store.upsert.assert_not_called()
+        self.assertEqual(self.http.post.call_count,2);self.assertEqual(result['rag']['cache_validation'],'invalid_index')
+
+    def test_slow_local_embedding_does_not_hold_answer(self):
+        entered=threading.Event();release=threading.Event()
+        def embed(*args,**kwargs):
+            if not kwargs.get('query'):entered.set();release.wait(3)
+            return [[1.,0.]]
+        self.embedding.embed.side_effect=embed
+        self.http.post.side_effect=[response('{"query":"原神 攻略"}'),response(indexed('先交付的回答'))]
         try:
             result=self.client.chat([{'role':'user','content':'原神攻略'}])
-            self.assertIn('先交付的回答',result['text'])
-            self.assertEqual(result['model_calls'],2)
-            self.assertTrue(entered.wait(1));self.store.upsert.assert_not_called()
+            self.assertIn('先交付',result['text']);self.assertTrue(entered.wait(1))
+            self.store.upsert.assert_not_called();self.assertEqual(self.http.post.call_count,2)
         finally:release.set();self.client.knowledge.writer.jobs.join()
         self.store.upsert.assert_called_once()
+
     def test_search_without_body_is_not_cached(self):
         self.client.agent.search.search.return_value={'status':'ok','results':[{k:v for k,v in SOURCE.items() if k!='content'}]}
         self.http.post.return_value=response('{"query":"原神 攻略"}')
@@ -205,7 +221,7 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertFalse(result['commit_allowed']);self.assertIn('正文',result['text']);self.store.upsert.assert_not_called()
     def test_partial_hit_searches_when_requested_dimension_is_missing(self):
         self.store.query.return_value=[{'text':TEXT,'title':SOURCE['title'],'url':SOURCE['url'],'fetched_at':int(time.time()),'section':'配队'}]
-        self.http.post.side_effect=[response('{"query":"原神 圣遗物 攻略"}'),response('补足圣遗物回答'),response(json.dumps(GUIDE))]
+        self.http.post.side_effect=[response('{"query":"原神 圣遗物 攻略"}'),response(indexed('补足圣遗物回答'))]
         result=self.client.chat([{'role':'user','content':'原神角色圣遗物攻略'}])
         self.client.knowledge.writer.jobs.join()
         self.assertEqual(result['rag']['status'],'partial_miss');self.assertEqual(result['web_queries'],1)
@@ -217,7 +233,7 @@ class RagIntegrationTests(unittest.TestCase):
         self.embedding.embed.assert_not_called();self.store.query.assert_not_called()
     def test_embedding_failure_uses_search_and_reports_unavailable(self):
         self.embedding.embed.side_effect=EmbeddingError('failed')
-        self.http.post.side_effect=[response('{"query":"原神 攻略"}'),response('具体回答'),response(json.dumps(GUIDE))]
+        self.http.post.side_effect=[response('{"query":"原神 攻略"}'),response(indexed('具体回答'))]
         result=self.client.chat([{'role':'user','content':'原神攻略'}]);self.client.knowledge.writer.jobs.join()
         self.assertEqual(result['rag']['status'],'unavailable');self.assertEqual(self.client.knowledge.writer.snapshot()['failed_updates'],1)
     def test_cancel_during_lookup_does_not_search_or_answer(self):
@@ -228,11 +244,12 @@ class RagIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(LLMError,'配置已改变'):
             self.client.chat([{'role':'user','content':'原神攻略'}])
         self.http.post.assert_not_called();self.client.agent.search.search.assert_not_called();self.store.upsert.assert_not_called()
-    def test_truncated_cleaning_is_not_cached(self):
-        self.http.post.side_effect=[response('{"query":"原神 攻略"}'),response('正文回答'),Response({'choices':[{'message':{'content':json.dumps(GUIDE)},'finish_reason':'length'}]})]
+    def test_truncated_index_is_not_cached_and_does_not_leak_metadata(self):
+        self.http.post.side_effect=[response('{"query":"原神 攻略"}'),Response({'choices':[{'message':{'content':indexed('正文回答')},'finish_reason':'length'}]})]
         result=self.client.chat([{'role':'user','content':'原神攻略'}])
-        self.client.knowledge.writer.jobs.join()
-        self.assertTrue(result['commit_allowed']);self.store.upsert.assert_not_called();self.assertEqual(self.http.post.call_count,3)
+        self.assertTrue(result['commit_allowed']);self.store.upsert.assert_not_called()
+        self.assertEqual(self.http.post.call_count,2);self.assertNotIn('rag_evidence',result['text'])
+
     def test_secrets_never_reach_embedding_or_search(self):
         with self.assertRaisesRegex(LLMError,'密钥'):
             self.client.chat([{'role':'user','content':'原神攻略 '+RAG['api_key']}])
@@ -252,15 +269,12 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertEqual(result['rag']['status'],'identity_unavailable')
         self.assertFalse(result['commit_allowed']);self.http.post.assert_not_called()
         self.client.agent.search.search.assert_not_called();self.store.upsert.assert_not_called()
-    def test_named_miss_rejects_wrong_character_from_cleaner(self):
-        wrong={'guides':[{**GUIDE['guides'][0],'topic':'莫娜'}]}
-        self.http.post.side_effect=[response('该角色的正文回答'),response(json.dumps(wrong))]
+    def test_named_miss_rejects_wrong_character_from_index(self):
+        self.http.post.return_value=response(indexed('正文回答',topic='另一角色'))
         result=self.client.chat([{'role':'user','content':'丝柯克怎么玩'}])
-        self.client.knowledge.writer.jobs.join()
-        self.assertTrue(result['commit_allowed']);self.store.upsert.assert_not_called()
-        self.assertEqual(self.http.post.call_count,2)
-        keyword_input=self.http.post.call_args_list[0].kwargs['json']['messages'][-1]['content']
-        self.assertIn('丝柯克',keyword_input)
+        self.assertEqual(self.http.post.call_count,1);self.assertEqual(result['rag']['cache_validation'],'invalid_index')
+        self.store.upsert.assert_not_called()
+
     def test_non_corpus_question_cannot_automatically_call_web_tools(self):
         self.http.post.return_value=response('普通知识回答')
         self.client.chat([{'role':'user','content':'解释一下量子纠缠'}],pipeline=False)

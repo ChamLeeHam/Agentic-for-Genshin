@@ -19,6 +19,8 @@ struct LocalError: LocalizedError {
 
 @MainActor final class Backend: ObservableObject {
     @Published var progress = "正在启动本地服务…"
+    @Published var aiPreview = ""
+    private var aiRequestID: Int?
     @Published var unresolved: Int?
     private var process: Process?
     private var input: FileHandle?
@@ -78,10 +80,15 @@ struct LocalError: LocalizedError {
         }
     }
     private func receive(_ reply: Object) {
+        if reply.text("event") == "ai_answer_preview" {
+            if let id = reply["id"] as? Int, id == aiRequestID, pending[id] != nil { aiPreview = reply.text("text") }
+            return
+        }
         if reply["event"] != nil { progress = reply.text("message"); return }
         guard let id = reply["id"] as? Int else { return }
         timers.removeValue(forKey: id)?.cancel()
         let waiting = pending.removeValue(forKey: id)
+        if aiRequestID == id { aiPreview = ""; aiRequestID = nil }
         if waiting == nil, unresolved == id {
             recoveredReply = reply
             progress = "上次操作已返回结果，请点击核对上次操作。"
@@ -90,6 +97,7 @@ struct LocalError: LocalizedError {
         waiting?.resume(returning: reply)
     }
     private func ended() {
+        aiPreview = ""; aiRequestID = nil
         progress = "本地服务已停止，请重新打开软件。"
         for (_, continuation) in pending { continuation.resume(throwing: LocalError(message: progress)) }
         pending.removeAll(); timers.values.forEach { $0.cancel() }; timers.removeAll()
@@ -98,6 +106,7 @@ struct LocalError: LocalizedError {
         guard let process, process.isRunning, let input else { throw LocalError(message: "本地服务未运行，请重新打开软件。") }
         if unresolved != nil && !controls.contains(method) { throw LocalError(message: "上次操作尚未确认，请先核对上次操作。") }
         sequence += 1; let id = sequence; let mutation = writes.contains(method)
+        if method == "ai_chat" { aiPreview = ""; aiRequestID = id }
         let wire = try JSONSerialization.data(withJSONObject: ["id": id, "method": method, "params": params]) + Data([10])
         guard wire.count <= 4_000_000 else { throw LocalError(message: "请求内容过大，请压缩图片或减少图片数量后再发送。") }
         let reply = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Object, Error>) in
@@ -107,12 +116,14 @@ struct LocalError: LocalizedError {
                 try? await Task.sleep(nanoseconds: self?.controls.contains(method) == true ? 10_000_000_000 : AIRequestPolicyDraft.rpcTimeout(method))
                 guard !Task.isCancelled, let self, let waiting = self.pending.removeValue(forKey: id) else { return }
                 self.timers.removeValue(forKey: id)
+                if self.aiRequestID == id { self.aiPreview = ""; self.aiRequestID = nil }
                 if mutation { self.unresolved = id }
                 waiting.resume(throwing: LocalError(message: mutation ? "操作结果尚未确认，请核对上次操作，避免重复提交。" : "请求超时，请稍后读取状态。"))
             }
             do { try input.write(contentsOf: wire) }
             catch {
                 timers.removeValue(forKey: id)?.cancel(); pending.removeValue(forKey: id)
+                if aiRequestID == id { aiPreview = ""; aiRequestID = nil }
                 if mutation { unresolved = id }
                 continuation.resume(throwing: LocalError(message: "本地请求发送失败，请核对操作结果。"))
             }
