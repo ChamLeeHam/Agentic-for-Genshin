@@ -23,8 +23,25 @@ if [[ "${1:-}" == "--bundle" ]]; then
   "$repo_dir/.venv/bin/python" -m PyInstaller --noconfirm \
     --workpath "$output_dir/pyinstaller-work" --distpath "$output_dir/frozen" \
     "$repo_dir/packaging/macos/service.spec"
-  mkdir -p "$app_dir/Contents/Resources/backend"
-  cp -R "$output_dir/frozen/assistant_service/." "$app_dir/Contents/Resources/backend/"
+  # Replace the whole backend directory. Copying over signed Mach-O files can
+  # retain stale modules and macOS's cached signature for the old inode.
+  "$repo_dir/.venv/bin/python" - "$output_dir/frozen/assistant_service" "$app_dir/Contents/Resources/backend" <<'PYTHON'
+import shutil, sys, tempfile
+from pathlib import Path
+source, destination = map(Path, sys.argv[1:])
+staging = Path(tempfile.mkdtemp(prefix="backend-stage-", dir=destination.parent))
+backup = staging / "previous"
+try:
+    fresh = staging / "backend"
+    shutil.copytree(source, fresh)
+    if destination.exists(): destination.rename(backup)
+    try: fresh.rename(destination)
+    except Exception:
+        if backup.exists(): backup.rename(destination)
+        raise
+finally:
+    shutil.rmtree(staging)
+PYTHON
 fi
 icon_dir="$output_dir/AppIcon.iconset"
 mkdir -p "$icon_dir"

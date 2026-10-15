@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Offline package smoke test: real ONNX/Chroma and a loopback mock chat API."""
+import argparse,json,os,subprocess,sys,tempfile,threading,time
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+root=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(root/'src'))
+from genshin_assistant.ai.rag.config import DEFAULTS
+from genshin_assistant.ai.rag.store import ChromaGuides,GuideChunk
+from genshin_assistant.tools.providers.local_embeddings import LocalEmbeddings
+
+parser=argparse.ArgumentParser()
+parser.add_argument('--service',type=Path,default=root/'build-macos'/'原神小助手.app'/'Contents'/'Resources'/'backend'/'assistant_service')
+parser.add_argument('--device',choices=['auto','cpu'],default='cpu')
+args=parser.parse_args();calls=[]
+class ChatFixture(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path!='/v1/chat/completions':self.send_error(404);return
+        body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        calls.append(body)
+        text=json.dumps({'topic':'角色甲','confidence':.95},ensure_ascii=False) if 'candidates' in body['messages'][-1]['content'] else '角色甲玩法：本机攻略测试回答。'
+        raw=json.dumps({'choices':[{'message':{'role':'assistant','content':text},'finish_reason':'stop'}]},ensure_ascii=False).encode()
+        self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+    def log_message(self,*args):pass
+
+server=ThreadingHTTPServer(('127.0.0.1',0),ChatFixture)
+thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+try:
+    (root/'tmp').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root/'tmp',prefix='rag-package-') as folder:
+        data=Path(folder);configuration={**DEFAULTS,'enabled':True,'device':args.device}
+        quote='Synthetic Character A wears a turquoise cape and a brass monocle.'
+        text='角色甲 · 操作\n'+quote+' This is a fictional fixture. It describes a sword damage dealer that uses critical rate and critical damage, with water and ice teammates to improve its attack rotation.'
+        store=ChromaGuides(data/'知识库'/'chroma')
+        chunk=GuideChunk(text,'角色甲合成离线来源','https://example.com/fixture-role',int(time.time()),'角色甲','操作',quote)
+        store.upsert(configuration,[chunk],LocalEmbeddings(device='cpu').embed([text],deadline=time.monotonic()+60))
+        store.close()
+        LocalEmbeddings.reset_runtime_cache()
+        base=f'http://127.0.0.1:{server.server_port}/v1'
+        settings={'base_url':base,'model':'deepseek-fixture','remember':False,'web_enabled':True,'rag':configuration}
+        operations=[('ai_configure',settings),('ai_rag_status',{}),('ai_chat',{'messages':[{'role':'user','content':'戴黄铜单片眼镜披蓝绿斗篷的角色怎么用'}]}),
+                    ('ai_configure',{**settings,'model':'glm-fixture'}),('ai_chat',{'messages':[{'role':'user','content':'How do I play the character wearing a turquoise cape and a brass monocle?'}]}),('ai_rag_status',{})]
+        wire=''.join(json.dumps({'id':i,'method':method,'params':params})+'\n' for i,(method,params) in enumerate(operations,1))
+        result=subprocess.run([str(args.service.resolve()),'--data-dir',str(data),'--workbook',str(data/'cards.xlsx')],input=wire,text=True,capture_output=True,
+                              timeout=90,env={**os.environ,'GENSHIN_DATA_DIR':str(data)})
+        replies={row['id']:row for line in result.stdout.splitlines() if (row:=json.loads(line)).get('id') and 'ok' in row}
+        assert result.returncode==0 and len(replies)==6,'Packaged service failed'
+        assert all(row['ok'] for row in replies.values()),{i:row.get('error') for i,row in replies.items() if not row['ok']}
+        assert replies[2]['result']['local_installed'] is True
+        for identity in (3,5):
+            rag=replies[identity]['result']['rag']
+            assert rag['status']=='hit' and rag['entity']=='角色甲' and rag['retrieval_passes']==2,rag
+        assert len(calls)==4 and [row['model'] for row in calls]==['deepseek-fixture','deepseek-fixture','glm-fixture','glm-fixture']
+        assert all('tools' not in row and 'chat/completions' not in row['messages'][0]['content'] for row in calls)
+        runtime=replies[6]['result']['local_runtime']
+        assert runtime['loaded'] is True
+        print('Packaged inference backend: '+json.dumps(runtime,ensure_ascii=False))
+    print('Packaged ONNX inference + Chroma role→guide retrieval passed for DS and GLM fixtures; only four loopback identity/answer calls, no external API.')
+finally:
+    server.shutdown();server.server_close();thread.join(2)

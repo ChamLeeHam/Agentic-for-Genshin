@@ -49,6 +49,6 @@ struct AIRequestPolicyDraft {
     }
     // The backend owns deadlines. Allow its maximum budget plus reply/cleanup time.
     static func rpcTimeout(_ method: String) -> UInt64 {
-        ["ai_chat", "ai_test", "ai_search_test"].contains(method) ? 630_000_000_000 : 240_000_000_000
+        ["ai_chat", "ai_test", "ai_search_test", "ai_rag_install"].contains(method) ? 630_000_000_000 : 240_000_000_000
     }
 }

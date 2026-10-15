@@ -30,7 +30,7 @@ struct LocalError: LocalizedError {
     let root: URL
     let data: URL
     private let controls = Set(["state", "bot_status", "bot_stop", "ai_runs"])
-    private let writes = Set(["save_local", "header_add", "online_save", "gacha_fetch", "gacha_import", "gacha_export", "sign", "qr_commit", "logout", "qq_connect", "qq_forget", "bot_configure", "bot_panel_configure", "bot_start", "bot_group", "bot_forget", "ai_configure", "ai_forget", "panel_weights_save", "panel_export", "battle_export", "panel_owned_verify_finish", "battle_verify_finish", "ai_record_link", "ai_record_export", "ai_record_settings", "ai_capabilities_configure"])
+    private let writes = Set(["save_local", "header_add", "online_save", "gacha_fetch", "gacha_import", "gacha_export", "sign", "qr_commit", "logout", "qq_connect", "qq_forget", "bot_configure", "bot_panel_configure", "bot_start", "bot_group", "bot_forget", "ai_configure", "ai_forget", "panel_weights_save", "panel_export", "battle_export", "panel_owned_verify_finish", "battle_verify_finish", "ai_record_link", "ai_record_export", "ai_record_settings", "ai_capabilities_configure", "ai_rag_install"])
     init() {
         let resources = Bundle.main.resourceURL!
         let bundled = resources.appendingPathComponent("backend/assistant_service")

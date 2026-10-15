@@ -92,6 +92,17 @@ struct AIPage: View {
     @State private var reviewMode = "auto"
     @State private var capabilities = ModelCapabilityDraft()
     @State private var requestPolicy = AIRequestPolicyDraft()
+    @State private var ragEnabled = false
+    @State private var embeddingProvider = "local"
+    @State private var embeddingDevice = "auto"
+    @State private var embeddingBase = ""
+    @State private var embeddingKey = ""
+    @State private var embeddingModel = "multilingual-e5-base-fp16"
+    @State private var embeddingDimensions = "768"
+    @State private var ragThreshold = "0.80"
+    @State private var ragTopK = "3"
+    @State private var ragMaxAge = "30"
+    @State private var ragSnapshot: Object = [:]
     @State private var formatMode = "program"
     @State private var modelListProvider = ""
     @State private var tokens = "8192"
@@ -115,12 +126,19 @@ struct AIPage: View {
     func restore(_ result: Any) {
         let value = result as? Object ?? [:]
         requestPolicy.restore(value)
+        ragSnapshot = [:]
+        let rag = value.object("rag")
+        embeddingDevice = rag.text("device", "auto")
+        embeddingProvider = rag.text("provider", rag.text("base_url").isEmpty ? "local" : "api")
+        ragEnabled = rag.flag("enabled"); embeddingBase = rag.text("base_url")
+        embeddingModel = rag.text("model", "multilingual-e5-base-fp16"); embeddingDimensions = rag.text("dimensions", "768")
+        ragThreshold = rag.text("threshold", "0.80"); ragTopK = rag.text("top_k", "3"); ragMaxAge = rag.text("max_age_days", "30")
         base = value.text("base_url"); selectedModel = value.text("model"); provider = value.text("search_provider", "tavily"); remember = value.flag("remember"); group = value.flag("group_enabled"); web = value.flag("web_enabled"); multi = value.flag("multi_agent_enabled"); intent = value.text("intent_model"); review = value.text("review_model"); format = value.text("format_model"); reviewMode = value.text("review_mode", "auto"); formatMode = value.text("format_mode", "program"); capabilities.restore(value); tokens = value.text("output_tokens", "8192"); stream = value.flag("stream_enabled"); fast = value.flag("fast_mode")
     }
     var body: some View {
         HStack(alignment: .top, spacing: 18) {
             Card("AI 设置") {
-                Picker("设置分组", selection: $settingTab) { ForEach(["接口", "输出", "联网", "流程", "群聊", "能力", "预算", "并发"], id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu)
+                Picker("设置分组", selection: $settingTab) { ForEach(["接口", "输出", "联网", "流程", "群聊", "能力", "预算", "并发", "知识库"], id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu)
                 settingsContent
                 Divider()
                 ActionFlow {
@@ -148,15 +166,19 @@ struct AIPage: View {
                     Text("服务商用量：输入 \(AIRecordPresentation.number(usage, "input_tokens")) · 输出 \(AIRecordPresentation.number(usage, "output_tokens")) · 合计 \(AIRecordPresentation.number(usage, "total_tokens")) token").font(.caption).foregroundStyle(.secondary)
                     if !usage.flag("usage_complete") { Text("本次用量不完整；完整诊断请查看运行记录。").font(.caption).foregroundStyle(.secondary) }
                 }
+                if !requestInfo.object("rag").isEmpty {
+                    let rag = requestInfo.object("rag")
+                    Text(ragSummary(rag)).font(.caption).foregroundStyle(.secondary)
+                }
                 Button("查看运行记录") { showRequests = true }
                 Text("聊天仅保留在内存中。模型和搜索请求按服务商额度计费。").font(.caption).foregroundStyle(.secondary)
             }
         }
         .onAppear { model.perform("ai_config", then: restore) }
         .confirmationDialog("清除 API 配置？", isPresented: $clearConfiguration) {
-            Button("清除", role: .destructive) { model.perform("ai_forget") { restore($0); key = ""; searchKey = ""; model.aiHistory = []; model.aiDisplay = [] } }
+            Button("清除", role: .destructive) { model.perform("ai_forget") { restore($0); key = ""; searchKey = ""; embeddingKey = ""; ragSnapshot = [:]; model.aiHistory = []; model.aiDisplay = [] } }
             Button("取消", role: .cancel) {}
-        } message: { Text("删除本机保存的聊天与搜索密钥、地址和模型，并关闭群 AI。") }
+        } message: { Text("删除本机保存的聊天、搜索和 Embedding 配置，并关闭群 AI 与 RAG。已保存的公用攻略保留。") }
         .sheet(isPresented: $showRequests) {
             VStack { ScrollView { AIRecordsPage().environmentObject(model).padding(20) }; Button("关闭") { showRequests = false }.disabled(model.busy) }
                 .padding(12).frame(minWidth: 820, idealWidth: 1000, minHeight: 640, idealHeight: 760)
@@ -174,7 +196,7 @@ struct AIPage: View {
         let saveProfile = settingTab == "能力" && !savedModel.isEmpty && !savedProvider.isEmpty && base.trimmingCharacters(in: .whitespacesAndNewlines) == savedProvider
         if saveProfile { actions.append(("ai_capabilities_configure", ["model": savedModel, "modes": savedModes])) }
         model.performSequence(actions, onStep: { method, value in
-            if method == "ai_configure" { restore(value); key = ""; searchKey = "" }
+            if method == "ai_configure" { restore(value); key = ""; searchKey = ""; embeddingKey = "" }
         }, then: { value in
             if saveProfile {
                 let result = value as? Object ?? [:]; restore(result.object("configuration"))
@@ -186,7 +208,7 @@ struct AIPage: View {
     func testConnection() {
         guard let budget = Int(tokens), (256...32768).contains(budget) else { model.error = "输出上限请填写 256 到 32768 之间的整数。"; return }
         guard let configuration = validatedConfiguration() else { return }
-        model.performSequence([("ai_configure", configuration), ("ai_test", [:])], onStep: { method, value in if method == "ai_configure" { restore(value); key = ""; searchKey = "" } }) { value in
+        model.performSequence([("ai_configure", configuration), ("ai_test", [:])], onStep: { method, value in if method == "ai_configure" { restore(value); key = ""; searchKey = ""; embeddingKey = "" } }) { value in
             let result = value as? Object ?? [:]; key = ""; searchKey = ""
             model.notice = "连接成功 · \(result.text("model")) · \(result.text("elapsed_ms")) ms · \(result.text("text"))"
         }
@@ -195,10 +217,32 @@ struct AIPage: View {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { model.error = "请填写测试关键词。"; return }
         guard let budget = Int(tokens), (256...32768).contains(budget) else { model.error = "输出上限请填写 256 到 32768 之间的整数。"; return }
         guard let configuration = validatedConfiguration() else { return }
-        model.performSequence([("ai_configure", configuration), ("ai_search_test", ["query": query])], onStep: { method, value in if method == "ai_configure" { restore(value); key = ""; searchKey = "" } }) { searchResult = $0 as? Object ?? [:]; key = ""; searchKey = "" }
+        model.performSequence([("ai_configure", configuration), ("ai_search_test", ["query": query])], onStep: { method, value in if method == "ai_configure" { restore(value); key = ""; searchKey = ""; embeddingKey = "" } }) { searchResult = $0 as? Object ?? [:]; key = ""; searchKey = "" }
+    }
+    func ragSummary(_ rag: Object) -> String {
+        let label: String
+        switch rag.text("status") {
+        case "identity_ambiguous", "identity_unavailable": label = "角色身份待确认"
+        case "hit": label = "知识库命中"
+        case "unavailable": label = "知识库暂不可用，已尝试搜索"
+        default: label = "知识库未命中，已搜索"
+        }
+        var result = label + " · " + rag.text("chunks", "0") + " 条攻略"
+        let entity = rag.text("entity")
+        if !entity.isEmpty && entity != "unresolved" { result += " · 角色：" + entity }
+        if rag.text("update") == "queued" { result += " · 已排队更新知识库" }
+        return result
     }
     func validatedConfiguration() -> Object? {
-        do { return config.merging(try requestPolicy.parameters()) { _, new in new } }
+        guard let dimensions = Int(embeddingDimensions), (1...4096).contains(dimensions),
+              let threshold = Double(ragThreshold), threshold.isFinite, (0...1).contains(threshold),
+              let topK = Int(ragTopK), (1...5).contains(topK), let maxAge = Int(ragMaxAge), (1...365).contains(maxAge) else {
+            model.error = "请核对知识库：维度 1～4096、阈值 0～1、检索条数 1～5、有效期 1～365 天。"; return nil
+        }
+        var result = config
+        result["rag"] = ["enabled": ragEnabled, "provider": embeddingProvider, "device": embeddingDevice, "base_url": embeddingBase, "api_key": embeddingKey, "model": embeddingModel,
+                         "dimensions": dimensions, "threshold": threshold, "top_k": topK, "max_age_days": maxAge]
+        do { return result.merging(try requestPolicy.parameters()) { _, new in new } }
         catch { model.error = error.localizedDescription; return nil }
     }
     @ViewBuilder var settingsContent: some View {
@@ -237,6 +281,39 @@ struct AIPage: View {
             Button("使用本地程序排版") { formatMode = "program"; saveConfiguration() }
         case "能力":
             capabilitySettings
+        case "知识库":
+            Toggle("启用本机公用攻略知识库", isOn: $ragEnabled)
+            Picker("Embedding 方式", selection: $embeddingProvider) {
+                Text("本地中文模型（无需密钥）").tag("local"); Text("OpenAI 兼容 API").tag("api")
+            }.onChange(of: embeddingProvider) {
+                if embeddingProvider == "local" { embeddingModel = "multilingual-e5-base-fp16"; embeddingDimensions = "768"; ragThreshold = "0.80" }
+                else if embeddingModel == "multilingual-e5-base-fp16" { embeddingModel = "text-embedding-3-small"; embeddingDimensions = "1536"; ragThreshold = "0.75" }
+            }
+            if embeddingProvider == "local" {
+                Text("多语言 E5 base FP16 · 768 维 · 模型与 tokenizer 约 572 MB").font(.caption)
+                Picker("推理设备", selection: $embeddingDevice) { Text("自动：CUDA → Apple GPU(Core ML) → CPU").tag("auto"); Text("仅 CPU").tag("cpu") }
+                Button("安装/修复本地模型") { model.performSequence([("ai_rag_install", [:]), ("ai_rag_status", [:])], then: { ragSnapshot = $0 as? Object ?? [:]; model.notice = "本地 Embedding 已安装。" }) }
+            } else {
+                TextField("Embedding Base URL", text: $embeddingBase)
+                SecureField("Embedding API Key（留空保留）", text: $embeddingKey)
+                TextField("Embedding 模型 ID", text: $embeddingModel)
+                TextField("返回向量维度（须与服务一致）", text: $embeddingDimensions)
+            }
+            TextField("相关性阈值 0～1", text: $ragThreshold)
+            TextField("最多检索条数 1～5", text: $ragTopK)
+            TextField("攻略有效期（天）", text: $ragMaxAge)
+            Text("Embedding 独立于聊天接口，默认本地运行。DS/GLM 切换共用攻略；更换向量方式、地址或模型会使用独立集合。描述角色时先定位身份，再检索其攻略；不明确时询问确认。").font(.caption).foregroundStyle(.secondary)
+            Button("读取本机知识库状态") { model.perform("ai_rag_status") { ragSnapshot = $0 as? Object ?? [:] } }
+            if !ragSnapshot.isEmpty {
+                Text("已保存配置的集合：\(ragSnapshot.text("chunks", "未启用")) 条攻略 · 待更新 \(ragSnapshot.object("writer").text("pending", "0")) · 写入失败 \(ragSnapshot.object("writer").text("failed_updates", "0"))").font(.caption)
+                if embeddingProvider == "local" {
+                    Text(ragSnapshot.flag("local_installed") ? "本地模型已安装" : "本地模型尚未安装").font(.caption)
+                    let runtime = ragSnapshot.object("local_runtime")
+                    if runtime.flag("loaded") { Text("实际后端：" + runtime.text("preferred_device") + (runtime.text("apple_backend").isEmpty ? "" : " · " + runtime.text("apple_backend"))).font(.caption) }
+                }
+                if !ragSnapshot.text("storage_error").isEmpty { Text(ragSnapshot.text("storage_error")).font(.caption).foregroundStyle(.orange) }
+            }
+            Text("明确角色命中时直接回答；描述身份先核对原文。未命中时读取网页并异步保存攻略。优先查询 RAG；明确要求联网或未命中时才搜索。本地 Embedding 在禁止联网时仍可检索，API Embedding 会跳过。").font(.caption).foregroundStyle(.secondary)
         case "预算":
             Text("单位为秒。整次请求包含排队和后续调用；阶段及接口只使用剩余时间。修改后点击保存配置。").font(.caption).foregroundStyle(.secondary)
             policyFields(Array(AIRequestPolicyDraft.timeFields.prefix(5)), values: $requestPolicy.times, unit: "秒")

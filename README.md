@@ -197,3 +197,5 @@ WinUI 按 `Features / Services / Models / Shell` 分类，macOS 原生前端在 
 感谢参与开发、测试、文档整理与问题反馈的同伴。查看[贡献者](https://github.com/ChamLeeHam/Agentic-for-Genshin/graphs/contributors)，或在 [Issues](https://github.com/ChamLeeHam/Agentic-for-Genshin/issues) 中提交问题与建议。
 
 贡献请使用功能分支，通过 Pull Request 提交；账号凭据、个人数据和构建产物不进入源码仓库。
+
+本机 RAG 攻略检索与懒更新支持独立 Embedding 配置及 DeepSeek/GLM 切换，使用方式见 [RAG 知识库](docs/RAG知识库.md)。

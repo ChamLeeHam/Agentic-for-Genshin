@@ -21,6 +21,7 @@ from genshin_assistant.tools.runtime import ToolRuntime
 from genshin_assistant.tools.web_search import SearchInput
 from genshin_assistant.tools.bilibili_account import BilibiliInput
 from genshin_assistant.ai.routing import RoutePlan
+from genshin_assistant.ai.rag.service import eligible as rag_eligible, requests_online
 
 def wire_messages(messages):
     clean=[]
@@ -77,7 +78,8 @@ class HarnessAgent:
         self.bilibili=bilibili or BilibiliClient();self.account_targets=AccountTargets()
         self.pipeline_limits=RunLimits(model_calls=4,tool_calls=2,total_input_chars=180000,total_reported_tokens=196608)
     def invoke(self,name,messages,complete,*,web_enabled=True,secret='',guard=None,scope=None,pipeline=None,emit=None,
-               search_provider='tavily',search_api_key='',search_secrets=(),time_limits=None):
+               search_provider='tavily',search_api_key='',search_secrets=(),time_limits=None,
+               knowledge=None,rag_configuration=None,rag_write_guard=None):
         pipeline=pipeline or PipelineOptions()
         secrets=tuple(k for k in {secret,search_api_key,*search_secrets} if k)
         scope=scope or RUN_SCOPE.get() or RunScope('desktop',owner_key('anonymous-local'),uuid.uuid4().hex)
@@ -102,6 +104,11 @@ class HarnessAgent:
                             account_targets=self.account_targets,scope=scope,question=question,
                             target_question=target_question,secrets=secrets,
                             search_provider=search_provider,search_api_key=search_api_key)
+        rag_feature=bool(knowledge and rag_configuration and rag_configuration['enabled'])
+        rag_active=bool(rag_feature and (web_enabled or rag_configuration.get('provider')=='local') and rag_eligible(messages))
+        # Outside the guide corpus, enabling RAG must not expose an automatic
+        # web shortcut to ordinary chat/knowledge requests.
+        if rag_feature and not rag_active and not requests_online(question):web_enabled=False
         registry=build_registry(runtime,web_enabled=web_enabled)
         limits=self.pipeline_limits if pipeline.enabled else self.limits
         if time_limits is not None:
@@ -181,7 +188,10 @@ class HarnessAgent:
         error=None
         try:
             with tracing_context(enabled=False):
-                if pipeline.enabled:
+                if rag_active:
+                    outcome=knowledge.invoke(rag_configuration,messages,run,call,name,direct_search,self.reader,secrets,emit,rag_write_guard,allow_search=web_enabled,force_search=web_enabled and requests_online(question))
+                    text=outcome['text'];finish_reason=outcome['finish_reason'];sources=outcome['sources'];commit_allowed=outcome['commit_allowed']
+                elif pipeline.enabled:
                     outcome=AgentPipeline(run,pipeline,name,messages,call,prompt,web_enabled,
                                           read_sources=lambda rows:self.reader.enrich(rows,deadline=run.tool_deadline(7),guard=run.check,secret=secret,secrets=secrets),
                                           search_sources=direct_search,resolve_account=lambda text:self.account_targets.resolve(scope,text),
@@ -203,6 +213,7 @@ class HarnessAgent:
                     'reported_tokens':usage['total_tokens'],'usage_complete':usage['usage_complete'],'usage':usage,
                     'context_compacted':run.compacted_units>0,'pipeline':pipeline.enabled,'intent':run.intent,
                     'review_status':run.review_status,'format_status':run.format_status,
+                    **({'rag':outcome['rag']} if rag_active else {}),
                     'stage_calls':{s:v['model_calls'] for s,v in usage['stages'].items() if v['model_calls']},'commit_allowed':commit_allowed,'route':run.route}
         except GraphRecursionError:
             error=AgentError('Agent 已达到本次执行上限，请缩小问题后再试。');raise error from None

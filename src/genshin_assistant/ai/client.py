@@ -16,6 +16,8 @@ from genshin_assistant.ai.vision import image_blocks,messages_cost,MAX_IMAGES,MA
 from genshin_assistant.ai import capabilities as model_caps
 from genshin_assistant.ai import time_limits as time_policy
 from genshin_assistant.ai import concurrency_limits as parallel_policy
+from genshin_assistant.ai.rag import config as rag_policy
+from genshin_assistant.ai.rag.service import KnowledgeBase
 from genshin_assistant.common.concurrency import ResizableSlots,ModelSlots,CapacityTimeout
 from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
 from genshin_assistant.ai.usage import provider_usage
@@ -58,7 +60,8 @@ class LLMClient:
         self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=ResizableSlots(2);self.model_slots=ModelSlots()
         self.session_factory=session_factory;self.restore_error='';self.epoch=0
         self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS)}
+                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS),'rag':dict(rag_policy.DEFAULTS)}
+        self.knowledge=KnowledgeBase(Path(data)/'知识库'/'chroma',session_factory)
         self.model_capabilities={};self.agent=AgentRunner(manager=RunManager(Path(data)/'大模型API'/'Harness'))
         self.desktop_owner=owner_key(uuid.uuid4().hex);self.desktop_session=uuid.uuid4().hex
         self.sessions=Conversations(lambda messages:self.chat(messages,group=True))
@@ -80,6 +83,7 @@ class LLMClient:
     def _validated(p,previous):
         model=model_name(p.get('model',''));endpoint,key=LLMClient._connection(p,previous)
         try:
+            rag=rag_policy.validated(p.get('rag',{}),previous.get('rag',{}),base_url,model_name)
             limits=time_policy.validated(p.get('time_limits',previous.get('time_limits')))
             parallel=parallel_policy.validated(p.get('concurrency_limits',previous.get('concurrency_limits')))
             profiles=model_caps.profiles(p.get('capability_profiles',previous.get('capability_profiles',[])),base_url,model_name)
@@ -120,7 +124,7 @@ class LLMClient:
         elif new_key:keys[provider]=new_key
         return {'base_url':endpoint,'model':model,'api_key':key,'group_enabled':p.get('group_enabled') is True,'remember':p.get('remember',True) is True,
                 'output_tokens':output_tokens(p.get('output_tokens',previous.get('output_tokens',DEFAULT_OUTPUT_TOKENS))),'vision_mode':vision,'web_enabled':p.get('web_enabled',previous.get('web_enabled',True)) is True,
-                'multi_agent_enabled':enabled,'review_mode':review_mode,'format_mode':format_mode,'search_provider':provider,'search_keys':keys,'capability_profiles':profiles,'time_limits':limits,'concurrency_limits':parallel,**roles,**toggles}
+                'multi_agent_enabled':enabled,'review_mode':review_mode,'format_mode':format_mode,'search_provider':provider,'search_keys':keys,'capability_profiles':profiles,'time_limits':limits,'concurrency_limits':parallel,'rag':rag,**roles,**toggles}
     @staticmethod
     def _cap_key(endpoint,key,model):return (endpoint,hashlib.sha256(key.encode()).hexdigest(),model)
     def _capabilities(self,c,model=None):
@@ -156,6 +160,7 @@ class LLMClient:
                     'has_search_key':bool(c['search_keys'].get(c['search_provider'])),
                     'search_key_states':{provider:bool(c['search_keys'].get(provider)) for provider in PROVIDERS},
                     'capabilities':self._capabilities(c),
+                    'rag':rag_policy.public(c['rag']),
                     'time_limits':dict(c['time_limits']),'concurrency_limits':dict(c['concurrency_limits']),'concurrency_usage':{'requests':self.slots.running()},
                     'capability_profiles':[{'base_url':r['base_url'],'model':r['model'],'modes':dict(r['modes'])} for r in c['capability_profiles']],
                     **self._vision(c)}
@@ -179,7 +184,7 @@ class LLMClient:
                     temporary.write_bytes(protected_bytes(json.dumps(value,ensure_ascii=False).encode('utf-8')));temporary.replace(self.path)
                 finally:temporary.unlink(missing_ok=True)
             else:self.path.unlink(missing_ok=True)
-            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider','search_keys','capability_profiles','time_limits','concurrency_limits')):
+            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider','search_keys','capability_profiles','time_limits','concurrency_limits','rag')):
                 self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             if any(value[k]!=self.config[k] for k in ('base_url','api_key')):
                 owner=self._cap_key(value['base_url'],value['api_key'],'')[:2]
@@ -190,16 +195,38 @@ class LLMClient:
         with self.guard:
             self.path.unlink(missing_ok=True)
             self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS)};self.restore_error='';self.model_capabilities.clear()
+                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS),'rag':dict(rag_policy.DEFAULTS)};self.restore_error='';self.model_capabilities.clear()
             self.slots.configure(parallel_policy.DEFAULTS['provider'])
             self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             return self.snapshot()
     def redact(self,text):
-        with self.guard:keys=[self.config['api_key'],*self.config['search_keys'].values()]
+        with self.guard:keys=[self.config['api_key'],self.config['rag']['api_key'],*self.config['search_keys'].values()]
         result=str(text)
         for key in sorted(set(keys),key=len,reverse=True):
             if key:result=result.replace(key,'[密钥已隐藏]')
         return result
+    def rag_install(self,emit=None):
+        from genshin_assistant.ai.rag.install import install
+        return install(self.knowledge.store.directory.parent/'embedding',emit=emit)
+    def rag_status(self):
+        with self.guard: configuration=dict(self.config['rag'])
+        result={**rag_policy.public(configuration), 'writer':self.knowledge.writer.snapshot()}
+        if configuration.get('provider')=='local':
+            from genshin_assistant.tools.providers.local_embeddings import locate
+            try:result['local_installed']=locate(self.knowledge.store.directory.parent/'embedding').is_dir()
+            except ValueError:result['local_installed']=False
+            from genshin_assistant.tools.providers.local_embeddings import LocalEmbeddings
+            embedding=getattr(self.knowledge,'last_embedding',None)
+            result['local_runtime']=embedding.status() if isinstance(embedding,LocalEmbeddings) else {'loaded':False,'configured_device':configuration.get('device','auto')}
+        if configuration['enabled']:
+            try: result['chunks']=self.knowledge.store.collection(configuration).count()
+            except Exception: result['storage_error']='本机知识库暂不可用，请检查依赖和数据目录。'
+        return result
+    def close(self):
+        self.knowledge.writer.close()
+        self.knowledge.store.close()
+        from genshin_assistant.tools.providers.embedding_probe import stop_probes
+        stop_probes()
     def time_limits(self):
         with self.guard:return dict(self.config['time_limits'])
     def search_test(self,p=None):
@@ -321,9 +348,15 @@ class LLMClient:
             active=ACTIVE_RUN.get()
             if active:active.check_cancelled();active.check_time()
             if permission_guard:permission_guard()
+        def write_guard():
+            # An async writer cannot use the finished request's deadline/context.
+            # It can still be invalidated by explicit settings/permission changes.
+            with self.guard:
+                if epoch!=self.epoch:raise RunInvalidated('知识库配置已改变。')
+            if permission_guard:permission_guard()
         def complete(rows,tools,deadline):
             active=ACTIVE_RUN.get();stage=active.stage if active else 'answer'
-            role={'intent':'intent_model','organize':'review_model','format':'format_model'}.get(stage)
+            role=None if getattr(active,'rag',False) else {'intent':'intent_model','organize':'review_model','format':'format_model'}.get(stage)
             settings={**c,'model':c.get(role) or c['model']} if role else c
             if stage in ('intent','format'):settings={**settings,'output_tokens':min(c['output_tokens'],2048)}
             images=any(isinstance(row.get('content'),list) and any(p.get('type')=='image_url' for p in row['content']) for row in rows)
@@ -336,11 +369,12 @@ class LLMClient:
             result=self.agent.invoke(c['model'],clean,complete,web_enabled=c['web_enabled'] if web is None else web,
                                      secret=c['api_key'],guard=guard,scope=scope,emit=emit,
                                      time_limits=c['time_limits'],
-                                     search_provider=c['search_provider'],search_api_key=c['search_keys'].get(c['search_provider'],''),search_secrets=tuple(c['search_keys'].values()),
+                                     knowledge=self.knowledge if model_override is None else None,rag_configuration=c['rag'],rag_write_guard=write_guard,
+                                     search_provider=c['search_provider'],search_api_key=c['search_keys'].get(c['search_provider'],''),search_secrets=tuple([*c['search_keys'].values(),c['rag']['api_key']]),
                                      pipeline=PipelineOptions(enabled=c['multi_agent_enabled'] if pipeline is None else pipeline,
                                          intent_model=c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],format_mode=c['format_mode'],review_mode=c['review_mode']))
             content=result['text'].strip()
-            for key in sorted(set([c['api_key'],*c['search_keys'].values()]),key=len,reverse=True):
+            for key in sorted(set([c['api_key'],c['rag']['api_key'],*c['search_keys'].values()]),key=len,reverse=True):
                 if key:content=content.replace(key,'[密钥已隐藏]')
             exhausted=result['finish_reason']=='length';limit=12000;clipped=len(content)>limit
             suffix='\n（回复过长，已截断；可发送“继续”）' if clipped else '\n（模型已达到本次输出上限，回复未完成；可发送“继续”或提高输出上限）' if exhausted else ''
@@ -350,6 +384,7 @@ class LLMClient:
                     'model_calls':result['model_calls'],'web_queries':result['web_queries'],'sources':result['sources'],
                     'harness':True,'run_id':result['run_id'],'reported_tokens':result['reported_tokens'],
                     'usage_complete':result['usage_complete'],'usage':result['usage'],'context_compacted':result['context_compacted'],
+                    **({'rag':result['rag']} if 'rag' in result else {}),
                     **{key:result[key] for key in ('pipeline','intent','review_status','format_status','stage_calls','commit_allowed','route')}}
         except AgentError as exc:raise LLMError(str(exc),code=exc.code,failure_category=category(exc)) from None
         except LLMError:raise
