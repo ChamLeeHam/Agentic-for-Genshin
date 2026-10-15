@@ -31,6 +31,7 @@ from genshin_assistant.ai.context import RUN_AUTH_GUARD,PermissionChanged,RunCan
 from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
 from genshin_assistant.features.group_report.history import normalize_command
 from genshin_assistant.features.group_report.report import GroupReports
+from genshin_assistant.features.signin.verification import binding_key
 
 archive_lock=threading.RLock()
 BATTLE_COMMANDS={'危战':'onslaught','幽境危战':'onslaught','剧诗':'theater','幻想真境剧诗':'theater'}
@@ -56,6 +57,17 @@ HELP=('原神小助手\n帮助：查看指令\n绑定：在私聊扫码，再回
       '深境螺旋暂不可用。查询仅限自己的绑定角色；识图只返回结果。')
 
 class BotError(ValueError):pass
+
+class VerificationDeliveryPending(BotError):pass
+
+class QQApiError(BotError):
+    def __init__(self,status,code,operation,sequence=None):
+        self.http_status=status;self.qq_code=code;self.operation=operation;self.msg_seq=sequence
+        label={'private_upload':'私聊图片上传','private_send':'私聊消息发送',
+               'group_upload':'群聊图片上传','group_send':'群聊消息发送','token':'授权','other':'请求'}[operation]
+        detail=f'HTTP {status}'+(f'，代码 {code}' if code else '')+(f'，回复序号 {sequence}' if sequence is not None else '')
+        hint='QQ 判定请求重复，本次未自动重发。' if code=='40054005' else '请检查对应接口配置或网络；本次未自动重发。'
+        super().__init__('QQ '+label+'未确认（'+detail+'）。'+hint)
 
 def group_caption(message,text):
     tag='<qqbot-at-user id="'+identifier(message['member'])+'" />'
@@ -152,7 +164,14 @@ class QQApi:
                 try:code=response.json().get('code','')
                 except Exception:code=''
                 code=str(code) if re.fullmatch(r'-?\d{1,12}',str(code)) else ''
-                raise BotError(f'QQ 请求未确认（HTTP {response.status_code}'+(f'，代码 {code}' if code else '')+'）。请检查凭据、接口权限或网络。')
+                path=urlparse(url).path
+                scope='private' if re.fullmatch(r'/v2/users/[^/]+/(?:messages|files)',path) else 'group' if re.fullmatch(r'/v2/groups/[^/]+/(?:messages|files)',path) else ''
+                operation=(scope+('_upload' if path.endswith('/files') else '_send')) if scope else 'token' if path=='/app/getAppAccessToken' else 'other'
+                seq=(kwargs.get('json') or {}).get('msg_seq') if operation.endswith('_send') else None
+                if type(seq) is not int or not 1<=seq<=5:seq=None
+                trace=CURRENT_REQUEST.get()
+                if trace:trace.event('qq_'+operation+'_failed',stage='send',http_status=response.status_code)
+                raise QQApiError(response.status_code,code,operation,seq)
             if len(response.content)>2_000_000:raise BotError('QQ 返回内容过大。')
             value=response.json()
             if not isinstance(value,dict):raise BotError('QQ 返回格式无法确认。')
@@ -1001,6 +1020,7 @@ class QQBot:
                 if p['key']==key and (p.get('kind')==kind or kind.startswith('panel-') and p.get('kind','').startswith('panel-')):
                     self.pending.pop(code,None)
                     if p['kind']=='panel-auth':self.features.member_panels.cancel_authorization(key)
+                    if p['kind']=='community-verify':self.features.community_signs.cancel(key)
             if len(self.pending)>=20:raise BotError('当前扫码/验证人数较多，请稍后重试。')
             code=secrets.token_hex(4).upper();self.pending[code]={'key':key,'group':m['group'],'member':m['member'],'app':self.config['app_id'],'uid':uid,'kind':kind,'until':time.monotonic()+300,'stage':'code'}
         command='米游社授权' if kind=='panel-auth' else '社区验证' if kind=='community-verify' else '米游社验证'
@@ -1010,7 +1030,11 @@ class QQBot:
         code=argument.strip().upper();kind='panel-auth' if command=='米游社授权' else 'panel-verify' if command=='米游社验证' else 'community-verify' if command=='社区验证' else ''
         with self.lock:
             p=self.pending.get(code)
-            if not p or p.get('kind')!=kind or p['stage']!='code' or p['until']<time.monotonic() or p['group'] not in self.config['groups']:raise BotError('配对码无效，请回原群重新发起米游社授权或查询。')
+            if not p or p.get('kind')!=kind or p['stage']!='code' or p['until']<time.monotonic() or p['group'] not in self.config['groups']:
+                raise BotError('社区验证配对码已失效或已使用，请回原群重新发送“社区签到”领取新码。' if kind=='community-verify' else '配对码无效，请回原群重新发起米游社授权或查询。')
+            if kind=='community-verify':
+                if p.get('delivery_member',m['member'])!=m['member']:raise BotError('此社区验证入口已由另一私聊用户领取，请回原群重新发送“社区签到”。')
+                p['delivery_member']=m['member']
             p.update(stage='fetch',private=m)
         permission=self._panel_permission(p['group'],p['app'])
         try:
@@ -1024,19 +1048,43 @@ class QQBot:
                     if self.pending.get(code) is not p:raise BotError('本次成员授权已取消。')
                     p.update(stage='scan',nonce=nonce,panel_auth=auth,until=time.monotonic()+180,next_poll=0)
             elif kind=='community-verify':
-                url=self.features.community_signs.verification(p['key'],auth,permission);permission()
-                self.reply(m,'请扫描二维码或打开下面的 HTTPS 链接，亲自完成本次社区签到验证码。链接 5 分钟有效，请勿转发。\n'+url+'\n通过后回原群重新发送“社区签到”。',image=self._verification_qr(url))
-                with self.lock:self.pending.pop(code,None)
+                self._community_private_delivery(m,p,code,auth,permission)
             else:
                 url=self.features.member_panels.verification(p['key'],auth,p['uid'],roles,permission);permission()
                 self.reply(m,'请扫描二维码或打开下面的 HTTPS 链接，亲自完成本次查询验证码。链接仅用于这次验证，5 分钟有效；不要转发。\n'+url+'\n成功后回原群重新发送“更新米游社面板”或“米游社面板 角色名”。',image=self._verification_qr(url))
                 with self.lock:self.pending.pop(code,None)
+        except VerificationDeliveryPending:raise
         except Exception:
             with self.lock:
-                if self.pending.get(code) is p:self.pending.pop(code,None)
+                owns_pair=self.pending.get(code) is p
+                if owns_pair:self.pending.pop(code,None)
             if kind=='panel-auth':self.features.member_panels.cancel_authorization(p['key'])
-            if kind=='community-verify':self.features.community_signs.cancel(p['key'])
+            if kind=='community-verify' and owns_pair:self.features.community_signs.cancel(p['key'])
             raise
+    def _community_private_delivery(self,m,p,code,auth,permission):
+        guard=self.features.community_signs.guard(p['key'],auth,permission);guard()
+        fingerprint=binding_key(auth)
+        with self.lock:
+            if self.pending.get(code) is not p or p['until']<time.monotonic():raise BotError('社区验证配对码已失效，请回原群重新发送“社区签到”。')
+            url=p.get('delivery_url')
+            if url and p.get('delivery_binding')!=fingerprint:raise BotError('绑定账号已变更，请回原群重新发送“社区签到”。')
+        if not url:
+            url=self.features.community_signs.verification(p['key'],auth,permission);guard()
+            with self.lock:
+                if self.pending.get(code) is not p or p['until']<time.monotonic():raise BotError('社区验证配对码已失效，请回原群重新发送“社区签到”。')
+                p.update(delivery_url=url,delivery_binding=fingerprint)
+        try:
+            # The usable link must not depend on a private-media upload.
+            self.reply(m,'请打开下面的 HTTPS 链接，亲自完成本次社区签到验证码。链接 5 分钟有效，请勿转发。\n'+url+'\n通过后回原群重新发送“社区签到”。')
+        except Exception as exc:
+            guard()
+            with self.lock:
+                if self.pending.get(code) is not p or p['until']<time.monotonic():raise
+                p['stage']='code'
+            raise VerificationDeliveryPending(private_error(exc)+'\n验证链接尚未确认送达。有效期内可在本私聊重新发送刚才的“社区验证”指令，无需立即回群领新码。') from None
+        guard()
+        with self.lock:
+            if self.pending.get(code) is p:self.pending.pop(code,None)
     @staticmethod
     def _verification_qr(url):
         import qrcode

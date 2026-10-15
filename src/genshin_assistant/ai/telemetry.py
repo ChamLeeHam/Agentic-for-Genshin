@@ -23,7 +23,8 @@ KINDS = frozenset(('received','enqueued','handling_started','routing_started','r
     'article_text_ready','format_schema_fallback','vision_answer_preserved','presentation_started','presentation_finished',
     'send_started','send_finished','send_failed','answer_ready','request_failed','request_finished','queue_rejected',
     'model_timeout','http_error','network_error','invalid_response','download_started','download_finished',
-    'dequeued','queue_deferred','stage_failed','model_failed','tool_failed','reply_part_accepted','search_failed','route_decided'))
+    'dequeued','queue_deferred','stage_failed','model_failed','tool_failed','reply_part_accepted','search_failed','route_decided',
+    'qq_private_upload_failed','qq_private_send_failed','qq_group_upload_failed','qq_group_send_failed','qq_token_failed','qq_other_failed'))
 CODES = frozenset(('agent_error','llm_error','backend_error','budget_exceeded','cancelled','config_changed',
     'permission_changed','model_timeout','http_error','network_error','invalid_response','queue_rejected','send_failed'))
 TIMING_METRICS = ('queue_wait','execution','route','intent','answer','research','organize','format','presentation','model','tools','send')

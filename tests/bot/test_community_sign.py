@@ -32,8 +32,8 @@ class GroupCommunityTests(unittest.TestCase):
             self.bot.handle(message('社区验证 '+code,'','privateA'))
             self.assertEqual(verify.call_args.args[:2],(self.key,AUTH))
         text=self.bot.api.replies[-1][1];self.assertIn('https://verify.example.test/mys-community/',text);self.assertIn('回原群',text)
-        self.assertIn('二维码',text)
-        with Image.open(io.BytesIO(self.bot.api.replies[-1][-1])) as qr:self.assertEqual(qr.format,'PNG')
+        self.assertIn('打开',text)
+        self.assertIsNone(self.bot.api.replies[-1][-1])
         self.assertEqual(self.bot.api.replies[-1][0]['scope'],'c2c');self.assertFalse(self.bot.pending)
         with self.assertRaises(BotError):self.bot.handle(message('社区验证 '+code,'','privateA'))
     def test_verification_checks_member_binding_and_other_members_cannot_consume_it(self):
