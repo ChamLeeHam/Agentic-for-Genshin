@@ -38,6 +38,7 @@
 - **QQ 群机器人**：支持签到、抽卡、角色面板、战绩、识图与 AI 指令；按群和成员隔离账号与会话，并行处理不同成员的请求，回复 `@` 原发起人。
 - **AI 助手与群看图**：自行填写 API Key、Base URL、Model，支持多轮聊天、模型列表、图片输入和长回复阅读图片；看图需使用支持图片输入的模型。
 - **联网与多 Agent**：可选 Tavily 或 Brave 搜索 API、B站账号与直播查询；支持意图识别、资料整理和模板排版，未配置模板模型时使用本地程序排版。
+- **中文 RAG 攻略库**：启用后优先检索本机 Chroma；默认 BGE 中文 FP32、无需 Embedding 密钥。未命中时复用前台回答的来源证据，在回答后异步入库，后台不额外调用聊天模型；DeepSeek/GLM 切换可共用知识库。
 - **AI 运行记录**：Windows 内置请求编号查找、阶段耗时与服务商用量查看、失败归因和脱敏诊断导出；支持评测案例关联、保留天数设置与重启恢复。
 - **界面与维护**：Windows WinUI 3 与 macOS SwiftUI、系统主题、启动器主题背景；业务、Agent 工具、测试、构建与文档按目录分类，便于后续扩充。
 
@@ -47,7 +48,7 @@ AI 请求的处理路径、优先级与调用预算见 [AI 路由规则](docs/AI
 
 ## 如何使用
 
-以下安装步骤针对 Windows。macOS 本地开发版可打开 `build-macos/原神小助手.app`，已对齐官方动态、公开数据中心、AI 六组设置、每模型能力及运行记录；macOS 26 的浮动操作栏支持液态玻璃，旧系统回退为普通材质。构建方式、数据位置与平台差异见 [macOS 使用与开发](docs/macOS使用与开发.md)。
+以下安装步骤针对 Windows。macOS 本地开发版可打开 `build-macos/原神小助手.app`，已对齐官方动态、公开数据中心、AI 九组设置、每模型能力、运行记录及中文知识库；macOS 26 的浮动操作栏支持液态玻璃，旧系统回退为普通材质。构建方式、数据位置与平台差异见 [macOS 使用与开发](docs/macOS使用与开发.md)。
 
 1. **安装并打开**：运行维护者提供的用户安装包，选择安装目录。有 D 盘时默认安装到 D 盘；从开始菜单或桌面的“原神小助手（用户版）”打开。使用便携包时完整解压，保留所有文件。
 2. **登录自己的账号**：点击右上角头像 → **扫码登录**，用米游社 App 确认；涉及查询验证码时，由本人按提示完成。
@@ -55,6 +56,8 @@ AI 请求的处理路径、优先级与调用预算见 [AI 路由规则](docs/AI
 4. **配置 AI**：在 **AI 助手**填写自己的接口信息，读取或选择实际支持的模型，保存后连接测试。联网搜索还需选择提供商并填写对应搜索密钥。
 5. **配置群机器人**：填写自己的 QQ 机器人 AppID、AppSecret，启动并允许指定群。群友从成员列表真实 `@` 机器人发送“帮助”，按提示完成自己的绑定与授权。
 6. **配置游戏插件**：选择本机游戏程序、填写自己的 UID，调整开关并保存预设；需要注入时再开启总开关、应用配置并启动，按 Windows 提示授权。
+
+macOS 可在 **AI 助手 → 知识库** 选择本地模型、启用并保存。当前完整包包含约 95 MB 的中文 BGE FP32；缺失时点击“安装/修复本地模型”。只有明确要求联网、未命中或所需维度缺失，且本轮允许联网时才搜索。旧向量集合不与新模型混用，切换后重新积累资料；详见 [RAG 知识库与迁移说明](docs/RAG知识库.md)和 [RAG 流程图](docs/images/rag-flow.svg)。
 
 面向 **Windows 10 1809 及以上 x64 系统**，建议使用 Windows 11。完整运行包已包含所需运行环境，使用者无需安装 Python 或 .NET SDK。源码开发与自行打包见[开发说明](docs/开发说明.md)。
 
@@ -168,6 +171,7 @@ WinUI 按 `Features / Services / Models / Shell` 分类，macOS 原生前端在 
 - [FufuLauncher.UnlockerIsland](https://github.com/FufuLauncher/FufuLauncher.UnlockerIsland)：随包未修改的游戏插件；按 AGPL-3.0 保留许可证与对应源码，MinHook 许可与源码一并提供。
 - [Enka.Network](https://enka.network/)：公开角色展柜数据；[genshin.py](https://github.com/seriaati/genshin.py)：米游社角色查询实现参考。
 - [LangChain](https://github.com/langchain-ai/langchain)、[LangGraph](https://github.com/langchain-ai/langgraph)：Agent 与工作流；[RapidOCR](https://github.com/RapidAI/RapidOCR)、[ONNX Runtime](https://github.com/microsoft/onnxruntime)：截图识别运行组件。
+- 中文攻略检索使用 Chroma 与 BGE ONNX 模型；固定模型来源、版本及使用方式见 [Embedding 声明](assets/embedding-NOTICE.txt)。
 
 第三方组件与资源分别适用其自身许可证。插件来源、固定版本和许可说明见[游戏启动与插件说明](docs/游戏启动与插件.md)与[构建清单](packaging/FuFuPlugin.lock.json)。
 
@@ -197,5 +201,3 @@ WinUI 按 `Features / Services / Models / Shell` 分类，macOS 原生前端在 
 感谢参与开发、测试、文档整理与问题反馈的同伴。查看[贡献者](https://github.com/ChamLeeHam/Agentic-for-Genshin/graphs/contributors)，或在 [Issues](https://github.com/ChamLeeHam/Agentic-for-Genshin/issues) 中提交问题与建议。
 
 贡献请使用功能分支，通过 Pull Request 提交；账号凭据、个人数据和构建产物不进入源码仓库。
-
-本机 RAG 攻略检索与懒更新支持独立 Embedding 配置及 DeepSeek/GLM 切换，使用方式见 [RAG 知识库](docs/RAG知识库.md)。
