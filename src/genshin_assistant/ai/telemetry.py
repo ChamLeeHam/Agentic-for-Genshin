@@ -19,7 +19,7 @@ STAGES = frozenset(('receive','queue','route','intent','answer','research','orga
 KINDS = frozenset(('received','enqueued','handling_started','routing_started','routing_finished',
     'started','stage_started','stage_finished','model_started','model_finished','tool_started','tool_finished',
     'tool_denied','tool_reused','search_handoff','response_started','first_content','sse_response','json_response',
-    'intent_rule','intent_account_rule','intent_offline_rule','intent_schema_fallback','intent_image_fallback','intent_clarify_fallback',
+    'intent_rule','intent_account_rule','intent_offline_rule','jev_intent','jev_intent_fallback','intent_schema_fallback','intent_image_fallback','intent_clarify_fallback',
     'article_text_ready','format_schema_fallback','vision_answer_preserved','presentation_started','presentation_finished',
     'send_started','send_finished','send_failed','answer_ready','request_failed','request_finished','queue_rejected',
     'model_timeout','http_error','network_error','invalid_response','download_started','download_finished',

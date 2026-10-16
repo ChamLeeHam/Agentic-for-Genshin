@@ -23,6 +23,7 @@ from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
 from genshin_assistant.ai.usage import provider_usage
 from genshin_assistant.ai.failures import category, public_hint, transport_category
 from genshin_assistant.ai.diagnostics import RunDiagnostics
+from genshin_assistant.ai.jev import DEFAULT_BASE_URL as JEV_BASE_URL
 
 class LLMError(ValueError):
     def __init__(self,message,*,code='llm_error',failure_category=None,http_status=None):
@@ -60,7 +61,7 @@ class LLMClient:
         self.path=Path(data)/'大模型API'/'配置.bin';self.guard=threading.RLock();self.slots=ResizableSlots(2);self.model_slots=ModelSlots()
         self.session_factory=session_factory;self.restore_error='';self.epoch=0
         self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                     'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS),'rag':dict(rag_policy.DEFAULTS)}
+                     'multi_agent_enabled':False,'intent_provider':'chat','jev_base_url':JEV_BASE_URL,'jev_model':'jev-latest','jev_api_key':'','intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS),'rag':dict(rag_policy.DEFAULTS)}
         self.knowledge=KnowledgeBase(Path(data)/'知识库'/'postgres',session_factory)
         self.model_capabilities={};self.agent=AgentRunner(manager=RunManager(Path(data)/'大模型API'/'Harness'))
         self.desktop_owner=owner_key(uuid.uuid4().hex);self.desktop_session=uuid.uuid4().hex
@@ -122,9 +123,21 @@ class LLMClient:
         if type(clear) is not bool:raise LLMError('清除搜索密钥开关格式无效。')
         if clear:keys.pop(provider,None)
         elif new_key:keys[provider]=new_key
+        intent_provider=p.get('intent_provider',previous.get('intent_provider','chat'))
+        if not isinstance(intent_provider,str) or intent_provider not in ('chat','jev'):raise LLMError('意图识别方式请选择原有方式或 TypeSafe Jev。')
+        jev_url=base_url(p.get('jev_base_url',previous.get('jev_base_url',JEV_BASE_URL)))
+        if jev_url.endswith('/systemone'):jev_url=jev_url[:-len('/systemone')]
+        if not urlsplit(jev_url).path:jev_url+='/v1'
+        jev_key=p.get('jev_api_key','')
+        if not isinstance(jev_key,str) or len(jev_key)>4096 or re.search(r'[\s\x00-\x1f\x7f]',jev_key):raise LLMError('Jev API Key 格式无效。')
+        clear_jev=p.get('jev_clear_key',False)
+        if type(clear_jev) is not bool:raise LLMError('清除 Jev 密钥开关格式无效。')
+        jev_key='' if clear_jev else jev_key or (previous.get('jev_api_key','') if jev_url==previous.get('jev_base_url',JEV_BASE_URL) else '')
+        jev_model=model_name(p.get('jev_model',previous.get('jev_model','jev-latest')))
+        if intent_provider=='jev' and not jev_key:raise LLMError('请填写独立的 Jev API Key，或切换为原有意图识别方式。')
         return {'base_url':endpoint,'model':model,'api_key':key,'group_enabled':p.get('group_enabled') is True,'remember':p.get('remember',True) is True,
                 'output_tokens':output_tokens(p.get('output_tokens',previous.get('output_tokens',DEFAULT_OUTPUT_TOKENS))),'vision_mode':vision,'web_enabled':p.get('web_enabled',previous.get('web_enabled',True)) is True,
-                'multi_agent_enabled':enabled,'review_mode':review_mode,'format_mode':format_mode,'search_provider':provider,'search_keys':keys,'capability_profiles':profiles,'time_limits':limits,'concurrency_limits':parallel,'rag':rag,**roles,**toggles}
+                'multi_agent_enabled':enabled,'intent_provider':intent_provider,'jev_base_url':jev_url,'jev_api_key':jev_key,'jev_model':jev_model,'review_mode':review_mode,'format_mode':format_mode,'search_provider':provider,'search_keys':keys,'capability_profiles':profiles,'time_limits':limits,'concurrency_limits':parallel,'rag':rag,**roles,**toggles}
     @staticmethod
     def _cap_key(endpoint,key,model):return (endpoint,hashlib.sha256(key.encode()).hexdigest(),model)
     def _capabilities(self,c,model=None):
@@ -158,6 +171,7 @@ class LLMClient:
                     'remember':c['remember'],'saved':self.path.exists(),'restore_error':self.restore_error,'output_tokens':c['output_tokens'],'vision_mode':c['vision_mode'],'web_enabled':c['web_enabled'],'agent_enabled':True,'harness_enabled':True,
                     **{key:c[key] for key in ('multi_agent_enabled','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider')},
                     'has_search_key':bool(c['search_keys'].get(c['search_provider'])),
+                    'intent_provider':c['intent_provider'],'jev_base_url':c['jev_base_url'],'jev_model':c['jev_model'],'has_jev_key':bool(c['jev_api_key']),
                     'search_key_states':{provider:bool(c['search_keys'].get(provider)) for provider in PROVIDERS},
                     'capabilities':self._capabilities(c),
                     'rag':rag_policy.public(c['rag']),
@@ -184,7 +198,7 @@ class LLMClient:
                     temporary.write_bytes(protected_bytes(json.dumps(value,ensure_ascii=False).encode('utf-8')));temporary.replace(self.path)
                 finally:temporary.unlink(missing_ok=True)
             else:self.path.unlink(missing_ok=True)
-            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider','search_keys','capability_profiles','time_limits','concurrency_limits','rag')):
+            if any(value[k]!=self.config[k] for k in ('base_url','model','api_key','group_enabled','vision_mode','web_enabled','multi_agent_enabled','intent_provider','jev_base_url','jev_api_key','jev_model','intent_model','review_model','format_model','format_mode','review_mode','stream_enabled','fast_mode','search_provider','search_keys','capability_profiles','time_limits','concurrency_limits','rag')):
                 self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             if any(value[k]!=self.config[k] for k in ('base_url','api_key')):
                 owner=self._cap_key(value['base_url'],value['api_key'],'')[:2]
@@ -195,12 +209,12 @@ class LLMClient:
         with self.guard:
             self.path.unlink(missing_ok=True)
             self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
-                         'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS),'rag':dict(rag_policy.DEFAULTS)};self.restore_error='';self.model_capabilities.clear()
+                         'multi_agent_enabled':False,'intent_provider':'chat','jev_base_url':JEV_BASE_URL,'jev_model':'jev-latest','jev_api_key':'','intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS),'rag':dict(rag_policy.DEFAULTS)};self.restore_error='';self.model_capabilities.clear()
             self.slots.configure(parallel_policy.DEFAULTS['provider'])
             self.epoch+=1;self.agent.manager.cancel(code='config_changed');self.sessions.clear()
             return self.snapshot()
     def redact(self,text):
-        with self.guard:keys=[self.config['api_key'],self.config['rag']['api_key'],*self.config['search_keys'].values()]
+        with self.guard:keys=[self.config['api_key'],self.config['rag']['api_key'],self.config['jev_api_key'],*self.config['search_keys'].values()]
         result=str(text)
         for key in sorted(set(keys),key=len,reverse=True):
             if key:result=result.replace(key,'[密钥已隐藏]')
@@ -376,6 +390,8 @@ class LLMClient:
             active=ACTIVE_RUN.get();stage=active.stage if active else 'answer'
             role=None if getattr(active,'rag',False) else {'intent':'intent_model','organize':'review_model','format':'format_model'}.get(stage)
             settings={**c,'model':c.get(role) or c['model']} if role else c
+            if stage=='intent' and c['intent_provider']=='jev':
+                settings={**settings,'base_url':c['jev_base_url'],'api_key':c['jev_api_key'],'model':c['jev_model'],'_jev_intent':True}
             if stage in ('intent','format'):settings={**settings,'output_tokens':min(c['output_tokens'],2048)}
             images=any(isinstance(row.get('content'),list) and any(p.get('type')=='image_url' for p in row['content']) for row in rows)
             return self._agent_completion(rows,tools,deadline,settings,int(images),guard)
@@ -388,11 +404,11 @@ class LLMClient:
                                      secret=c['api_key'],guard=guard,scope=scope,emit=emit,
                                      time_limits=c['time_limits'],
                                      knowledge=self.knowledge if model_override is None else None,rag_configuration=c['rag'],rag_write_guard=write_guard,
-                                     search_provider=c['search_provider'],search_api_key=c['search_keys'].get(c['search_provider'],''),search_secrets=tuple([*c['search_keys'].values(),c['rag']['api_key']]),
+                                     search_provider=c['search_provider'],search_api_key=c['search_keys'].get(c['search_provider'],''),search_secrets=tuple([*c['search_keys'].values(),c['rag']['api_key'],c['jev_api_key']]),
                                      pipeline=PipelineOptions(enabled=c['multi_agent_enabled'] if pipeline is None else pipeline,
-                                         intent_model=c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],format_mode=c['format_mode'],review_mode=c['review_mode']))
+                                         intent_provider=c['intent_provider'],intent_model=c['jev_model'] if c['intent_provider']=='jev' else c['intent_model'],review_model=c['review_model'],format_model=c['format_model'],format_mode=c['format_mode'],review_mode=c['review_mode']))
             content=result['text'].strip()
-            for key in sorted(set([c['api_key'],c['rag']['api_key'],*c['search_keys'].values()]),key=len,reverse=True):
+            for key in sorted(set([c['api_key'],c['rag']['api_key'],c['jev_api_key'],*c['search_keys'].values()]),key=len,reverse=True):
                 if key:content=content.replace(key,'[密钥已隐藏]')
             exhausted=result['finish_reason']=='length';limit=12000;clipped=len(content)>limit
             suffix='\n（回复过长，已截断；可发送“继续”）' if clipped else '\n（模型已达到本次输出上限，回复未完成；可发送“继续”或提高输出上限）' if exhausted else ''
@@ -422,6 +438,9 @@ class LLMClient:
             # HTTP call must still share provider and per-model capacity.
             with self.model_slots.hold(('provider',c['base_url'],''),c['concurrency_limits']['provider'],wait_deadline,check):
                 with self.model_slots.hold((c['base_url'],c['model']),c['concurrency_limits']['model'],wait_deadline,check):
+                    if c.get('_jev_intent'):
+                        from genshin_assistant.ai.jev import completion
+                        return completion(self.session_factory,messages,deadline,c,guard)
                     return self._model_completion(messages,tools,deadline,c,image_count,guard)
         except CapacityTimeout:
             check()

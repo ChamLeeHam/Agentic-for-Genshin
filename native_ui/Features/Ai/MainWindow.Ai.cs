@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     readonly List<AiMessage> aiHistory=new();
     bool aiLoaded,aiLoading,aiConfigured;
     bool aiCapabilityRendering;
+    bool aiHasJevKey;
     JsonElement aiCapabilityConfiguration;
     string[] aiKnownCapabilityModels=Array.Empty<string>();
     readonly HashSet<string> searchKeyProviders=new();
@@ -27,6 +28,8 @@ public sealed partial class MainWindow
         AiKey.IsEnabled=AiBaseUrl.IsEnabled=AiModel.IsEnabled=AiOutputTokens.IsEnabled=AiVisionMode.IsEnabled=AiWebEnabled.IsEnabled=AiRemember.IsEnabled=AiGroupEnabled.IsEnabled=idle;
         AiInput.IsEnabled=idle;
         AiMultiAgentEnabled.IsEnabled=AiIntentModel.IsEnabled=AiReviewModel.IsEnabled=AiFormatMode.IsEnabled=AiReviewMode.IsEnabled=idle;
+        AiIntentProvider.IsEnabled=AiJevBaseUrl.IsEnabled=AiJevModel.IsEnabled=AiJevKey.IsEnabled=idle;
+        AiJevClearButton.IsEnabled=idle&&aiLoaded&&aiHasJevKey;
         AiFormatModel.IsEnabled=idle&&AiFormatMode.SelectedIndex==1;
         AiStreamEnabled.IsEnabled=AiFastMode.IsEnabled=idle;
         AiProgramLayoutButton.IsEnabled=idle&&aiLoaded;
@@ -59,6 +62,9 @@ public sealed partial class MainWindow
         AiSearchProvider.SelectedIndex=value.S("search_provider")=="brave"?1:0;UpdateSearchProviderLabel();
         AiStreamEnabled.IsChecked=value.B("stream_enabled");AiFastMode.IsChecked=value.B("fast_mode");
         AiMultiAgentEnabled.IsChecked=value.B("multi_agent_enabled");AiIntentModel.Text=value.S("intent_model");AiReviewModel.Text=value.S("review_model");AiFormatModel.Text=value.S("format_model");AiReviewMode.SelectedIndex=value.S("review_mode")=="all"?1:0;
+        AiIntentProvider.SelectedIndex=value.S("intent_provider")=="jev"?1:0;AiJevModel.Text=value.S("jev_model","jev-latest");AiJevBaseUrl.Text=value.S("jev_base_url","https://api.zhizengzeng.com/v1");
+        AiJevKey.Header=value.B("has_jev_key")?"Jev API Key（已配置；留空沿用）":"Jev API Key";
+        aiHasJevKey=value.B("has_jev_key");UpdateIntentProvider();
         AiFormatMode.SelectedIndex=value.S("format_mode")=="model"?1:0;
         AiRemember.IsChecked=value.B("remember");AiGroupEnabled.IsChecked=value.B("group_enabled");
         AiKey.Header=value.B("has_key")?"API Key（已配置；留空沿用）":"API Key";
@@ -105,7 +111,24 @@ public sealed partial class MainWindow
         }
         return values;
     }
-    async Task SaveAi(bool clearSearchKey)
+    void UpdateIntentProvider()
+    {
+        if(AiIntentProvider==null||AiJevSettings==null||AiIntentModel==null)return;
+        bool jev=AiIntentProvider.SelectedIndex==1;
+        AiJevSettings.Visibility=jev?Visibility.Visible:Visibility.Collapsed;
+        AiIntentModel.Visibility=jev?Visibility.Collapsed:Visibility.Visible;
+    }
+    void AiIntentProvider_SelectionChanged(object sender,SelectionChangedEventArgs e)=>UpdateIntentProvider();
+    async void AiJevClear_Click(object sender,RoutedEventArgs e)=>await Run(async()=>
+    {
+        await ClearJevKey();ShowNotice("已清除 Jev 密钥，切回原有意图识别方式。",InfoBarSeverity.Success);
+    });
+    async Task ClearJevKey()
+    {
+        AiIntentProvider.SelectedIndex=0;AiJevKey.Password="";
+        await SaveAi(false,true);
+    }
+    async Task SaveAi(bool clearSearchKey,bool clearJevKey=false)
     {
         double budget=AiOutputTokens.Value;
         if(!double.IsFinite(budget)||budget!=Math.Truncate(budget)||budget<256||budget>32768)throw new InvalidOperationException("输出上限请填写 256 到 32768 之间的整数。");
@@ -113,9 +136,10 @@ public sealed partial class MainWindow
         string capabilityProvider=aiCapabilityConfiguration.ValueKind==JsonValueKind.Object?aiCapabilityConfiguration.S("base_url"):"";
         RenderAi(await Rpc("ai_configure",new{api_key=AiKey.Password,base_url=AiBaseUrl.Text,model=AiModel.Text,output_tokens=(int)budget,web_enabled=AiWebEnabled.IsChecked==true,remember=AiRemember.IsChecked==true,group_enabled=AiGroupEnabled.IsChecked==true,
             multi_agent_enabled=AiMultiAgentEnabled.IsChecked==true,intent_model=AiIntentModel.Text,review_model=AiReviewModel.Text,format_model=AiFormatModel.Text,format_mode=AiFormatMode.SelectedIndex==1?"model":"program",review_mode=AiReviewMode.SelectedIndex==1?"all":"auto",stream_enabled=AiStreamEnabled.IsChecked==true,fast_mode=AiFastMode.IsChecked==true,
+            intent_provider=AiIntentProvider.SelectedIndex==1?"jev":"chat",jev_base_url=AiJevBaseUrl.Text,jev_model=AiJevModel.Text,jev_api_key=AiJevKey.Password,jev_clear_key=clearJevKey,
             search_provider=SearchProvider,search_api_key=AiSearchKey.Password,search_clear_key=clearSearchKey,time_limits=TimeBudgetValues(),concurrency_limits=ConcurrencyValues()},true));
         if(saveCapabilities&&aiCapabilityConfiguration.S("base_url")==capabilityProvider)await SaveCapabilityProfile(capabilityModel,capabilityModes);
-        AiKey.Password=AiSearchKey.Password="";StatusText.Text="AI 配置已更新。";
+        AiKey.Password=AiSearchKey.Password=AiJevKey.Password="";StatusText.Text="AI 配置已更新。";
     }
     static string CapabilityMode(ComboBox box)=>box.SelectedIndex==1?"enabled":box.SelectedIndex==2?"disabled":"auto";
     static int CapabilityIndex(string mode)=>mode=="enabled"?1:mode=="disabled"?2:0;

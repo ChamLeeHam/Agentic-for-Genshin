@@ -39,6 +39,7 @@ class LayoutPlan(BaseModel):
 @dataclass(frozen=True)
 class PipelineOptions:
     enabled:bool=False
+    intent_provider:str='chat'
     intent_model:str=''
     review_model:str=''
     format_model:str=''
@@ -176,10 +177,18 @@ class AgentPipeline:
             message=self.call('intent',[{'role':'user','content':json.dumps(payload,ensure_ascii=False)}],self.options.intent_model or self.model,INTENT_PROMPT,False)
             decision=parse_stage(message,IntentDecision)
             intent=decision.intent if decision.confidence>=.6 else 'answer'
-            if decision.confidence<.6:reason='low_confidence'
+            if decision.confidence<.6:
+                reason='low_confidence'
+                if self.options.intent_provider=='jev':self.run.event('jev_intent_fallback')
         except StageOutputError as exc:
             self.run.record_error(exc)
             self.run.event('intent_schema_fallback');intent='answer';reason='schema_fallback'
+            if self.options.intent_provider=='jev':self.run.event('jev_intent_fallback')
+        except (BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged):raise
+        except ValueError as exc:
+            if self.options.intent_provider!='jev':raise
+            self.run.record_error(exc);self.run.event('jev_intent_fallback')
+            intent='answer';reason='schema_fallback'
         if self.current_has_images and intent!='answer':
             # Explicit QQ function commands are dispatched before this pipeline.
             # A visual question must reach the original-image answer stage even
