@@ -456,7 +456,21 @@
         <CheckBox x:Name="AiMultiAgentEnabled" IsChecked="False">
          <TextBlock Text="启用多 Agent：意图识别、资料整理与模板排版" TextWrapping="Wrap" />
         </CheckBox>
+        <ComboBox x:Name="AiIntentProvider" Header="意图识别方式" SelectedIndex="0" SelectionChanged="AiIntentProvider_SelectionChanged" HorizontalAlignment="Stretch">
+         <ComboBoxItem Content="原有方式（使用聊天模型）" />
+         <ComboBoxItem Content="TypeSafe Jev（独立决策模型）" />
+        </ComboBox>
         <ComboBox x:Name="AiIntentModel" Header="意图识别模型" PlaceholderText="留空沿用主模型" IsEditable="True" HorizontalAlignment="Stretch" />
+        <StackPanel x:Name="AiJevSettings" Spacing="12" Visibility="Collapsed">
+         <TextBox x:Name="AiJevBaseUrl" Header="Jev 接口地址" Text="https://api.zhizengzeng.com/v1" PlaceholderText="服务商提供的 Jev Base URL" />
+         <PasswordBox x:Name="AiJevKey" Header="Jev API Key" PlaceholderText="填写此地址对应的密钥" />
+         <TextBox x:Name="AiJevModel" Header="Jev 模型" Text="jev-latest" PlaceholderText="服务商提供的模型 ID" />
+         <local:WrapPanel>
+          <HyperlinkButton Content="智增增控制台" NavigateUri="https://platform.zhizengzeng.com/" />
+          <Button x:Name="AiJevClearButton" Content="清除 Jev 密钥" Click="AiJevClear_Click" />
+         </local:WrapPanel>
+         <TextBlock Text="启用多 Agent 后生效。Jev 只判断处理流程；回复和资料整理仍使用各自的聊天模型。密钥按“接口”页的保存设置加密保存。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
         <ComboBox x:Name="AiReviewModel" Header="资料整理模型" PlaceholderText="整理已有搜索内容；留空沿用主模型" IsEditable="True" HorizontalAlignment="Stretch" />
         <ComboBox x:Name="AiFormatMode" Header="回复排版" SelectedIndex="0" SelectionChanged="AiFormatMode_SelectionChanged" HorizontalAlignment="Stretch">
           <ComboBoxItem Content="程序排版（默认，不额外调用模型）" />
@@ -470,7 +484,7 @@
          <ComboBoxItem Content="按意图：整理知识与联网问答" />
          <ComboBoxItem Content="全部回答整理" />
         </ComboBox>
-        <TextBlock Text="联网搜索 → 整理搜索内容 → 模板排版。普通网页、视频和社区资料都可整理，不要求官方来源。普通闲聊走短流程；没搜到内容或接口出错时直接给出提示。各阶段共用当前地址和密钥，可选择不同模型；额外调用会增加费用和等待时间。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <TextBlock Text="联网搜索 → 整理搜索内容 → 模板排版。普通网页、视频和社区资料都可整理，不要求官方来源。普通闲聊走短流程。聊天模型阶段共用当前地址和密钥；Jev 使用独立接口和密钥。额外调用会增加费用和等待时间。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
        </StackPanel>
       </ScrollViewer>
      </TabViewItem>

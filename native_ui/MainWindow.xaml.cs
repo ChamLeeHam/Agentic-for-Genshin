@@ -105,6 +105,7 @@ public sealed partial class MainWindow : Window
             if(args.Contains("--data-timeline-ui-probe")&&args.Contains("--offline-preview")){Navigate("data");await LoadDataCenter();await ProbeDataTimeline(args[Array.IndexOf(args,"--data-timeline-ui-probe")+1]);Close();return;}
             if(args.Contains("--launcher-ui-probe")&&args.Contains("--offline-preview")){Navigate("launcher");await LoadLauncher();await ProbeLauncherUI(args[Array.IndexOf(args,"--launcher-ui-probe")+1]);Close();return;}
             if(args.Contains("--ai-ui-probe")&&args.Contains("--offline-preview")){await ProbeAiUI(args[Array.IndexOf(args,"--ai-ui-probe")+1]);Close();return;}
+            if(args.Contains("--jev-ui-probe")&&args.Contains("--offline-preview")){await ProbeJevUI(args[Array.IndexOf(args,"--jev-ui-probe")+1]);Close();return;}
             if(args.Contains("--verification-ui-probe")&&args.Contains("--offline-preview"))
             {await ProbeVerificationUI(args[Array.IndexOf(args,"--verification-ui-probe")+1]);Close();return;}
             if(args.Contains("--chrome-report")){await Task.Delay(500);await ProbeChrome(args[Array.IndexOf(args,"--chrome-report")+1]);Close();return;}

@@ -104,6 +104,7 @@ public sealed partial class MainWindow
             text.AppendLine("剩余模型次数 "+RecordNumber(budget,"model_calls")+" · 工具次数 "+RecordNumber(budget,"tool_calls")+" · 输入字符 "+RecordNumber(budget,"input_chars")+" · 用量额度 "+RecordNumber(budget,"reported_tokens"));
         }
         if(failures.Length>0)text.AppendLine("失败明细保留发生过的问题；请结合最终状态判断是否已恢复。");
+        if(record.A("events").Any(e=>e.S("kind")=="jev_intent"))text.AppendLine("\n意图识别调用了 TypeSafe Jev。"+(record.A("events").Any(e=>e.S("kind")=="jev_intent_fallback")?"未得到可靠分类，已使用兜底流程。":""));
         text.AppendLine("\n事件记录："+record.A("events").Length+" 条，丢弃 "+record.S("dropped_events")+" 条。完整关联明细包含在诊断导出中。");
         AiRecordDetails.Text=text.ToString();
         AiRecordCase.SelectedItem=AiRecordCase.Items.OfType<AiCaseChoice>().FirstOrDefault(c=>c.Id==value.S("case_id",null!))??AiRecordCase.Items[0];
