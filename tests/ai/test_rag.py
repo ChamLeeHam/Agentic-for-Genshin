@@ -1,11 +1,13 @@
-"""Local Chroma, provider isolation, bounded ingestion and real chat integration."""
+"""PostgreSQL/pgvector, provider isolation, bounded ingestion and real chat integration."""
 import json,tempfile,threading,time,unittest
 from pathlib import Path
 from unittest.mock import Mock,patch
 from genshin_assistant.ai.client import LLMClient,LLMError
 from genshin_assistant.ai.rag.config import DEFAULTS
-from genshin_assistant.ai.rag.service import KnowledgeBase,clean_guides,eligible
-from genshin_assistant.ai.rag.store import ChromaGuides,GuideChunk,LazyWriter,space_name
+from genshin_assistant.ai.rag.service import KnowledgeBase,clean_guides,eligible,next_source_id
+from tests.fixtures.postgres import POSTGRES_CONFIGURED
+from genshin_assistant.ai.rag.postgres import PostgreSQLGuides
+from genshin_assistant.ai.rag.store import GuideChunk,LazyWriter,space_name
 from genshin_assistant.tools.providers.embeddings import APIEmbeddings,EmbeddingError
 from genshin_assistant.ai.journal import validate
 from langchain_core.messages import AIMessage
@@ -31,18 +33,20 @@ def indexed(text='依据正文具体回答',topic='原神角色',source='S1'):
     return text+'\n<rag_evidence>'+json.dumps(data,ensure_ascii=False)+'</rag_evidence>'
 
 
+@unittest.skipUnless(POSTGRES_CONFIGURED,'Configure PostgreSQL/pgvector for storage tests')
 class StoreTests(unittest.TestCase):
-    def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.store=ChromaGuides(self.tmp.name)
-    def tearDown(self):self.tmp.cleanup()
+    def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.store=PostgreSQLGuides(self.tmp.name)
+    def tearDown(self):self.store.clear();self.store.close();self.tmp.cleanup()
     def test_persistent_cosine_threshold_and_model_spaces(self):
         self.store.upsert(RAG,[chunk()],[[1.,0.]])
-        self.assertEqual(len(ChromaGuides(self.tmp.name).query(RAG,[1.,0.])),1)
+        reopened=PostgreSQLGuides(self.tmp.name)
+        try:self.assertEqual(len(reopened.query(RAG,[1.,0.])),1)
+        finally:reopened.close()
         self.assertEqual(self.store.query(RAG,[0.,1.]),[])
         self.assertEqual(self.store.query({**RAG,'model':'other-model'},[1.,0.]),[])
         self.assertEqual(self.store.query({**RAG,'base_url':'https://other.example/v1'},[1.,0.]),[])
         self.assertEqual(self.store.query({**RAG,'dimensions':3},[1.,0.,0.]),[])
         self.assertEqual(space_name(RAG),space_name({**RAG,'api_key':'rotated-key'}))
-        self.assertTrue((Path(self.tmp.name)/'chroma.sqlite3').exists())
     def test_refresh_replaces_obsolete_sections_and_deduplicates(self):
         self.store.upsert(RAG,[chunk('旧攻略'),chunk('额外旧攻略')],[[1.,0.],[1.,0.]])
         self.store.upsert(RAG,[chunk('新攻略')],[[1.,0.]])
@@ -50,7 +54,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.collection(RAG).count(),1)
         self.assertEqual(self.store.query(RAG,[1.,0.])[0]['text'],'新攻略')
     def test_expired_guides_are_not_hits(self):
-        self.store.upsert(RAG,[chunk(timestamp=int(time.time())-40*86400)],[[1.,0.]])
+        self.store.upsert(RAG,[chunk(timestamp=int(time.time())-181*86400)],[[1.,0.]])
         self.assertEqual(self.store.query(RAG,[1.,0.]),[])
     def test_duplicate_sources_do_not_crowd_out_requested_sections(self):
         chunks=[GuideChunk('同一武器建议','来源',SOURCE['url']+'?s='+str(i),int(time.time()),'角色甲','武器') for i in range(3)]
@@ -134,8 +138,28 @@ class StoreTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_filtered_sources_keep_unique_reference_ids(self):
+        sources=[{'id':'S1'},{'id':'S3'},{'id':'S5'}]
+        self.assertEqual(next_source_id(sources),'S6')
+        self.assertEqual(next_source_id([]),'S1')
     def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.client=LLMClient(self.tmp.name)
     def tearDown(self):self.client.close();self.tmp.cleanup()
+    def test_legacy_default_age_migrates_once_but_custom_ages_survive(self):
+        from genshin_assistant.ai.rag.config import validated
+        normalize=lambda s:s
+        migrated=validated({'max_age_days':30},{},normalize,normalize)
+        self.assertEqual(migrated['max_age_days'],180)
+        self.assertEqual(validated({'max_age_days':30},migrated,normalize,normalize)['max_age_days'],30)
+        self.assertEqual(validated({'max_age_days':12},{},normalize,normalize)['max_age_days'],12)
+        saved={**migrated,'max_age_days':30}
+        self.assertEqual(validated(saved,{},normalize,normalize)['max_age_days'],30)
+    def test_latest_prefers_cache_and_explicit_refresh_bypasses_it(self):
+        from genshin_assistant.ai.rag.service import requests_online
+        self.assertFalse(requests_online('丝柯克最新攻略'))
+        self.assertFalse(requests_online('Skirk latest build'))
+        for question in ('丝柯克攻略请刷新','请联网搜索丝柯克攻略','丝柯克攻略不要用缓存'):
+            self.assertTrue(requests_online(question))
+        self.assertFalse(requests_online('不要联网，丝柯克最新攻略'))
     def test_chat_provider_switch_retains_embedding_config_and_masks_key(self):
         self.client.configure({**CONFIG,'rag':RAG})
         name=space_name(self.client.config['rag'])
@@ -216,9 +240,9 @@ class RagIntegrationTests(unittest.TestCase):
         self.client=LLMClient(self.tmp.name,lambda:self.http)
         self.client.configure({**CONFIG,'rag':RAG,'search_api_key':'search-test-key','multi_agent_enabled':True,
                                'intent_model':'old-intent','review_model':'old-review','group_enabled':True,'web_enabled':True})
-        self.store=Mock();self.store.query.return_value=[];self.store.learned_profiles.return_value=[];self.embedding=Mock();self.embedding.embed.return_value=[[1.,0.]]
+        self.store=Mock();self.store.clear.return_value={'deleted_chunks':0,'deleted_collections':0};self.store.query.return_value=[];self.store.learned_profiles.return_value=[];self.embedding=Mock();self.embedding.embed.return_value=[[1.,0.]]
         self.client.knowledge.writer.close()
-        self.client.knowledge=KnowledgeBase(self.tmp.name,store=self.store,embeddings_factory=lambda c:self.embedding)
+        self.client.knowledge=KnowledgeBase(self.tmp.name,lambda:self.http,store=self.store,embeddings_factory=lambda c:self.embedding)
         self.client.agent.search=Mock();self.client.agent.search.search.return_value={'status':'ok','results':[SOURCE]}
         self.client.agent.reader=Mock();self.client.agent.reader.enrich.side_effect=lambda rows,**kw:rows
     def tearDown(self):self.client.close();self.tmp.cleanup()
@@ -234,6 +258,37 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertEqual(body['model'],CONFIG['model']);self.assertNotIn('tools',body)
         self.assertIn(TEXT,body['messages'][0]['content'])
         self.assertEqual(self.journal()['usage']['model_calls'],1)
+    def test_resolved_facet_followup_cannot_reuse_old_source_ids_or_repeat_old_scope(self):
+        self.store.query.return_value=[{**full_hits()[0],'section':'武器'}]
+        self.http.post.return_value=response('只回答武器。[S1]')
+        messages=[{'role':'user','content':'丝柯克攻略'},
+                  {'role':'assistant','content':'旧结论 [S1]\n\n参考来源：\n[S1] 旧来源\nhttps://example.com/old'},
+                  {'role':'user','content':'武器呢？'}]
+        result=self.client.chat(messages)
+        sent=self.http.post.call_args.kwargs['json']['messages']
+        self.assertNotIn('https://example.com/old',json.dumps(sent))
+        self.assertNotIn('assistant',[row['role'] for row in sent])
+        self.assertIn('本轮实际问题：原神 丝柯克 武器呢？',sent[0]['content'])
+        self.assertIn('仅回答本轮所问维度：武器',sent[0]['content'])
+        self.assertEqual(result['rag']['status'],'hit')
+    def test_duplicate_model_source_list_is_replaced_by_current_verified_sources(self):
+        self.store.query.return_value=[{**full_hits()[0],'section':'武器'}]
+        self.http.post.return_value=response('武器说明 [S1]\n\n参考来源：\n[S1] 旧链接\nhttps://example.org/stale')
+        result=self.client.chat([{'role':'user','content':'丝柯克武器怎么选？'}])
+        self.assertEqual(result['text'].count('参考来源：'),1)
+        self.assertNotIn('https://example.org/stale',result['text'])
+        self.assertIn(SOURCE['url'],result['text'])
+    def test_missing_named_gameplay_sources_trigger_one_identity_lookup_and_no_lore_ingestion(self):
+        source={**SOURCE,'title':'原神 合成甲角色资料','content':'合成甲是剧情人物，目前只有故事背景，没有已实装的角色技能。'*4}
+        self.client.agent.search.search.side_effect=[{'status':'ok','results':[SOURCE]}, {'status':'ok','results':[source]}]
+        self.http.post.return_value=response('合成甲只有剧情身份，没有已实装玩法，不能提供配队。[S1]\n<rag_evidence>{"gameplay_available":false,"evidence":[]}</rag_evidence>')
+        result=self.client.chat([{'role':'user','content':'合成甲怎么养？配队怎么选？'}])
+        self.assertEqual(result['web_queries'],2)
+        self.assertEqual(result['rag']['entity'],'合成甲')
+        self.assertTrue(result['rag']['identity_search_fallback'])
+        self.assertEqual(result['rag']['cache_validation'],'no_gameplay')
+        self.assertIn('合成甲 角色 身份',self.client.agent.search.search.call_args.args[0])
+        self.store.upsert.assert_not_called()
     def test_named_cross_language_hits_reuse_query_vector_not_answers(self):
         self.store.query.return_value=full_hits()
         self.http.post.side_effect=[response('中文回答'),response('第二次中文回答')]
@@ -283,6 +338,7 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertIn('沃雅妮莎',query);self.assertIn('丝柯克',query);self.assertIn('配队',query)
 
     def test_cached_new_role_without_pair_evidence_searches_both_even_if_check_drops_partner(self):
+        self.client.agent.search.search.return_value={'status':'ok','results':[{**SOURCE,'content':'沃雅妮莎的公开资料。'+TEXT}]}
         self.store.known_topics.return_value={'丝柯克':'丝柯克','沃雅妮莎':'沃雅妮莎'}
         self.store.query.return_value=[{**h,'text':h['text']+' 丝柯克'} for h in full_hits()]
         self.http.post.side_effect=[response('{"sufficient":false,"query":"原神 沃雅妮莎 配队"}'),
@@ -299,6 +355,7 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertEqual(json.loads(check_body)['partners'],['丝柯克'])
 
     def test_cached_role_with_no_teammate_evidence_searches_without_trusting_model_memory(self):
+        self.client.agent.search.search.return_value={'status':'ok','results':[{**SOURCE,'content':'沃雅妮莎的公开资料。'+TEXT}]}
         self.store.known_topics.return_value={'沃雅妮莎':'沃雅妮莎'}
         self.store.query.return_value=full_hits()
         self.http.post.return_value=response(indexed('按补充来源回答',topic='沃雅妮莎'))
@@ -339,7 +396,7 @@ class RagIntegrationTests(unittest.TestCase):
                                  {'role':'assistant','content':'上一轮攻略'},
                                  {'role':'user','content':'沃亚妮莎呢'}])
         self.assertEqual(result['rag']['status'],'identity_ambiguous')
-        self.assertEqual(result['web_queries'],1);self.assertFalse(result['commit_allowed'])
+        self.assertEqual(result['web_queries'],2);self.assertFalse(result['commit_allowed'])
         self.http.post.assert_called_once();self.store.query.assert_not_called()
         self.assertEqual(result['stage_calls'],{'intent':1})
         self.assertIn('沃亚妮莎',result['text']);self.assertIn('未能确认',result['text'])
@@ -370,6 +427,7 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertEqual(self.client.knowledge.writer.snapshot()['model_calls'],0)
         self.assertEqual(self.journal()['usage']['model_calls'],2)
     def test_topic_metadata_and_write_failure_cannot_discard_generated_answer(self):
+        self.client.agent.search.search.return_value={'status':'ok','results':[{**SOURCE,'content':'角色甲的公开资料。'+TEXT}]}
         self.client.knowledge.resolver=Mock()
         self.client.knowledge.resolver.resolve.return_value={'status':'resolved','topic':'角色甲','query':'原神 角色甲 攻略','method':'name'}
         self.store.known_topics.side_effect=RuntimeError('metadata unavailable')
@@ -407,15 +465,49 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertEqual(result['rag']['status'],'partial_miss');self.assertEqual(result['web_queries'],1)
         self.assertIn('激化',self.client.agent.search.search.call_args.args[0])
     def test_search_supported_spelling_repair_never_caches_the_user_typo(self):
-        source={**SOURCE,'title':'幻象甲的攻略','content':'幻象甲的公开玩法。'+TEXT}
+        source={**SOURCE,'title':'原神 幻象甲的攻略','content':'幻象甲的公开玩法。'+TEXT}
         self.client.agent.search.search.return_value={'status':'ok','results':[source]}
         self.http.post.side_effect=[response(json.dumps({'topic':'幻象甲','source_id':'S1','quote':'幻象甲的攻略','confidence':.95})),
                                     response(indexed('按幻象甲说明',topic='幻象甲'))]
         result=self.client.chat([{'role':'user','content':'幻像甲攻略'}]);self.client.knowledge.writer.jobs.join()
         self.assertEqual(result['rag']['entity'],'幻象甲');self.assertEqual(result['model_calls'],2)
-        self.assertEqual(result['web_queries'],1)
+        self.assertEqual(result['web_queries'],2)
         chunks=self.store.upsert.call_args.args[1]
         self.assertTrue(all(c.topic=='幻象甲' and '幻像甲' not in c.text+c.aliases for c in chunks))
+    def test_other_game_sources_cannot_enter_guides_even_if_they_contain_gameplay(self):
+        source={**SOURCE,'title':'《合成游戏》幻象甲攻略','url':'https://example.org/other-game',
+                'content':'《合成游戏》幻象甲攻略。'+TEXT}
+        self.client.agent.search.search.return_value={'status':'ok','results':[source]}
+        self.http.post.return_value=response(json.dumps({'game_name':'合成游戏','source_id':'S1','quote':'《合成游戏》幻象甲攻略'}))
+        result=self.client.chat([{'role':'user','content':'幻象甲攻略'}])
+        self.assertEqual(result['rag']['status'],'outside_game')
+        self.assertIn('合成游戏',result['text'])
+        self.assertEqual(result['model_calls'],1)
+        self.store.upsert.assert_not_called()
+    def test_equipment_attributes_without_a_reference_source_request_data_verification(self):
+        self.store.query.return_value=[{**full_hits()[0],'section':'圣遗物','text':'合成套装4件套提供特定属性，只有社区攻略提供了这项说明。'}]
+        self.http.post.return_value=response(indexed('以补查资料为准',topic='刻晴'))
+        result=self.client.chat([{'role':'user','content':'刻晴圣遗物怎么选？'}])
+        self.assertEqual(result['rag']['cache_check'],'equipment_reference_missing')
+        self.assertEqual(result['web_queries'],1)
+        query=self.client.agent.search.search.call_args.args[0]
+        self.assertIn('刻晴',query);self.assertIn('site:wiki.biligame.com',query)
+        self.assertEqual(result['model_calls'],1)
+    def test_named_item_question_checks_direct_support_before_using_an_incomplete_facet(self):
+        self.store.query.return_value=[{**full_hits()[0],'section':'武器','text':'只有替代武器的公开条件，未提供专武名称。'}]
+        self.http.post.side_effect=[response('{"sufficient":false,"query":"原神 刻晴 专武 名称"}'),response(indexed('按补查资料回答',topic='刻晴'))]
+        result=self.client.chat([{'role':'user','content':'刻晴的专武叫什么？'}])
+        self.assertEqual(result['rag']['cache_check'],'missing');self.assertEqual(result['web_queries'],1)
+        self.assertEqual(result['model_calls'],2)
+    def test_legacy_other_game_cache_cannot_bypass_scope_check(self):
+        self.store.known_topics.return_value={'幻象甲':'幻象甲'}
+        self.store.query.return_value=[{**h,'topic':'幻象甲','title':'合成游戏幻象甲','url':'https://example.org/other-game'} for h in full_hits()]
+        source={**SOURCE,'title':'《合成游戏》幻象甲攻略','url':'https://example.org/other-game','content':'《合成游戏》幻象甲攻略。'+TEXT}
+        self.client.agent.search.search.return_value={'status':'ok','results':[source]}
+        self.http.post.return_value=response(json.dumps({'game_name':'合成游戏','source_id':'S1','quote':'《合成游戏》幻象甲攻略'}))
+        result=self.client.chat([{'role':'user','content':'幻象甲攻略'}])
+        self.assertEqual(result['rag']['status'],'outside_game');self.assertEqual(result['web_queries'],1)
+        self.store.upsert.assert_not_called()
     def test_followup_cache_gap_searches_checked_query_before_answering(self):
         self.store.query.return_value=full_hits()
         query='原神 刻晴 草主 替代纳西妲 配队'

@@ -39,7 +39,7 @@ class AgentTests(unittest.TestCase):
         self.search.search.assert_not_called();self.assertIn('tools',self.http.post.call_args.kwargs['json'])
     def test_real_tool_roundtrip_sends_tool_message_then_final_answer_and_sources(self):
         self.http.post.side_effect=[tool_response(),llm_fixture.response('根据官方资料回答。')]
-        result=self.client.group_chat('A','请联网查最新的文档')
+        result=self.client.group_chat('A','公开文档问题')
         self.search.search.assert_called_once();self.assertEqual(result['model_calls'],2);self.assertEqual(result['web_queries'],1)
         self.assertIn('参考来源',result['text']);self.assertIn('https://docs.langchain.com',result['text'])
         messages=self.http.post.call_args.kwargs['json']['messages'];tool=next(m for m in messages if m['role']=='tool')
@@ -48,10 +48,11 @@ class AgentTests(unittest.TestCase):
     def test_search_failure_is_explicit_and_not_retried(self):
         self.http.post.side_effect=[tool_response(),llm_fixture.response('暂不能核实实时资料。')];self.search.search.side_effect=SearchError('搜索失败')
         result=self.client.group_chat('A','查一下');self.search.search.assert_called_once()
-        self.assertIn('联网查询未成功',result['text']);self.assertEqual(result['sources'],[])
+        self.http.post.assert_not_called();self.assertFalse(result['commit_allowed']);self.assertEqual(result['sources'],[])
     def test_empty_search_cannot_silently_be_presented_as_verified_result(self):
         self.http.post.side_effect=[tool_response(),llm_fixture.response('给出一般说明。')];self.search.search.return_value={'status':'empty','results':[]}
-        result=self.client.group_chat('A','查一下');self.assertIn('未获实时来源核实',result['text']);self.assertEqual(result['sources'],[])
+        result=self.client.group_chat('A','查一下');self.assertIn('没搜到',result['text']);self.assertEqual(result['sources'],[])
+        self.http.post.assert_not_called();self.assertFalse(result['commit_allowed'])
     def test_unknown_tool_is_not_executed_or_forwarded_to_search(self):
         self.http.post.side_effect=[tool_response(name='read_private_file'),llm_fixture.response('不能使用该工具。')]
         result=self.client.group_chat('A','query');self.search.search.assert_not_called();self.assertEqual(result['sources'],[])
@@ -82,7 +83,7 @@ class AgentTests(unittest.TestCase):
         body=self.http.post.call_args.kwargs['json'];self.assertNotIn('tools',body)
         self.search.search.assert_not_called();self.assertTrue(self.client.snapshot()['web_enabled'])
         self.http.post.reset_mock();self.client.group_chat('A','现在可以联网了')
-        self.assertIn('tools',self.http.post.call_args.kwargs['json'])
+        self.search.search.assert_called_once();self.assertNotIn('tools',self.http.post.call_args.kwargs['json'])
     def test_run_limits_prevent_endless_tool_loop_or_fourth_paid_call(self):
         self.http.post.side_effect=lambda *a,**k:tool_response(identity='call_'+str(self.http.post.call_count))
         with self.assertRaisesRegex(LLMError,'执行上限'):self.client.group_chat('A','无限查询')
@@ -96,13 +97,13 @@ class AgentTests(unittest.TestCase):
         self.http.post.assert_not_called();self.search.search.assert_not_called()
     def test_search_query_cannot_contain_model_api_key(self):
         self.http.post.side_effect=[tool_response(llm_fixture.KEY),llm_fixture.response('拒绝发出该搜索。')]
-        result=self.client.group_chat('A','search');self.search.search.assert_not_called();self.assertEqual(result['sources'],[])
+        result=self.client.group_chat('A','公开问题');self.search.search.assert_not_called();self.assertEqual(result['sources'],[])
         self.assertNotIn(llm_fixture.KEY,result['text'])
     def test_config_change_before_tool_stops_external_search_and_context_commit(self):
         def changed(*a,**k):
             self.client.configure({**llm_fixture.CONFIG,'web_enabled':False});return tool_response()
         self.http.post.side_effect=changed
-        with self.assertRaisesRegex(LLMError,'配置已改变'):self.client.group_chat('A','search')
+        with self.assertRaisesRegex(LLMError,'配置已改变'):self.client.group_chat('A','公开问题')
         self.search.search.assert_not_called();self.assertFalse(self.client.sessions.entries)
     def test_images_pass_through_agent_and_followups_keep_only_owner_context(self):
         self.client.capabilities_configure({'model':'GLM-5.3-Flash','modes':{'vision':'enabled'}})
@@ -112,7 +113,7 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn('乙的秘密',json.dumps(current,ensure_ascii=False));self.assertIn('image_url',json.dumps(current))
     def test_api_tools_error_has_helpful_hint_no_retry_and_no_server_body(self):
         self.http.post.return_value=qq_fixture.Response({'error':llm_fixture.KEY+' server-body'},status=400)
-        with self.assertRaisesRegex(LLMError,'工具调用') as caught:self.client.group_chat('A','联网')
+        with self.assertRaisesRegex(LLMError,'工具调用') as caught:self.client.group_chat('A','公开问题')
         self.assertNotIn(llm_fixture.KEY,str(caught.exception));self.assertNotIn('server-body',str(caught.exception));self.http.post.assert_called_once()
     def test_tracing_is_disabled_even_if_environment_requests_it(self):
         from langsmith.run_helpers import get_tracing_context

@@ -42,6 +42,15 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(rule_intent('他一般直播什么')[0],'clarify')
         self.assertEqual(rule_intent('他一般直播什么',has_history=True,account=True)[0],'research')
         self.assertEqual(rule_intent('他一般直播什么',has_history=True)[0],None)
+    def test_named_identity_is_research_without_character_name_whitelists(self):
+        from genshin_assistant.ai.routing import identity_subject
+        for question,name in (('若娜瓦是谁','若娜瓦'),('莫娜是谁？','莫娜'),('原神里的虚构名字甲是谁','虚构名字甲'),('请问莱茵多特是什么人？','莱茵多特'),('Who is Fictional Name?','Fictional Name')):
+            with self.subTest(question=question):
+                self.assertEqual(identity_subject(question),name)
+                self.assertEqual(rule_intent(question),('research','web_request'))
+        for question in ('你是谁','我是谁','她是谁','那个是谁'):
+            self.assertIsNone(identity_subject(question))
+
     def test_current_budget_table_and_optional_layout(self):
         self.assertEqual(plan('chat','model',intent_calls=1).model_calls,2)
         self.assertEqual(plan('answer','model',intent_calls=1).model_calls,3)

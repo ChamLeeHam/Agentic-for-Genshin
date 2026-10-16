@@ -25,7 +25,7 @@ class HarnessTests(unittest.TestCase):
         self.client.configure({**fixture.CONFIG,'group_enabled':True,'web_enabled':True})
         self.search=Mock();self.search.search.return_value={'status':'ok','results':[{'title':'title','url':'https://example.org/source','snippet':'snippet'}]}
         self.client.agent=HarnessAgent(self.search,RunManager(self.root/'journal'))
-    def tearDown(self):self.temp.cleanup()
+    def tearDown(self):self.client.close();self.temp.cleanup()
 
     def test_unique_runs_share_only_the_owners_session_and_never_send_identity(self):
         first=self.client.group_chat('private-member-A','private-question')

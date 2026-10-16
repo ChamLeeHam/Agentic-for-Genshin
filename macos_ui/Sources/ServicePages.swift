@@ -101,7 +101,7 @@ struct AIPage: View {
     @State private var embeddingDimensions = "512"
     @State private var ragThreshold = "0.70"
     @State private var ragTopK = "3"
-    @State private var ragMaxAge = "30"
+    @State private var ragMaxAge = "180"
     @State private var ragSnapshot: Object = [:]
     @State private var formatMode = "program"
     @State private var modelListProvider = ""
@@ -133,7 +133,7 @@ struct AIPage: View {
         embeddingProvider = rag.text("provider", rag.text("base_url").isEmpty ? "local" : "api")
         ragEnabled = rag.flag("enabled"); embeddingBase = rag.text("base_url")
         embeddingModel = rag.text("model", "bge-small-zh-v1.5-fp32"); embeddingDimensions = rag.text("dimensions", "512")
-        ragThreshold = rag.text("threshold", "0.70"); ragTopK = rag.text("top_k", "3"); ragMaxAge = rag.text("max_age_days", "30")
+        ragThreshold = rag.text("threshold", "0.70"); ragTopK = rag.text("top_k", "3"); ragMaxAge = rag.text("max_age_days", "180")
         base = value.text("base_url"); selectedModel = value.text("model"); provider = value.text("search_provider", "tavily"); remember = value.flag("remember"); group = value.flag("group_enabled"); web = value.flag("web_enabled"); multi = value.flag("multi_agent_enabled"); intent = value.text("intent_model"); review = value.text("review_model"); format = value.text("format_model"); reviewMode = value.text("review_mode", "auto"); formatMode = value.text("format_mode", "program"); capabilities.restore(value); tokens = value.text("output_tokens", "8192"); stream = value.flag("stream_enabled"); fast = value.flag("fast_mode")
     }
     var body: some View {
@@ -295,7 +295,8 @@ struct AIPage: View {
         case "能力":
             capabilitySettings
         case "知识库":
-            Toggle("启用本机公用攻略知识库", isOn: $ragEnabled)
+            Toggle("启用本机公用知识库", isOn: $ragEnabled)
+            Text("存储：PostgreSQL + pgvector（本机服务）").font(.caption).foregroundStyle(.secondary)
             Picker("Embedding 方式", selection: $embeddingProvider) {
                 Text("本地中文模型（无需密钥）").tag("local"); Text("OpenAI 兼容 API").tag("api")
             }.onChange(of: embeddingProvider) {
@@ -314,12 +315,14 @@ struct AIPage: View {
             }
             TextField("相关性阈值 0～1", text: $ragThreshold)
             TextField("最多检索条数 1～5", text: $ragTopK)
-            TextField("攻略有效期（天）", text: $ragMaxAge)
+            TextField("资料最长复用天数（默认 180）", text: $ragMaxAge)
+            Text("相关资料优先采用较新来源。攻略与身份默认复用 180 天，剧情最多 42 天；此设置可进一步缩短。每个角色维度最多 8 个来源、512 片、96,000 字符，超限整组淘汰旧来源。大库使用 HNSW，召回不足回退精确检索。").font(.caption).foregroundStyle(.secondary)
             Text("当前仅提供中文攻略。Embedding 独立于聊天接口，默认本地运行。DS/GLM 切换共用攻略；更换向量方式、地址或模型会使用独立集合。描述角色时先定位身份，再检索其攻略；不明确时询问确认。").font(.caption).foregroundStyle(.secondary)
             Button("读取本机知识库状态") { model.perform("ai_rag_status") { ragSnapshot = $0 as? Object ?? [:] } }
             Button("清空知识库…", role: .destructive) { clearKnowledge = true }
             if !ragSnapshot.isEmpty {
-                Text("已保存配置的集合：\(ragSnapshot.text("chunks", "未启用")) 条攻略 · 待更新 \(ragSnapshot.object("writer").text("pending", "0")) · 写入失败 \(ragSnapshot.object("writer").text("failed_updates", "0"))").font(.caption)
+                Text("已保存配置的知识片段：\(ragSnapshot.text("chunks", "未启用")) 条 · 待更新 \(ragSnapshot.object("writer").text("pending", "0")) · 写入失败 \(ragSnapshot.object("writer").text("failed_updates", "0"))").font(.caption)
+                Text("养成攻略 \(ragSnapshot.text("guide_chunks", "0")) 条 · 身份与剧情资料 \(ragSnapshot.text("public_chunks", "0")) 条").font(.caption).foregroundStyle(.secondary)
                 let job = ragSnapshot.object("writer").object("last_job")
                 if !job.isEmpty { Text("最近本地更新：分块 " + AIRecordPresentation.seconds(job, "split_ms") + " · Embedding " + AIRecordPresentation.seconds(job, "embedding_ms") + " · 写入 " + AIRecordPresentation.seconds(job, "storage_ms")).font(.caption).foregroundStyle(.secondary) }
                 if embeddingProvider == "local" {

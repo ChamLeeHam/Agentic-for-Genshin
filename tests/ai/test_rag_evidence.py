@@ -17,6 +17,46 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(status,'validated');self.assertIn('PRIVATE',answer)
         self.assertEqual(chunks[0].text.split('\n',1)[1],TEXT)
         self.assertEqual(chunks[0].content_kind,'source');self.assertNotIn('PRIVATE',chunks[0].text)
+    def test_indexed_effect_retains_original_subject_header_and_following_restriction(self):
+        payload=[{'id':'S1','title':'公开武器资料','url':SOURCE['url'],
+                  'paragraphs':{'1':'武器甲（该角色的专武，以下为合成公开来源）','2':'命中后提升攻击力，影响持续输出。','3':'仅在护盾存在时生效，无盾不能获得该效果。','4':'武器乙：其他效果。'}}]
+        _,chunks,status=parse_evidence(self.content(paragraph_ids=[2]),payload,'角色甲',())
+        self.assertEqual(status,'validated')
+        self.assertIn('武器甲',chunks[0].text)
+        self.assertIn('命中后提升攻击力',chunks[0].text)
+        self.assertIn('仅在护盾存在时生效',chunks[0].text)
+        self.assertNotIn('武器乙',chunks[0].text)
+    def test_explicit_compound_facets_normalize_without_accepting_arbitrary_sections(self):
+        _,chunks,status=parse_evidence(self.content(section='武器|圣遗物'),source_paragraphs([SOURCE]),'角色甲',())
+        self.assertEqual(status,'validated_normalized')
+        self.assertEqual({c.section for c in chunks},{'武器','圣遗物'})
+        _,chunks,status=parse_evidence(self.content(section='武器|任意指令'),source_paragraphs([SOURCE]),'角色甲',())
+        self.assertEqual(chunks,[]);self.assertEqual(status,'invalid_index')
+    def test_item_reference_facts_never_enter_role_guide_vectors(self):
+        reference={**SOURCE,'id':'S2','url':'https://genshin-db-api.vercel.app/api/v5/weapons?query=fixture','content':'合成法器的星级、类型和固有属性记录。'*4,'reference_data':True}
+        payload=source_paragraphs([SOURCE,reference])
+        self.assertTrue(payload[1]['reference_data'])
+        rows={'gameplay_available':True,'evidence':[{'section':'武器','source_id':'S1','paragraph_ids':[1]},
+                                                {'section':'武器','source_id':'S2','paragraph_ids':[1]}]}
+        _,chunks,status=parse_evidence('回答[S1][S2]'+OPEN+json.dumps(rows)+CLOSE,payload,'角色甲',())
+        self.assertEqual(status,'validated');self.assertEqual(len(chunks),1)
+        self.assertEqual(chunks[0].url,SOURCE['url'])
+        _,chunks,_=parse_evidence('回答[S2]',source_paragraphs([reference]),'角色甲',(),allow_source_fallback=True)
+        self.assertEqual(chunks,[])
+    def test_broken_outer_json_only_recovers_complete_source_validated_rows(self):
+        raw='{"gameplay_available":true,"evidence":[{"section":"武器","source_id":"S1","paragraph_ids":[1]},{"section":"圣遗物","source_id":"S1","paragraph_ids":[1},{"section":"配队","source_id":"S99","paragraph_ids":[1]}]'
+        _,chunks,status=parse_evidence('回答[S1]'+OPEN+raw+CLOSE,source_paragraphs([SOURCE]),'角色甲',())
+        self.assertEqual(status,'validated_recovered');self.assertEqual([c.section for c in chunks],['武器'])
+        _,chunks,status=parse_evidence('回答[S1]'+OPEN+raw,source_paragraphs([SOURCE]),'角色甲',())
+        self.assertEqual(chunks,[]);self.assertEqual(status,'incomplete_index')
+    def test_broken_json_never_overrides_a_negative_or_ambiguous_gameplay_marker(self):
+        row='{"section":"武器","source_id":"S1","paragraph_ids":[1]}'
+        for raw in ('{"gameplay_available":false,"evidence":['+row+']',
+                    '{"gameplay_available":false,"gameplay_available":true,"evidence":['+row+']}',
+                    '{"gameplay_available":true,"evidence":['+row+'],"gameplay_available":false',
+                    '{"evidence":['+row+']'):
+            _,chunks,_=parse_evidence('回答'+OPEN+raw+CLOSE,source_paragraphs([SOURCE]),'角色甲',())
+            self.assertEqual(chunks,[])
     def test_forged_text_invalid_refs_and_wrong_topic_cannot_enter_corpus(self):
         for change in ({'text':'Invented item grants 999%'},{'paragraph_ids':[999]},{'source_id':'other'},{'topic':'其他角色'}):
             with self.subTest(change=change):

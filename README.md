@@ -38,7 +38,7 @@
 - **QQ 群机器人**：支持签到、抽卡、角色面板、战绩、识图与 AI 指令；按群和成员隔离账号与会话，并行处理不同成员的请求，回复 `@` 原发起人。
 - **AI 助手与群看图**：自行填写 API Key、Base URL、Model，支持多轮聊天、模型列表、图片输入和长回复阅读图片；看图需使用支持图片输入的模型。
 - **联网与多 Agent**：可选 Tavily 或 Brave 搜索 API、B站账号与直播查询；支持意图识别、资料整理和模板排版，未配置模板模型时使用本地程序排版。
-- **中文 RAG 攻略库**：启用后优先检索本机 Chroma；默认 BGE 中文 FP32、无需 Embedding 密钥。未命中时复用前台回答的来源证据，在回答后异步入库，后台不额外调用聊天模型；DeepSeek/GLM 切换可共用知识库。
+- **中文 RAG 攻略库**：启用后优先检索本机 PostgreSQL + pgvector；默认 BGE 中文 FP32、无需 Embedding 密钥。未命中时复用前台回答的来源证据，在回答后异步入库，后台不额外调用聊天模型；DeepSeek/GLM 切换可共用知识库。
 - **AI 运行记录**：Windows 内置请求编号查找、阶段耗时与服务商用量查看、失败归因和脱敏诊断导出；支持评测案例关联、保留天数设置与重启恢复。
 - **界面与维护**：Windows WinUI 3 与 macOS SwiftUI、系统主题、启动器主题背景；业务、Agent 工具、测试、构建与文档按目录分类，便于后续扩充。
 
@@ -171,7 +171,7 @@ WinUI 按 `Features / Services / Models / Shell` 分类，macOS 原生前端在 
 - [FufuLauncher.UnlockerIsland](https://github.com/FufuLauncher/FufuLauncher.UnlockerIsland)：随包未修改的游戏插件；按 AGPL-3.0 保留许可证与对应源码，MinHook 许可与源码一并提供。
 - [Enka.Network](https://enka.network/)：公开角色展柜数据；[genshin.py](https://github.com/seriaati/genshin.py)：米游社角色查询实现参考。
 - [LangChain](https://github.com/langchain-ai/langchain)、[LangGraph](https://github.com/langchain-ai/langgraph)：Agent 与工作流；[RapidOCR](https://github.com/RapidAI/RapidOCR)、[ONNX Runtime](https://github.com/microsoft/onnxruntime)：截图识别运行组件。
-- 中文攻略检索使用 Chroma 与 BGE ONNX 模型；固定模型来源、版本及使用方式见 [Embedding 声明](assets/embedding-NOTICE.txt)。
+- 中文攻略检索使用 PostgreSQL + pgvector 与 BGE ONNX 模型；固定模型来源、版本及使用方式见 [Embedding 声明](assets/embedding-NOTICE.txt)。
 
 第三方组件与资源分别适用其自身许可证。插件来源、固定版本和许可说明见[游戏启动与插件说明](docs/游戏启动与插件.md)与[构建清单](packaging/FuFuPlugin.lock.json)。
 

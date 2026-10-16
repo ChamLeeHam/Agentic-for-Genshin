@@ -33,13 +33,17 @@ def descriptive(question):
 def rewritten(question,topic):
     words=('武器','圣遗物','配队','天赋','命座','操作','循环')
     terms=[word for word in words if word in question]
+    if '专武' in question and '武器' not in terms:terms.append('武器')
+    if '配装' in question:terms=list(dict.fromkeys([*terms,'武器','圣遗物']))
     for word,translated in (('weapon','武器'),('artifact','圣遗物'),('team','配队'),('talent','天赋'),('rotation','循环'),('build','养成')):
         if word in question.lower() and translated not in terms:terms.append(translated)
     partners=team_partners(question,topic)
     if same_team_question(question) and '配队' not in terms:terms.append('配队')
-    if not terms or re.search(r'怎么玩|怎么用|玩法',question):
+    if not terms or re.search(r'怎么玩|怎么用|怎么养|怎么培养|如何培养|玩法',question):
         terms=list(dict.fromkeys([*terms,'武器','圣遗物','配队']))
     qualifiers=list(gameplay_terms(question))
+    if '专武' in question and re.search(r'叫什么|名称|名字|哪把',question):qualifiers.append('专武名称')
+    qualifiers+=re.findall(r'(?:不带|不用|没有|没抽|缺少)[^，,。；;？?！!\s]{1,16}',question)
     return '原神 '+topic+' '+' '.join([*partners,*qualifiers,*terms])+' 中文攻略'
 
 
@@ -72,11 +76,16 @@ def retrieval_text(question,topic,limit):
     return ('原神 '+topic+' '+question)[:limit]
 
 
+def constraint_followup(question):
+    return bool(re.match(r'^(?:(?:如果|假如|要是|那么|那)\s*)?(?:我(?:没有|只有|有|不想)|没有|没抽|缺少|不带|不用|不放|能用|换成|改成)',question))
+
+
 def name_hint(question):
     """Recognise a named request without guessing which character it means."""
     text=re.sub(r'^(?:那么|那麼|请问|請問|我想了解|我想知道|原神\s*)', '', question.strip()).strip()
+    if constraint_followup(text):return None
     text=re.split(r'[，,。；;？?]',text,maxsplit=1)[0]
-    match=re.fullmatch(r'([\u4e00-\u9fff]{2,12}?)(?:的|\s)*(?:攻略|养成|培养|怎么玩|怎么培养|怎么用|怎么样|怎么配队|如何配队|配队|(?:武器|圣遗物|配队|天赋|操作|循环|机制|命座)(?:呢|怎么选|怎么用)?|呢)[？?！!\s]*',text)
+    match=re.match(r'([\u4e00-\u9fff]{2,12}?)(?:在原神(?:里|中)?|的|\s)*(?:攻略|养成|培养|怎么玩|怎么养|怎么培养|怎么用|怎么样|怎么配队|如何配队|配队|适合什么队伍|现在适合|没有专武|没专武|无专武|(?:用|带|选)什么(?:武器|圣遗物)|(?:武器|圣遗物|配装|配队|天赋|操作|循环|机制|命座)(?:呢|怎么选|怎么用)?|呢)(?=$|[\s？?！!，,。；;、]|还是|有没有|有什么|该|要|更|能|我|和|与|怎么|如何)',text)
     if not match:return None
     name=match[1]
     if re.search(r'原神|角色|圣遗物|武器|配队|天赋|养成|游戏|操作|循环|机制|命座|充能|伤害|四星|五星|锻造|这个|那个|上面|刚才|之前|我们|你们|还有|然后',name):return None

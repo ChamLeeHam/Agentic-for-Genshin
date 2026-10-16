@@ -61,7 +61,7 @@ class LLMClient:
         self.session_factory=session_factory;self.restore_error='';self.epoch=0
         self.config={'base_url':'','model':'','api_key':'','group_enabled':False,'remember':True,'output_tokens':DEFAULT_OUTPUT_TOKENS,'vision_mode':'auto','web_enabled':True,
                      'multi_agent_enabled':False,'intent_model':'','review_model':'','format_model':'','format_mode':'program','review_mode':'auto','stream_enabled':True,'fast_mode':True,'search_provider':'tavily','search_keys':{},'capability_profiles':[],'time_limits':dict(time_policy.DEFAULTS),'concurrency_limits':dict(parallel_policy.DEFAULTS),'rag':dict(rag_policy.DEFAULTS)}
-        self.knowledge=KnowledgeBase(Path(data)/'知识库'/'chroma',session_factory)
+        self.knowledge=KnowledgeBase(Path(data)/'知识库'/'postgres',session_factory)
         self.model_capabilities={};self.agent=AgentRunner(manager=RunManager(Path(data)/'大模型API'/'Harness'))
         self.desktop_owner=owner_key(uuid.uuid4().hex);self.desktop_session=uuid.uuid4().hex
         self.sessions=Conversations(lambda messages:self.chat(messages,group=True))
@@ -210,7 +210,11 @@ class LLMClient:
         return install(self.knowledge.store.directory.parent/'embedding',emit=emit)
     def rag_status(self):
         with self.guard: configuration=dict(self.config['rag'])
-        result={**rag_policy.public(configuration), 'writer':self.knowledge.writer.snapshot()}
+        result={**rag_policy.public(configuration), 'writer':self.knowledge.writer.snapshot(), 'storage':'PostgreSQL + pgvector'}
+        from genshin_assistant.ai.rag.store import MAX_FACET_SOURCES,MAX_FACET_CHUNKS,MAX_FACET_CHARS
+        result['facet_limits']={'sources':MAX_FACET_SOURCES,'chunks':MAX_FACET_CHUNKS,'characters':MAX_FACET_CHARS}
+        result['freshness_days']={'guides':configuration['max_age_days'],'identity':min(configuration['max_age_days'],180),'story':min(configuration['max_age_days'],42)}
+        result['vector_search']='HNSW for spaces with at least 1024 chunks (up to 2000 dimensions); exact fallback'
         if configuration.get('provider')=='local':
             from genshin_assistant.tools.providers.local_embeddings import locate
             try:result['local_installed']=locate(self.knowledge.store.directory.parent/'embedding').is_dir()
@@ -219,8 +223,13 @@ class LLMClient:
             embedding=getattr(self.knowledge,'last_embedding',None)
             result['local_runtime']=embedding.status() if isinstance(embedding,LocalEmbeddings) else {'loaded':False,'configured_device':configuration.get('device','auto')}
         if configuration['enabled']:
-            try: result['chunks']=self.knowledge.store.collection(configuration).count()
-            except Exception: result['storage_error']='本机知识库暂不可用，请检查依赖和数据目录。'
+            try:
+                from genshin_assistant.ai.rag.public import fact_configuration,CORPORA
+                result['guide_chunks']=self.knowledge.store.collection(configuration).count()
+                result['vector_index']='HNSW' if self.knowledge.store.collection(configuration).has_index() else 'exact'
+                result['public_chunks']=sum(self.knowledge.store.collection(fact_configuration(configuration,section)).count() for section in CORPORA)
+                result['chunks']=result['guide_chunks']+result['public_chunks']
+            except Exception: result['storage_error']='PostgreSQL 知识库暂不可用，请检查本机数据库服务、pgvector 扩展和连接配置。'
         return result
     def rag_clear(self):
         deleted=self.knowledge.clear()

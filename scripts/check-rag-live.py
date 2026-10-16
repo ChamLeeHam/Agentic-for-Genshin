@@ -4,7 +4,7 @@
 No example roles or identity mappings are built into this command. Supply a JSON
 array of strings or {"label": ..., "question": ...} objects via --cases.
 """
-import argparse,json,sys,time,shutil,re,uuid
+import argparse,json,sys,time,re,uuid
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -34,9 +34,17 @@ def main():
     finally:loaded.close()
     args.output.mkdir(parents=True)
     if args.seed_data:
-        shutil.copytree(args.seed_data/'知识库'/'chroma',args.output/'data'/'知识库'/'chroma')
+        from genshin_assistant.ai.rag.postgres import PostgreSQLGuides
+        from importlib.util import spec_from_file_location,module_from_spec
+        spec=spec_from_file_location('rag_migration',ROOT/'scripts'/'migrate-rag-postgres.py')
+        migration=module_from_spec(spec);spec.loader.exec_module(migration)
+        source=PostgreSQLGuides(args.seed_data/'知识库'/'postgres')
+        target=PostgreSQLGuides(args.output/'data'/'知识库'/'postgres')
+        try:
+            source._open();migration.copy_collections(source.client,target)
+        finally:source.close();target.close()
     client=LLMClient(args.output/'data')
-    completions=[];queries=[]
+    completions=[];queries=[];source_reads=[]
     original_completion=client._agent_completion
     def capture_completion(*values,**kwargs):
         result=original_completion(*values,**kwargs)
@@ -49,6 +57,12 @@ def main():
         queries.append(query)
         return original_search(query,*values,**kwargs)
     client.agent.search.search=capture_search
+    original_read=client.agent.reader.enrich
+    def capture_read(*values,**kwargs):
+        result=original_read(*values,**kwargs)
+        source_reads.extend(result)
+        return result
+    client.agent.reader.enrich=capture_read
     report={'model':settings['model'],'initial_corpus':'copied prior real-API corpus' if args.seed_data else 'empty',
             'rag_settings':{k:settings['rag'][k] for k in ('provider','model','device','threshold','top_k','max_age_days')},
             'multi_agent_enabled':settings['multi_agent_enabled'],'cases':[]}
@@ -63,7 +77,7 @@ def main():
             messages=[*history,{'role':'user','content':question}]
             print(json.dumps({'event':'starting','index':index,'label':label},ensure_ascii=False),flush=True)
             before=client.knowledge.writer.snapshot();started=time.monotonic()
-            completions.clear();queries.clear()
+            completions.clear();queries.clear();source_reads.clear()
             preview_times=[]
             def progress(value):
                 if isinstance(value,dict) and value.get('type')=='answer_preview':
@@ -104,6 +118,7 @@ def main():
                 print(json.dumps({'event':'failed','index':index,'error':row['error']},ensure_ascii=False),flush=True)
             report['cases'].append(row)
             row['model_completions']=list(completions);row['search_queries']=list(queries)
+            row['public_source_reads']=list(source_reads)
             report['runtime']=client.rag_status().get('local_runtime')
             (args.output/'report.json').write_text(client.redact(json.dumps(report,ensure_ascii=False,indent=2)))
         print(json.dumps({'event':'finished','report':str(args.output/'report.json')},ensure_ascii=False),flush=True)

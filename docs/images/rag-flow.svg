@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1500" height="2420" viewBox="0 0 1500 2420" role="img" aria-labelledby="title desc">
 <title id="title">中文 RAG 检索与懒更新流程</title>
-<desc id="desc">游戏问题先查本机 Chroma；命中直接回答。未命中且允许联网时检索正文，复用前台引用并在回答后异步完成本地向量入库。</desc>
+<desc id="desc">游戏问题先查本机 PostgreSQL；命中直接回答。未命中且允许联网时检索正文，复用前台引用并在回答后异步完成本地向量入库。</desc>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#54728d"/></marker></defs>
 <rect width="1500" height="2420" fill="white"/>
 <text x="750" y="56" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="34" font-weight="600" fill="#173653">中文 RAG · 检索、回答与懒更新</text>
-<text x="750" y="94" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#334155">当前实现：BGE small FP32 · Chroma 本机持久化 · DeepSeek / GLM 聊天模型可切换</text>
+<text x="750" y="94" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#334155">当前实现：BGE small FP32 · PostgreSQL 本机持久化 · DeepSeek / GLM 聊天模型可切换</text>
 <path d="M 750 190 L 750 230" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <path d="M 750 340 L 750 390" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <path d="M 750 490 L 750 525 L 500 525 L 500 555" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
@@ -49,7 +49,7 @@
 <rect x="150.0" y="555.0" width="700" height="130" rx="12" fill="#eff6ff" stroke="#a8c5e5" stroke-width="1.8"/>
 <text x="500" y="590.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">优先查询本地知识库</text>
 <text x="500" y="617.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">保留问题条件；通用攻略可复用查询向量</text>
-<text x="500" y="642.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">BGE 中文 FP32 → Chroma：主题、有效期、相似度</text>
+<text x="500" y="642.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">主题与相似度筛选；较新来源优先；大库 HNSW</text>
 <text x="500" y="667.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">具体问题无种子时，先按已确认主题回退检索</text>
 <polygon points="500,770.0 700.0,820 500,870.0 300.0,820" fill="#fff8e7" stroke="#d8bf82" stroke-width="1.8"/>
 <text x="500" y="828.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">命中且覆盖所需维度？</text>
@@ -97,11 +97,11 @@
 <text x="750" y="2058.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">回答完成后：有界异步更新队列</text>
 <text x="750" y="2085.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">核对配置、权限与关闭状态；分块不超过 480 tokens</text>
 <text x="750" y="2110.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">本地 BGE Embedding：CUDA → Apple Core ML → CPU</text>
-<text x="750" y="2135.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">同源同主题更新替换旧块，并清理过期数据</text>
+<text x="750" y="2135.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">同源替换；每角色维度最多 8 来源 / 512 片 / 96,000 字符</text>
 <text x="750" y="2160.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">记录分块、Embedding、写库耗时；后台 LLM 调用与 token 为 0</text>
 <rect x="450.0" y="2255.0" width="600" height="90" rx="12" fill="#f4effb" stroke="#c6b1dd" stroke-width="1.8"/>
-<text x="750" y="2295.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">Chroma PersistentClient</text>
-<text x="750" y="2322.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">本机持久化；按 Embedding 身份隔离集合</text>
+<text x="750" y="2295.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">PostgreSQL + pgvector</text>
+<text x="750" y="2322.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">攻略/身份 180 天，剧情 42 天；HNSW 不足回退精确检索</text>
 <text x="750" y="2370" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">范围：RAG 已启用的文字游戏问题；普通聊天、图片和账号业务走原有独立流程。</text>
 <text x="750" y="2400" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">队列或入库失败保留已完成答案；取消、配置失效及超时按现有请求边界停止。</text>
 </svg>

@@ -7,10 +7,10 @@ model_dir = root / '.models' / 'embedding' / MODEL_ID
 if model_dir.is_dir():
     datas += [(str(model_dir), 'embedding/' + MODEL_ID)]
 
-for package in ('langchain','langchain-core','langgraph','langgraph-prebuilt','langgraph-checkpoint','langgraph-sdk','langsmith','pydantic','chromadb'):
+for package in ('langchain','langchain-core','langgraph','langgraph-prebuilt','langgraph-checkpoint','langgraph-sdk','langsmith','pydantic','psycopg', 'psycopg-binary'):
  datas+=copy_metadata(package)
-a=Analysis([str(root/'run_service.py')],pathex=[str(root/'src')],binaries=collect_dynamic_libs('onnxruntime'),datas=datas,
- hiddenimports=collect_submodules('rapidocr')+collect_submodules('langgraph')+collect_submodules('langchain.agents') + collect_submodules('chromadb') + collect_submodules('tokenizers') + collect_submodules('pypinyin'),hookspath=[],hooksconfig={},runtime_hooks=[],
+a=Analysis([str(root/'run_service.py')],pathex=[str(root/'src')],binaries=collect_dynamic_libs('onnxruntime') + collect_dynamic_libs('psycopg_binary'),datas=datas,
+ hiddenimports=collect_submodules('rapidocr')+collect_submodules('langgraph')+collect_submodules('langchain.agents') + collect_submodules('psycopg') + collect_submodules('psycopg_binary') + collect_submodules('tokenizers') + collect_submodules('pypinyin'),hookspath=[],hooksconfig={},runtime_hooks=[],
  excludes=['tkinter','_tkinter','tkinterdnd2','matplotlib','scipy','pandas','torch','paddle','openvino','tensorflow'],noarchive=False)
 pyz=PYZ(a.pure)
 exe=EXE(pyz,a.scripts,[],exclude_binaries=True,name='assistant_service',debug=False,

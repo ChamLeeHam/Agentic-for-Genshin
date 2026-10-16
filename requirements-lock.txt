@@ -12,7 +12,8 @@ bcrypt==5.0.0
 build==1.6.1
 certifi==2026.7.22
 charset-normalizer==3.5.2
-chromadb==1.5.9
+psycopg==3.3.3
+psycopg-binary==3.3.3
 click==8.5.0
 colorama==0.4.6
 colorlog==6.12.0

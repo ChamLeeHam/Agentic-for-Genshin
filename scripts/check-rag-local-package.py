@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Offline package smoke test: real ONNX/Chroma and a loopback mock chat API."""
+"""Offline package smoke test: real ONNX/PostgreSQL and a loopback mock chat API."""
 import argparse,json,os,subprocess,sys,tempfile,threading,time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'src'))
 from genshin_assistant.ai.rag.config import DEFAULTS
-from genshin_assistant.ai.rag.store import ChromaGuides,GuideChunk
+from genshin_assistant.ai.rag.store import GuideChunk
+from genshin_assistant.ai.rag.postgres import PostgreSQLGuides
 from genshin_assistant.tools.providers.local_embeddings import LocalEmbeddings
 
 parser=argparse.ArgumentParser()
@@ -37,14 +38,14 @@ try:
         data=Path(folder);configuration={**DEFAULTS,'enabled':True,'device':args.device}
         quote='合成角色甲身穿蓝绿色斗篷，佩戴黄铜单片眼镜。'
         text='角色甲 · 操作\n角色甲是原神中的单手剑输出角色。角色甲养成攻略：武器选择暴击与暴击伤害，圣遗物提升攻击力和元素伤害，配队选择水与冰元素队友，先让辅助施放技能，再切角色甲站场输出。'+quote
-        store=ChromaGuides(data/'知识库'/'chroma')
-        chunks=[GuideChunk(text,'角色甲合成离线来源','https://example.com/fixture-role',int(time.time()),'角色甲',section,quote)
+        store=PostgreSQLGuides(data/'知识库'/'postgres')
+        chunks=[GuideChunk(text,'原神角色甲合成离线来源','https://example.com/fixture-role',int(time.time()),'角色甲',section,quote)
                 for section in ('武器','圣遗物','配队','操作')]
         store.upsert(configuration,chunks,LocalEmbeddings(device='cpu').embed([text]*len(chunks),deadline=time.monotonic()+60))
         store.close()
         LocalEmbeddings.reset_runtime_cache()
         base=f'http://127.0.0.1:{server.server_port}/v1'
-        settings={'base_url':base,'model':'deepseek-fixture','remember':False,'web_enabled':True,'rag':configuration}
+        settings={'base_url':base,'model':'deepseek-fixture','remember':False,'web_enabled':False,'rag':configuration}
         operations=[('ai_configure',settings),('ai_rag_status',{}),('ai_chat',{'messages':[{'role':'user','content':'戴黄铜单片眼镜披蓝绿斗篷的角色怎么用'}]}),
                     ('ai_configure',{**settings,'model':'glm-fixture'}),('ai_chat',{'messages':[{'role':'user','content':'戴黄铜单片眼镜披蓝绿斗篷的角色怎么用'}]}),('ai_rag_status',{}),
                     ('ai_rag_clear',{}),('ai_rag_status',{}),
@@ -74,6 +75,6 @@ try:
         assert replies[9]['result']['rag']['status']=='local_miss',replies[9]['result']
         assert replies[10]['result']['deleted_chunks']==0
         print('Packaged inference backend: '+json.dumps(runtime,ensure_ascii=False))
-    print('Packaged ONNX + Chroma retrieval and clear→miss passed for DS/GLM fixtures; only four loopback identity/answer calls, no external API.')
+    print('Packaged ONNX + PostgreSQL/pgvector retrieval and clear→miss passed for DS/GLM fixtures; only four loopback identity/answer calls, no external API.')
 finally:
     server.shutdown();server.server_close();thread.join(2)

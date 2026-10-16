@@ -7,14 +7,17 @@ from unittest.mock import Mock
 
 from genshin_assistant.ai.client import LLMClient
 from genshin_assistant.ai.rag.service import KnowledgeBase
-from genshin_assistant.ai.rag.store import ChromaGuides, space_name
+from tests.fixtures.postgres import POSTGRES_CONFIGURED
+from genshin_assistant.ai.rag.postgres import PostgreSQLGuides
+from genshin_assistant.ai.rag.store import space_name
 from tests.ai.test_rag import RAG, chunk
 
 
+@unittest.skipUnless(POSTGRES_CONFIGURED,'Configure PostgreSQL/pgvector for storage tests')
 class ClearKnowledgeTests(unittest.TestCase):
     def test_clear_all_spaces_and_identities_persists_but_preserves_other_data(self):
         with tempfile.TemporaryDirectory() as directory:
-            store=ChromaGuides(Path(directory)/'chroma')
+            store=PostgreSQLGuides(Path(directory)/'postgres')
             model=Path(directory)/'embedding'/'model.onnx'
             model.parent.mkdir();model.write_bytes(b'model fixture')
             try:
@@ -33,7 +36,7 @@ class ClearKnowledgeTests(unittest.TestCase):
                 self.assertIn('unrelated',[c.name for c in store.client.list_collections()])
                 self.assertEqual(store.clear()['deleted_chunks'],0)
             finally:store.close()
-            reopened=ChromaGuides(Path(directory)/'chroma')
+            reopened=PostgreSQLGuides(Path(directory)/'postgres')
             try:self.assertFalse(reopened.has_guides(RAG))
             finally:reopened.close()
 

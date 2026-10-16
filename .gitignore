@@ -265,3 +265,7 @@ __marimo__/
 
 # Local embedding model weights and download staging
 /.models/
+
+# Local PostgreSQL cluster and connection credentials
+/.postgres/
+**/postgres.json

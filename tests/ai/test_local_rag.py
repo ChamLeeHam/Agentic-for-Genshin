@@ -7,7 +7,9 @@ from langchain_core.messages import AIMessage
 from genshin_assistant.ai.client import LLMClient
 from genshin_assistant.ai.rag.config import DEFAULTS
 from genshin_assistant.ai.rag.entities import CharacterResolver,explicit_names
-from genshin_assistant.ai.rag.store import ChromaGuides,GuideChunk,space_name
+from tests.fixtures.postgres import POSTGRES_CONFIGURED
+from genshin_assistant.ai.rag.postgres import PostgreSQLGuides
+from genshin_assistant.ai.rag.store import GuideChunk,space_name
 from genshin_assistant.ai.rag.service import KnowledgeBase,clean_guides,eligible
 from genshin_assistant.ai.rag.install import install
 from genshin_assistant.tools.providers.local_embeddings import LocalEmbeddings,MODEL_ID,DIMENSIONS,locate,provider_attempts
@@ -146,9 +148,10 @@ class AcceleratorProbeTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_MODEL,'Run scripts/install-local-embedding.py for offline model tests')
+@unittest.skipUnless(POSTGRES_CONFIGURED,'Configure PostgreSQL/pgvector for storage tests')
 class OfflineModelTests(unittest.TestCase):
-    def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.store=ChromaGuides(self.tmp.name);self.embedding=LocalEmbeddings(device='cpu')
-    def tearDown(self):self.tmp.cleanup()
+    def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.store=PostgreSQLGuides(self.tmp.name);self.embedding=LocalEmbeddings(device='cpu')
+    def tearDown(self):self.store.clear();self.store.close();self.tmp.cleanup()
     def resolve(self,text):return CharacterResolver().resolve(text,LOCAL,self.embedding,self.store,deadline=time.monotonic()+30,guard=lambda:None)
     def test_real_local_vectors_dimension_norm_and_query_prefix(self):
         docs=self.embedding.embed(['丝柯克原神攻略','莫娜原神攻略'],deadline=time.monotonic()+30)

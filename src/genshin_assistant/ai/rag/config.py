@@ -4,13 +4,18 @@ from urllib.parse import urlsplit
 from genshin_assistant.tools.providers.local_embeddings import MODEL_ID,DIMENSIONS
 
 DEFAULTS = {'enabled': False, 'provider':'local', 'device':'auto', 'base_url': '', 'model': MODEL_ID,
-            'api_key': '', 'dimensions': DIMENSIONS, 'threshold': .70, 'top_k': 3, 'max_age_days': 30}
+            'api_key': '', 'dimensions': DIMENSIONS, 'threshold': .70, 'top_k': 3, 'max_age_days': 180,
+            'freshness_version': 2}
 
 
 def validated(value, previous, normalize_url, normalize_model):
     if not isinstance(value, dict) or set(value) - set(DEFAULTS):
         raise ValueError('知识库配置格式无效。')
     result = {**DEFAULTS, **previous, **value}
+    # Upgrade the old default once; subsequent explicit 30-day settings survive.
+    if 'freshness_version' not in value and 'freshness_version' not in previous and result['max_age_days']==30:
+        result['max_age_days']=180
+    result['freshness_version']=2
     # Existing API settings did not contain a provider selector.
     if 'provider' not in value:
         result['provider']='api' if value.get('base_url') else previous.get('provider', 'api' if previous.get('base_url') else 'local')

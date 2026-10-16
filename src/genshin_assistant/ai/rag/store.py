@@ -1,9 +1,15 @@
-"""Embedded Chroma persistence and bounded daemon lazy writer. Public documents only."""
+"""Shared guide retrieval policy and bounded lazy writer. Public documents only."""
 from dataclasses import dataclass
 from pathlib import Path
 import hashlib,json,queue,threading,time,re
 from urllib.parse import unquote,urlsplit
 from collections import OrderedDict
+from genshin_assistant.ai.rag.identity import equipment_data_source
+
+# Whole sources are evicted, never individual tails containing qualifications.
+MAX_FACET_SOURCES=8
+MAX_FACET_CHUNKS=512
+MAX_FACET_CHARS=96000
 
 
 def source_name_aliases(url,candidates=()):
@@ -33,14 +39,14 @@ class GuideChunk:
 def space_name(configuration):
     # Key and chat model are intentionally absent. Never mix same-dimensional
     # embeddings from different providers or models.
-    identity = ['guides-v4-zh', configuration.get('provider','api'), configuration['base_url'], configuration['model'], configuration['dimensions']]
+    identity = [configuration.get('_corpus','guides-v4-zh'), configuration.get('provider','api'), configuration['base_url'], configuration['model'], configuration['dimensions']]
     if configuration.get('provider')=='local':
         from genshin_assistant.tools.providers.local_embeddings import VECTOR_VERSION
         identity.append(VECTOR_VERSION)
     return 'guides_' + hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:32]
 
 
-class ChromaGuides:
+class GuideStore:
     def __init__(self, directory, client_factory=None):
         self.directory = Path(directory); self.client_factory = client_factory
         self.lock = threading.RLock(); self.client = None; self.closed = False
@@ -48,44 +54,15 @@ class ChromaGuides:
 
     def close(self):
         with self.lock:
-            self.closed = True
+            self.closed=True
             self.collections.clear();self.topic_cache.clear()
-            if self.client is not None:
-                self.client.close();self.client = None
+            if self.client is not None:self.client.close();self.client=None
 
     def collection(self, configuration):
-        with self.lock:
-            self._open()
-            name=space_name(configuration)
-            if name not in self.collections:
-                self.collections[name]=self.client.get_or_create_collection(name=name,embedding_function=None,configuration={'hnsw':{'space':'cosine'}})
-                while len(self.collections)>8:self.collections.popitem(last=False)
-            self.collections.move_to_end(name)
-            return self.collections[name]
-
-    def _open(self):
-        # Caller holds the store lock.
-        if self.closed:raise RuntimeError('Knowledge store is closed')
-        if self.client is None:
-            if self.client_factory: self.client = self.client_factory(self.directory)
-            else:
-                import chromadb
-                from chromadb.config import Settings
-                self.directory.mkdir(parents=True, exist_ok=True)
-                self.client = chromadb.PersistentClient(path=str(self.directory), settings=Settings(anonymized_telemetry=False))
+        raise NotImplementedError
 
     def clear(self):
-        """Remove all guide/model spaces and learned identities, keeping models."""
-        with self.lock:
-            self._open()
-            names=[getattr(c,'name',c) for c in self.client.list_collections()]
-            names=[n for n in names if n.startswith('guides_')]
-            removed=0
-            self.collections.clear();self.topic_cache.clear()
-            for name in names:
-                removed+=self.client.get_collection(name,embedding_function=None).count()
-                self.client.delete_collection(name)
-            return {'deleted_collections':len(names),'deleted_chunks':removed}
+        raise NotImplementedError
 
     def _topic_filter(self, configuration, topic):
         names=self.known_topics(configuration)
@@ -99,10 +76,12 @@ class ChromaGuides:
             if not count: return []
             cutoff = int(time.time()) - configuration['max_age_days'] * 86400
             where=({'$and':[{'fetched_at':{'$gte':cutoff}},self._topic_filter(configuration,topic)]} if topic else {'fetched_at':{'$gte':cutoff}})
+            if sections:where={'$and':[where,{'section':{'$in':list(sections)}}]}
             rows = collection.query(query_embeddings=[vector], n_results=min(count,configuration['top_k']*8),
                                     where=where,include=['documents','metadatas','distances'])
         hits = [];seen=set()
         for text, metadata, distance in zip(rows['documents'][0], rows['metadatas'][0], rows['distances'][0]):
+            if equipment_data_source(metadata):continue
             score = 1 - distance
             identity=(metadata.get('url'),metadata.get('section'),text)
             if score >= configuration['threshold'] and identity not in seen:
@@ -120,6 +99,7 @@ class ChromaGuides:
                 while True:
                     related=collection.get(where=where,limit=256,offset=offset,include=['documents','metadatas'])
                     for text,meta in zip(related['documents'],related['metadatas']):
+                        if equipment_data_source(meta):continue
                         groups.setdefault((meta['topic'],meta['section'],meta['url']),[]).append((text,meta))
                     if len(related['documents'])<256:break
                     offset+=256
@@ -141,6 +121,9 @@ class ChromaGuides:
             hits=expanded
         if sections:
             hits=[h for h in hits if h.get('section') in sections]
+        # Similarity gates relevance; recency ranks the surviving public sources.
+        # A fetch timestamp is not a publication date or a game version.
+        hits.sort(key=lambda h:(-h.get('fetched_at',0),-(h.get('score') or 0),h.get('url','')))
         selected=[]
         # Cover the requested facets first, then retain a second public source
         # per facet. A single high-scoring source can hide a contradictory
@@ -271,12 +254,18 @@ class LazyWriter:
             self.pending.clear();self.last_status='cleared';self.last_job={}
             return self.store.clear()
 
+    def _fingerprint(self,configuration,chunks,generation):
+        return hashlib.sha256(json.dumps([generation,space_name(configuration),[c.__dict__ for c in chunks]],sort_keys=True).encode()).hexdigest()
+
+    def pending_for(self,configuration,chunks,generation):
+        with self.lock:return self._fingerprint(configuration,chunks,generation) in self.pending
+
     def submit(self, configuration, chunks, embeddings, guard=lambda:None, *, generation=None):
         with self.lock:
             if self.closed:return 'closed'
             if generation is None:generation=self.generation
             if generation!=self.generation:return 'cancelled'
-            fingerprint=hashlib.sha256(json.dumps([generation,space_name(configuration),[c.__dict__ for c in chunks]],sort_keys=True).encode()).hexdigest()
+            fingerprint=self._fingerprint(configuration,chunks,generation)
             if fingerprint in self.pending:return 'pending'
             try:self.jobs.put_nowait((fingerprint,dict(configuration),tuple(chunks),embeddings,guard,generation))
             except queue.Full:self.last_status='queue_full';return 'queue_full'

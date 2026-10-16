@@ -2,7 +2,7 @@ flowchart TD
     input["用户提出中文游戏问题"]:::blue
     identity["定位角色或公开主题<br/>标准名称映射；必要时核对公开身份引文<br/>无法确认身份时请求补充"]:::blue
     online{"主动联网且本轮允许？"}:::amber
-    lookup["优先查询本地知识库<br/>保留问题条件；通用攻略可复用查询向量<br/>BGE 中文 FP32 → Chroma：主题、有效期、相似度<br/>具体问题无种子时，先按已确认主题回退检索"]:::blue
+    lookup["优先查询本地知识库<br/>保留问题条件；通用攻略可复用查询向量<br/>主题与相似度筛选；较新来源优先；大库 HNSW<br/>具体问题无种子时，先按已确认主题回退检索"]:::blue
     hit{"命中且覆盖所需维度？"}:::amber
     allow{"本轮允许联网？"}:::amber
     pack["组织命中证据<br/>补齐同源相邻分块与适用条件<br/>每类最多两个来源；保留分歧<br/>同源完全相同正文合并标签"]:::green
@@ -15,8 +15,8 @@ flowchart TD
     reply["完成前台回答并返回用户<br/>桌面可流式预览；附真实来源"]:::green
     update{"回答完整且有新资料待入库？"}:::amber
     done["本轮结束<br/>命中不重复入库"]:::gray
-    writer["回答完成后：有界异步更新队列<br/>核对配置、权限与关闭状态；分块不超过 480 tokens<br/>本地 BGE Embedding：CUDA → Apple Core ML → CPU<br/>同源同主题更新替换旧块，并清理过期数据<br/>记录分块、Embedding、写库耗时；后台 LLM 调用与 token 为 0"]:::purple
-    store["Chroma PersistentClient<br/>本机持久化；按 Embedding 身份隔离集合"]:::purple
+    writer["回答完成后：有界异步更新队列<br/>核对配置、权限与关闭状态；分块不超过 480 tokens<br/>本地 BGE Embedding：CUDA → Apple Core ML → CPU<br/>同源替换；每角色维度最多 8 来源 / 512 片 / 96,000 字符<br/>记录分块、Embedding、写库耗时；后台 LLM 调用与 token 为 0"]:::purple
+    store["PostgreSQL + pgvector<br/>攻略/身份 180 天，剧情 42 天；HNSW 不足回退精确检索"]:::purple
     input --> identity
     identity --> online
     online -->|"否"| lookup

@@ -58,3 +58,5 @@ macOS 的临时正文预览按请求编号隔离并过滤内部索引、推理�
 开发测试：`python -m unittest tests.ai.test_request_timing tests.ai.test_request_tracing -v`。
 
 匿名记录校验继续使用 `scripts/validate-ai-request-traces.py`。旧记录提示 `timings_available: false`，新记录会检查时间字段与执行状态、请求总时长和回复先后顺序。校验不读取密钥、不调用模型、不发送 QQ 消息。
+
+装备数据补充耗时记录为 `equipment_reference_ms`，包含公开装备目录/字段的本地缓存读取和允许联网时的有界 HTTP 请求。它不产生聊天模型 token；禁止联网只读取已有本地字段。

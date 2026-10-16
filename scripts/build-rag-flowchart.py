@@ -10,7 +10,7 @@ NODES = [
     ('input',750,155,440,70,'用户提出中文游戏问题',(), 'rect','blue'),
     ('identity',750,285,600,110,'定位角色或公开主题',('标准名称映射；必要时核对公开身份引文','无法确认身份时请求补充'), 'rect','blue'),
     ('online',750,440,440,100,'主动联网且本轮允许？',(), 'diamond','amber'),
-    ('lookup',500,620,700,130,'优先查询本地知识库',('保留问题条件；通用攻略可复用查询向量','BGE 中文 FP32 → Chroma：主题、有效期、相似度','具体问题无种子时，先按已确认主题回退检索'), 'rect','blue'),
+    ('lookup',500,620,700,130,'优先查询本地知识库',('保留问题条件；通用攻略可复用查询向量','主题与相似度筛选；较新来源优先；大库 HNSW','具体问题无种子时，先按已确认主题回退检索'), 'rect','blue'),
     ('hit',500,820,400,100,'命中且覆盖所需维度？',(), 'diamond','amber'),
     ('allow',1100,820,400,100,'本轮允许联网？',(), 'diamond','amber'),
     ('pack',250,1040,420,130,'组织命中证据',('补齐同源相邻分块与适用条件','每类最多两个来源；保留分歧','同源完全相同正文合并标签'), 'rect','green'),
@@ -23,8 +23,8 @@ NODES = [
     ('reply',750,1750,500,80,'完成前台回答并返回用户',('桌面可流式预览；附真实来源',), 'rect','green'),
     ('update',750,1900,440,100,'回答完整且有新资料待入库？',(), 'diamond','amber'),
     ('done',250,1900,350,80,'本轮结束',('命中不重复入库',), 'rect','gray'),
-    ('writer',750,2100,1000,160,'回答完成后：有界异步更新队列',('核对配置、权限与关闭状态；分块不超过 480 tokens','本地 BGE Embedding：CUDA → Apple Core ML → CPU','同源同主题更新替换旧块，并清理过期数据','记录分块、Embedding、写库耗时；后台 LLM 调用与 token 为 0'), 'rect','purple'),
-    ('store',750,2300,600,90,'Chroma PersistentClient',('本机持久化；按 Embedding 身份隔离集合',), 'database','purple'),
+    ('writer',750,2100,1000,160,'回答完成后：有界异步更新队列',('核对配置、权限与关闭状态；分块不超过 480 tokens','本地 BGE Embedding：CUDA → Apple Core ML → CPU','同源替换；每角色维度最多 8 来源 / 512 片 / 96,000 字符','记录分块、Embedding、写库耗时；后台 LLM 调用与 token 为 0'), 'rect','purple'),
+    ('store',750,2300,600,90,'PostgreSQL + pgvector',('攻略/身份 180 天，剧情 42 天；HNSW 不足回退精确检索',), 'database','purple'),
 ]
 # source, target, label, SVG polyline points, label x/y
 EDGES = [
@@ -58,7 +58,7 @@ PALETTES = {'blue':('#eff6ff','#a8c5e5'), 'green':('#edf8f1','#a8cfb5'),
 def main():
     parts=[f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" aria-labelledby="title desc">',
            '<title id="title">中文 RAG 检索与懒更新流程</title>',
-           '<desc id="desc">游戏问题先查本机 Chroma；命中直接回答。未命中且允许联网时检索正文，复用前台引用并在回答后异步完成本地向量入库。</desc>',
+           '<desc id="desc">游戏问题先查本机 PostgreSQL；命中直接回答。未命中且允许联网时检索正文，复用前台引用并在回答后异步完成本地向量入库。</desc>',
            '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#54728d"/></marker></defs>',
            '<rect width="1500" height="2420" fill="white"/>']
 
@@ -66,7 +66,7 @@ def main():
         parts.append(f'<text x="{x}" y="{y}" text-anchor="middle" font-family="{FONT}" font-size="{size}" font-weight="{600 if bold else 400}" fill="{color}">{escape(value)}</text>')
 
     text('中文 RAG · 检索、回答与懒更新',750,56,34,True,'#173653')
-    text('当前实现：BGE small FP32 · Chroma 本机持久化 · DeepSeek / GLM 聊天模型可切换',750,94,19)
+    text('当前实现：BGE small FP32 · PostgreSQL 本机持久化 · DeepSeek / GLM 聊天模型可切换',750,94,19)
     for source,target,label,points,lx,ly in EDGES:
         path='M '+' L '.join(f'{x} {y}' for x,y in points)
         dashed=' stroke-dasharray="8 5"' if source=='store' else ''
