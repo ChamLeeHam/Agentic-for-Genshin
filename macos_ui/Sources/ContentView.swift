@@ -2,11 +2,11 @@ import SwiftUI
 import AppKit
 
 enum Page: String, CaseIterable, Identifiable {
-    case home = "首页签到", dataCenter = "数据中心", gacha = "抽卡记录", panel = "角色面板", battles = "战绩图片", cards = "圣牌管理", test = "识图测试", tencent = "腾讯文档", launcher = "游戏启动与插件", bot = "QQ群机器人", ai = "AI 助手", faq = "常见问题"
+    case home = "首页签到", dataCenter = "数据中心", gacha = "抽卡记录", panel = "角色面板", battles = "战绩图片", cards = "圣牌管理", test = "识图测试", tencent = "腾讯文档", launcher = "游戏启动与插件", bot = "QQ群机器人", ai = "AI 助手", aiRecords = "AI 运行记录", faq = "常见问题", settings = "设置"
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .home: return "house"; case .dataCenter: return "chart.bar.xaxis"; case .gacha: return "star.circle"; case .panel: return "person.crop.rectangle"; case .battles: return "trophy"; case .cards: return "rectangle.stack"; case .test: return "viewfinder"; case .tencent: return "tablecells"; case .launcher: return "gamecontroller"; case .bot: return "bubble.left.and.bubble.right"; case .ai: return "sparkles"; case .faq: return "questionmark.circle"
+        case .home: return "house"; case .dataCenter: return "chart.bar.xaxis"; case .gacha: return "star.circle"; case .panel: return "person.crop.rectangle"; case .battles: return "trophy"; case .cards: return "rectangle.stack"; case .test: return "viewfinder"; case .tencent: return "tablecells"; case .launcher: return "gamecontroller"; case .bot: return "bubble.left.and.bubble.right"; case .ai: return "sparkles"; case .aiRecords: return "list.bullet.rectangle"; case .settings: return "gearshape"; case .faq: return "questionmark.circle"
         }
     }
 }
@@ -36,14 +36,16 @@ struct ContentView: View {
                         case .tencent: TencentPage()
                         case .bot: BotPage()
                         case .ai: AIPage()
+                        case .aiRecords: AIRecordsPage()
                         case .faq: FAQPage()
+                        case .settings: SettingsPage()
                         case .launcher: Card("游戏启动与插件") {
                             Label("Windows 专用功能", systemImage: "desktopcomputer").font(.headline)
                             Text("当前游戏启动和插件注入依赖 Windows 游戏程序、DLL 与系统接口，macOS 版不提供注入操作。签到、查询、圣牌、机器人和 AI 功能可通过左侧页面使用。").foregroundStyle(.secondary)
                         }
                         }
                     }.padding(24).frame(maxWidth: 1400, alignment: .leading)
-                    .disabled((model.busy || !model.ready) && page != .dataCenter)
+                    .disabled((model.busy || !model.ready) && page != .dataCenter && page != .settings)
                 }
             }
             .navigationTitle((page ?? .home).rawValue)
@@ -54,7 +56,7 @@ struct ContentView: View {
                         Button("读取角色") { model.perform("roles_refresh") }
                         Button("退出登录", role: .destructive) { model.perform("logout") }
                     } label: { Label(model.state.object("account").text("nickname", "未登录"), systemImage: "person.crop.circle") }
-                    .disabled((model.busy || !model.ready) && page != .dataCenter)
+                    .disabled(model.busy || !model.ready)
                 }
             }
             .safeAreaInset(edge: .bottom) { StatusBar() }
@@ -87,12 +89,14 @@ struct HomePage: View {
     var body: some View {
         Card("你好，旅行者") {
             Text("把签到、角色养成和日常工具放在一起。").font(.title3).foregroundStyle(.secondary)
-            HStack { RolePicker(uid: $uid); Button("读取角色") { model.perform("roles_refresh") } }
-            HStack {
-                Button("一键游戏签到") { model.perform("sign", ["kind": "game", "role_index": model.roles.firstIndex(where: { $0.text("uid") == uid }) ?? -1]) }.buttonStyle(.borderedProminent)
-                Button("一键社区签到") { model.perform("sign", ["kind": "community"]) }
-                Button("验证社区签到") { communityVerification = true }
-            }.disabled(!model.state.object("account").flag("logged_in"))
+            HStack { Picker("绑定角色", selection: $uid) { Text("全部绑定角色").tag(""); ForEach(model.roles.indices, id: \.self) { i in Text(model.roles[i].text("label")).tag(model.roles[i].text("uid")) } }; Button("读取角色") { model.perform("roles_refresh") }.disabled(!model.loggedIn) }
+            ActionFlow {
+                Button("一键游戏签到") { model.perform("sign", ["kind": "game", "role_index": model.roles.firstIndex(where: { $0.text("uid") == uid }) ?? -1]) }.buttonStyle(.borderedProminent).disabled(!model.loggedIn || model.roles.isEmpty)
+                Button("一键社区签到") { model.perform("sign", ["kind": "community"]) }.disabled(!model.loggedIn)
+                Button("验证社区签到") { communityVerification = true }.disabled(!model.loggedIn)
+                Link("官方签到页", destination: URL(string: "https://webstatic.mihoyo.com/bbs/event/signin-ys/index.html?act_id=e202009291139501")!)
+                Link("打开原神社区", destination: URL(string: "https://www.miyoushe.com/ys/")!)
+            }
         }
         OfficialNewsCard(publicContent: model.publicContent)
         Card("签到记录") {
@@ -128,6 +132,7 @@ struct LoginSheet: View {
             Text(ownedUID == nil ? "米游社扫码登录" : "授权完整角色查询").font(.title2.bold())
             Picture(path: image).frame(width: 240, height: 240)
             Text(status).multilineTextAlignment(.center)
+            Link("官方登录验证", destination: URL(string: "https://user.mihoyo.com/")!)
             Button(finished ? "完成" : "取消") {
                 polling?.cancel()
                 Task {
@@ -158,7 +163,7 @@ struct LoginSheet: View {
                             }
                             finished = true; status = "授权成功"; return
                         case "Expired", "Canceled": status = "二维码已失效，请关闭后重新打开。"; return
-                        default: break
+                        default: if result.text("status") == "Scanned" { status = "已扫描，请在米游社 App 确认。" }
                         }
                     }
                     status = "二维码等待超时，请关闭后重新打开。"

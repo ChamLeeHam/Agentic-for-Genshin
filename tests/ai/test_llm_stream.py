@@ -45,6 +45,19 @@ class StreamTests(unittest.TestCase):
     def test_bounds_on_tool_index_arguments_and_stream_bytes(self):
         for raw in (event({'tool_calls':[{'index':4}]}),event({'tool_calls':[{'index':0,'function':{'arguments':'x'*2001}}]}),b'x'*(1024*1024+1)):
             with self.assertRaises(StreamError):self.parse(raw,size=8192)
+    def test_sse_metadata_overhead_does_not_cut_off_normal_text(self):
+        reader=ChatStream()
+        packet=('data: '+json.dumps({'model':'provider-specific-model-metadata'*10,
+                'choices':[{'index':0,'delta':{'content':'word '},'finish_reason':None}]})+'\n\n').encode()
+        for _ in range(4000):reader.feed(packet)
+        self.assertGreater(reader.total,1024*1024)
+        reader.feed(event({},'stop')+b'data: [DONE]\n\n')
+        self.assertEqual(reader.result()['choices'][0]['message']['content'],'word '*4000)
+    def test_sse_retained_text_and_unterminated_frame_remain_bounded(self):
+        with self.assertRaises(StreamError):
+            self.parse(event({'content':'x'*262145}),size=8192)
+        with self.assertRaises(StreamError):
+            self.parse(b'data: '+b'x'*(1024*1024+1),size=8192)
 
 class TransportTests(unittest.TestCase):
     def setUp(self):harness_fixture.HarnessTests.setUp(self)
@@ -62,7 +75,7 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(LLMError) as caught:self.client.group_chat('A','你好')
         self.assertNotIn('PRIVATE',str(caught.exception));self.assertEqual(self.client.group_session('A')['turns'],0)
     def test_fast_mode_parameters_match_only_supported_model_families(self):
-        for model,expected in (('DeepSeek-V4-Flash-0731',{'thinking':{'type':'disabled'}}),('GLM-5.3-Flash',{'reasoning_effort':'low'}),('test-model',{})):
+        for model,expected in (('DeepSeek-V4-Flash-0731',{'thinking':{'type':'disabled'}}),('deepseek-flash',{'thinking':{'type':'disabled'}}),('GLM-5.3-Flash',{'reasoning_effort':'low'}),('test-model',{})):
             self.client.configure({**fixture.CONFIG,'model':model,'fast_mode':True})
             self.http.post.return_value=fixture.response('answer');self.client.test()
             body=self.http.post.call_args.kwargs['json']

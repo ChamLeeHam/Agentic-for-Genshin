@@ -8,7 +8,7 @@ from dataclasses import asdict
 from collections import OrderedDict,deque
 from datetime import datetime
 from urllib.parse import urlparse,quote
-import base64,hashlib,io,json,queue,re,secrets,threading,time,uuid
+import base64,hashlib,io,json,queue,re,secrets,threading,time,uuid,ssl,socket
 import requests
 from PIL import Image
 from genshin_assistant.common.secure_store import protected_bytes
@@ -124,6 +124,28 @@ def private_error(exc):
         # Known domain exceptions contain instructions, never request/response bodies.
         return str(exc)[:500]
     return '操作未完成，请稍后重试；没有自动重复提交。'
+def gateway_tls_context():
+    # Frozen libpq may supply OpenSSL with a build-machine CA path. Keep
+    # certificate/hostname checks and explicitly add the bundled root store.
+    import certifi
+    context=ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
+def gateway_error(exc):
+    # Gateway exceptions can contain headers, tokens or full URLs. Emit only
+    # classified hints; never concatenate a third-party exception message.
+    if isinstance(exc,ssl.SSLCertVerificationError):return 'QQ 网关 TLS 证书校验失败，请检查本机时间、受信任证书及应用证书包。'
+    if isinstance(exc,ssl.SSLError):return 'QQ 网关 TLS 握手失败，请检查网络与证书配置。'
+    if isinstance(exc,socket.gaierror):return 'QQ 网关域名解析失败，请检查网络或 DNS。'
+    if isinstance(exc,TimeoutError) or type(exc).__name__=='WebSocketTimeoutException':return 'QQ 网关连接超时，请检查网络。'
+    if type(exc).__name__=='WebSocketBadStatusException':return 'QQ 网关 WebSocket 握手被拒绝，请检查代理、网络或平台状态。'
+    if type(exc).__name__=='WebSocketProxyException':return 'QQ 网关代理连接失败，请检查代理配置。'
+    if isinstance(exc,BotError):return private_error(exc)
+    return 'QQ 网关连接未完成，请检查网络；稍后自动重连。'
+
+
 def encrypt_write(path,value):
     path.parent.mkdir(parents=True,exist_ok=True)
     tmp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
@@ -575,15 +597,17 @@ class QQBot:
         import websocket
         session_id=None;seq=None;attempt=0
         while not self.stop_event.is_set():
-            connection=None;self.online=False
+            connection=None;self.online=False;phase='获取网关'
             try:
                 gateway=self.api.call('GET','/gateway');url=gateway.get('url','');parsed=urlparse(url)
                 if parsed.scheme!='wss' or parsed.username or parsed.port not in (None,443) or not (parsed.hostname=='api.sgroup.qq.com' or (parsed.hostname or '').endswith('.sbroker.qq.com')):raise BotError('QQ 网关地址无法确认。')
-                connection=websocket.create_connection(url,timeout=20,enable_multithread=True);self.ws=connection
+                phase='TLS 与 WebSocket 握手'
+                connection=websocket.create_connection(url,timeout=20,enable_multithread=True,sslopt={'context':gateway_tls_context()});self.ws=connection
                 hello=json.loads(connection.recv())
                 if hello.get('op')!=10:raise BotError('QQ 网关握手失败。')
                 interval=float(hello['d']['heartbeat_interval'])/1000
                 if not 1<=interval<=180:raise BotError('QQ 心跳参数无法确认。')
+                phase='登录确认'
                 token='QQBot '+self.api.access_token()
                 payload={'op':6,'d':{'token':token,'session_id':session_id,'seq':seq}} if session_id else {'op':2,'d':{'token':token,'intents':1<<25,'shard':[0,1],'properties':{'os':'Windows','browser':'GenshinAssistant','device':'GenshinAssistant'}}}
                 connection.send(json.dumps(payload));connection.settimeout(1)
@@ -620,14 +644,14 @@ class QQBot:
                         if name=='READY':
                             session_id=value['session_id'];own=(value.get('user') or {}).get('id','')
                             self.bot_user_id=str(own) if isinstance(own,(str,int)) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',str(own)) else ''
-                        attempt=0;ready=True;due=time.monotonic();ack=True
+                        attempt=0;ready=True;due=time.monotonic();ack=True;phase='接收事件与心跳'
                         self.status='QQ 登录已确认 · 正在确认心跳';self.log('QQ 登录已确认，等待首次心跳确认。')
                     elif op==0 and name in ('GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE','C2C_MESSAGE_CREATE'):self.receive(name,value)
                     elif op==0 and name=='GROUP_DEL_ROBOT':
                         group=value.get('group_openid','')
                         if group in self.config['groups']:self.allow_group({'group':group,'allowed':False})
             except Exception as exc:
-                if not self.stop_event.is_set():self.log(private_error(exc))
+                if not self.stop_event.is_set():self.log(phase+'：'+gateway_error(exc))
                 # Preserve the session and latest sequence after transport/heartbeat failure so QQ can replay missed events.
                 # Invalid resume is rejected with op 9, which clears the session above.
                 if re.search(r'HTTP\s+(?:401|403)',str(exc)):

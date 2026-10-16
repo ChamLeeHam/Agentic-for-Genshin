@@ -629,6 +629,9 @@ class AssistantService:
     def ai_test(self,p=None):return self.llm.test()
     def ai_search_test(self,p=None):return self.llm.search_test(p)
     def ai_chat(self,p):return self.llm.chat(p.get('messages'),session_id=p.get('session_id'),emit=self.emit,web=False if p.get('offline') is True else None)
+    def ai_rag_install(self,p=None):return self.llm.rag_install(self.emit)
+    def ai_rag_status(self,p=None):return self.llm.rag_status()
+    def ai_rag_clear(self,p=None):return self.llm.rag_clear()
     def ai_runs(self,p=None):return self.llm.runs()
     def ai_records(self,p=None):return self.llm.diagnostics.list(p)
     def ai_record(self,p):return self.llm.diagnostics.get(p)
@@ -650,7 +653,7 @@ class AssistantService:
         allowed+=('panel_owned_verify_status',)
         allowed+=('community_verify_start','community_verify_status','community_verify_cancel')
         allowed+=('panel_owned_login_start','panel_owned_login_query','panel_owned_login_cancel')
-        allowed+=('ai_config','ai_configure','ai_models','ai_capabilities','ai_capabilities_configure','ai_forget','ai_test','ai_search_test','ai_chat','ai_runs','ai_reply_preview')
+        allowed+=('ai_config','ai_configure','ai_models','ai_capabilities','ai_capabilities_configure','ai_forget','ai_test','ai_search_test','ai_chat','ai_rag_install','ai_rag_status','ai_rag_clear','ai_runs','ai_reply_preview')
         allowed+=('ai_records','ai_record','ai_record_link','ai_record_export','ai_record_settings')
         allowed+=('launcher_view','launcher_save','launcher_delete','launcher_apply','launcher_plan')
         if method not in allowed:raise ValueError('不支持的操作。')
@@ -678,7 +681,11 @@ def main():
     if hasattr(sys.stdin,'reconfigure'):sys.stdin.reconfigure(encoding='utf-8')
     def send(body):output.write(json.dumps(body,ensure_ascii=False,default=str)+'\n');output.flush()
     request_id=None
-    service=AssistantService(args.data_dir,args.workbook,lambda value:send({'event':'progress','id':request_id,'message':value if isinstance(value,str) else value.get('target','')+'：'+value.get('status','')}))
+    def progress(value):
+        if isinstance(value,dict) and value.get('type')=='answer_preview':
+            send({'event':'ai_answer_preview','id':request_id,'text':value['text']})
+        else:send({'event':'progress','id':request_id,'message':value if isinstance(value,str) else value.get('target','')+'：'+value.get('status','')})
+    service=AssistantService(args.data_dir,args.workbook,progress)
     for line in sys.stdin:
         if len(line)>4_000_000:send({'id':None,'ok':False,'error':'请求过大。'});continue
         trace=None;context_token=None
@@ -699,6 +706,6 @@ def main():
             if context_token is not None:CURRENT_REQUEST.reset(context_token)
             if trace:trace.finish()
             request_id=None
-    service.community_verify_cancel();service.bot.stop()
+    service.community_verify_cancel();service.bot.stop();service.llm.close()
 
 if __name__=='__main__':main()

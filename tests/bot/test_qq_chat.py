@@ -1,5 +1,5 @@
 """Direct mentions and authenticated heartbeat timing. Simulated QQ traffic only."""
-import json,unittest
+import json,unittest,ssl
 from unittest.mock import Mock,patch
 import websocket
 import tests.ai.test_ai_sessions as sessions_fixture
@@ -130,6 +130,19 @@ class GatewayTimingTests(unittest.TestCase):
         with patch('websocket.create_connection',return_value=socket),patch.object(self.bot,'receive',side_effect=self.stop_on_message):self.bot._connect()
         self.assertEqual(socket.sent[1],{'op':1,'d':1});self.assertEqual(states[:3],[False,False,False]);self.assertTrue(states[-1])
         self.assertEqual(self.bot.snapshot()['heartbeat_acks'],1);socket.close.assert_called()
+    def test_gateway_keeps_verified_tls_when_openssl_default_store_is_empty(self):
+        self.api()
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.assertEqual(context.cert_store_stats()['x509_ca'],0)
+        socket=self.socket([self.hello(),self.ready(),{'op':11},{'op':0,'s':2,'t':'GROUP_AT_MESSAGE_CREATE','d':event()}])
+        with patch('genshin_assistant.bot.qq_bot.ssl.create_default_context',return_value=context),patch('websocket.create_connection',return_value=socket) as connect,patch.object(self.bot,'receive',side_effect=self.stop_on_message):
+            self.bot._connect()
+        actual=connect.call_args.kwargs['sslopt']['context']
+        self.assertGreater(actual.cert_store_stats()['x509_ca'],0)
+        self.assertEqual(actual.verify_mode,ssl.CERT_REQUIRED)
+        self.assertTrue(actual.check_hostname)
+        self.assertEqual(self.bot.heartbeat_acks,1)
+
     def test_missing_ack_recovers_same_session_instead_of_reidentifying(self):
         self.api();clock=[0]
         one=self.socket([self.hello(),self.ready()]);original=one.recv.side_effect
@@ -146,5 +159,18 @@ class GatewayTimingTests(unittest.TestCase):
         two=self.socket([self.hello(),self.ready(),{'op':11},{'op':0,'s':2,'t':'GROUP_AT_MESSAGE_CREATE','d':event()}])
         with patch('websocket.create_connection',side_effect=[one,two]),patch.object(self.bot.stop_event,'wait',return_value=False),patch.object(self.bot,'receive',side_effect=self.stop_on_message):self.bot._connect()
         self.assertEqual(two.sent[0]['op'],2);self.bot.api.invalidate_token.assert_called_once()
+
+class GatewayDiagnosticTests(unittest.TestCase):
+    def test_error_hints_classify_without_leaking_exception_payloads(self):
+        from genshin_assistant.bot.qq_bot import gateway_error
+        import socket
+        cases=[(ssl.SSLCertVerificationError('secret-token request headers'),'证书校验'),
+               (socket.gaierror('secret-token hostname'),'域名解析'),
+               (TimeoutError('secret-token URL'),'超时'),
+               (websocket.WebSocketBadStatusException('secret-token response headers',403),'握手被拒绝'),
+               (RuntimeError('secret-token'),'连接未完成')]
+        for error,hint in cases:
+            with self.subTest(error=type(error).__name__):
+                text=gateway_error(error);self.assertIn(hint,text);self.assertNotIn('secret-token',text)
 
 if __name__=='__main__':unittest.main()

@@ -28,6 +28,27 @@ def complex_request(question):
 def explicit_web(question):
     return bool(re.search(r'联网|搜索|查一下|查找|帮我查|查证|核实|最新|实时|现任|新闻|官方来源|攻略|养成(?:建议|方案|指南)|配队(?:建议|推荐|方案)|\b(?:latest|search|verify|today)\b',question,re.I)) or bool(re.search(r'(?:今天|今年|目前|现在).{0,30}(?:天气|公告|活动|版本|价格|直播|开播|新闻|更新)',question))
 
+def identity_subject(question):
+    """Explicit named identity requests; never search personal/pronominal identity."""
+    if re.search(r'B站|bilibili|哔哩哔哩',question,re.I):return None
+    text=re.sub(r'^(?:(?:请问|请告诉我|告诉我|你知道|我想知道|想了解|请|帮我|联网|搜索|查一下|查找|核实)\s*)+','',question.strip())
+    match=re.match(r'(?P<name>[^，,。！？?;；\n]{1,60}?)(?:到底|究竟)?(?:是谁|是什么人|是哪(?:位|个)(?:角色|人物))(?=$|[，,。！？?\s])',text)
+    if not match:match=re.fullmatch(r'(?i:who (?:is|was))\s+(?P<name>[^?!\n]{2,60})[?!]?',text)
+    if not match:
+        match=re.fullmatch(r'(?:详细)?(?:介绍|说说|讲讲)(?:一下)?(?P<name>[^，,。！？?;；\n]{1,60}?)(?:的(?:身份|背景|身世|来历|简介){1,2})?[。！？?]*',text)
+    if not match:
+        match=re.fullmatch(r'(?P<name>[^，,。！？?;；\n]{1,60}?)的(?:身份|背景|身世|来历|简介){1,2}(?:是什么|是怎样的|如何)?[。！？?]*',text)
+    if not match:return None
+    name=re.sub(r'^原神(?:中(?:的)?|里(?:的)?|的)?\s*','',match['name']).strip(' “”“"')
+    if re.search(r'攻略|养成|配队|圣遗物|武器|主词条|原理|算法|编程|代码',name):return None
+    if not name or re.search(r'^(?:我|你|您|他|她|它|这(?:个|位|些)?|那(?:个|位|些)?|谁|自己|本人|我们|你们|他们|助手|机器人|i|you|he|she|they|it)$',name,re.I):return None
+    return name
+
+
+def requires_research(question):
+    return explicit_web(question) or bool(identity_subject(question))
+
+
 def needs_classification(question):
     # Keep the existing knowledge/account workflow for requests that actually
     # ask for analysis or an operation. Unfamiliar conversational topics do not
@@ -48,7 +69,7 @@ def rule_intent(question,*,current_image=False,history_image=False,has_history=F
         return selected,'offline'
     if account:return 'research','account'
     if complex_request(question):return 'complex','complex'
-    if explicit_web(question):return 'research','web_request'
+    if requires_research(question):return 'research','web_request'
     if not has_history and re.match(r'^(?:他|她|TA|ta)',question) and re.search(r'直播|主播|账号|主页|投稿|视频',question):return 'clarify','account_context_missing'
     if history_image:return None,'image_history'
     if greeting(question):return 'chat','greeting'
@@ -80,10 +101,10 @@ class RoutePlan:
         return {'path':self.path,'reason':self.reason,'model_calls':self.model_calls,'tool_calls':self.tool_calls,
                 'stage_limits':{'intent':self.intent_calls,'answer':self.answer_calls,'research':0,'organize':self.organize_calls,'format':self.format_calls}}
 
-def plan(intent,reason,*,intent_calls=0,has_images=False,web_enabled=True,format_model=False,format_mode='program',review_all=False,model_limit=4,tool_limit=2,tools_available=None):
+def plan(intent,reason,*,intent_calls=0,has_images=False,web_enabled=True,format_model=False,format_mode='program',review_all=False,model_limit=4,tool_limit=2,tools_available=None,cache_available=False):
     path={'chat':'chat','answer':'vision' if has_images else 'knowledge','research':'research','business':'business','clarify':'clarify','complex':'complex'}[intent]
     answer=3 if path=='complex' else 1 if path in ('chat','knowledge','vision') else 0
-    organize=1 if path=='knowledge' or path=='research' and web_enabled else 0
+    organize=1 if path=='knowledge' or path=='research' and (web_enabled or cache_available) else 0
     tools=2 if path=='research' and web_enabled or path=='complex' and (web_enabled if tools_available is None else tools_available) else 0
     layout=int(format_mode=='model' and bool(format_model) and path not in ('chat','research','business','clarify'))
     return RoutePlan(path,reason,min(model_limit,intent_calls+answer+organize+layout),min(tool_limit,tools),intent_calls,answer,organize,layout)

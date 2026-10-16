@@ -5,6 +5,7 @@ import requests
 from genshin_assistant.common.http_deadline import request_timeout,iter_content_until
 from requests.auth import AuthBase
 from genshin_assistant.ai.context import AgentError
+from genshin_assistant.tools.providers.search_excerpt import excerpt
 
 PROVIDERS={'tavily':'Tavily','brave':'Brave Search'}
 
@@ -145,7 +146,7 @@ class PublicSearch:
                     snippet=content='\n'.join(snippets[:10])
                 if not snippet.strip() and not content.strip():continue
                 row={'title':plain(title,140),'url':url,'snippet':plain(snippet,600)}
-                if content.strip():row.update(content=re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]',' ',content).strip()[:3500],content_notice='搜索 API 返回的网页文字节选；未读取图片或视频。')
+                if content.strip():row.update(content=excerpt(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]',' ',content).strip(),keywords),content_notice='搜索 API 返回的网页文字节选；未读取图片或视频。')
                 seen.add(url);results.append(row)
                 if len(results)>=max_results:break
             results.sort(key=lambda row:0 if exact_bilibili_profile(row,target) else 1)

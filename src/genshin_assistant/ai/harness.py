@@ -11,6 +11,7 @@ from genshin_assistant.ai.context import (AGENT_DEADLINE, AgentError, BudgetExce
                            RunInvalidated, RunScope, owner_key)
 from genshin_assistant.ai.telemetry import CURRENT_REQUEST,TraceStore,CODES
 from genshin_assistant.ai.usage import UsageLedger
+from genshin_assistant.tools.results import bounded_search_result
 from genshin_assistant.ai.failures import category, failure_record
 
 
@@ -342,8 +343,15 @@ class HarnessMiddleware(AgentMiddleware):
             except BaseException:
                 run.event('tool_failed',name);raise
             content = result.content
+            if isinstance(content,str) and len(content)>run.budget.limits.tool_result_chars and name=='web_search':
+                try:
+                    payload=json.loads(content)
+                    if isinstance(payload,dict) and isinstance(payload.get('results'),list):
+                        content=json.dumps(bounded_search_result(payload,run.budget.limits.tool_result_chars),ensure_ascii=False)
+                        result=result.model_copy(update={'content':content})
+                except (ValueError,TypeError):pass
             if not isinstance(content,str) or len(content) > run.budget.limits.tool_result_chars:
-                result = result.model_copy(update={'content':json.dumps({'status':'truncated','notice':'工具结果过大，已省略多余内容。'}, ensure_ascii=False)})
+                result = result.model_copy(update={'content':json.dumps({'status':'truncated','notice':'工具结果超出资料预算，未传入可用内容；不能据此声称已核实事实。'}, ensure_ascii=False)})
             self.completed[identity] = (fingerprint, copy.deepcopy(result))
             run.event('tool_finished', name)
             return result
