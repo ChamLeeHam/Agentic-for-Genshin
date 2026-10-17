@@ -35,6 +35,7 @@ flowchart TD
 | `src/genshin_assistant/tools/` | 工具参数与工厂、显式目录、只读注册和每次请求的工具上下文；HTTP 实现在 `providers/` |
 | `src/genshin_assistant/ai/agent.py` | `HarnessAgent` 装配图与搜索工具；保留 `AgentRunner` 兼容入口 |
 | `src/genshin_assistant/ai/pipeline.py` | 外层 LangGraph 的意图分流、联网搜索、资料整理与模板布局计划 |
+| `src/genshin_assistant/ai/jev.py` | 独立 Jev 分类通道、返回校验和实际用量；共用 Harness 意图阶段与取消检查 |
 | `src/genshin_assistant/tools/providers/articles.py` | 常见攻略页的有限公开正文读取、文字解析与内存缓存 |
 | `src/genshin_assistant/tools/providers/bilibili.py` | 匿名 B站账号/直播读取、来源核对与按成员/会话绑定的公开 UID |
 | `src/genshin_assistant/ai/client.py` | 模型配置、DPAPI、可配置的服务商及模型并发、有界 HTTP、配置代次与取消 |
@@ -55,7 +56,7 @@ flowchart TD
 
 ## 可选多 Agent 工作流
 
-旧配置默认保持单 Agent；开启 `multi_agent_enabled` 后，外层 `StateGraph` 根据结构化意图选择路径，各模型阶段由内层真实 `create_agent` 执行。模型可以不同，当前共用接口地址和密钥；阶段名称由程序决定，模型不能选择执行身份、配置或权限。
+旧配置默认保持单 Agent；开启 `multi_agent_enabled` 后，外层 `StateGraph` 根据结构化意图选择路径，各模型阶段由内层真实 `create_agent` 执行。原聊天模型阶段共用聊天接口地址和密钥，可选不同模型；意图阶段可切换为使用独立地址、密钥与模型的 TypeSafe Jev。已有规则仍优先，Jev 不额外增加分类轮次，也不接管适用的 RAG 请求。阶段名称由程序决定，模型不能选择执行身份、配置或权限。设置和异常兜底见 [Jev 意图识别](Jev意图识别.md)。
 
 | 阶段 | 模型调用上限 | 工具权限 |
 | --- | --- | --- |
