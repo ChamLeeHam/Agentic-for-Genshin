@@ -111,7 +111,8 @@ class LLMTests(unittest.TestCase):
         self.configure();result=self.ask();self.assertEqual(result['text'],'测试回答')
         args,kwargs=self.transport.post.call_args
         self.assertEqual(args[0],'https://api.example.com/v1/chat/completions')
-        self.assertEqual(kwargs['headers']['Authorization'],'Bearer '+KEY);self.assertFalse(kwargs['allow_redirects']);self.assertEqual(kwargs['timeout'],(10,120))
+        self.assertEqual(kwargs['headers']['Authorization'],'Bearer '+KEY);self.assertFalse(kwargs['allow_redirects'])
+        self.assertEqual(kwargs['timeout'].connect_timeout,10);self.assertGreater(kwargs['timeout'].read_timeout,119);self.assertLessEqual(kwargs['timeout'].read_timeout,120)
         self.assertEqual(set(kwargs['json']),{'model','messages','max_tokens','stream','stream_options'})
         self.assertEqual(kwargs['json']['stream_options'],{'include_usage':True})
         self.assertEqual(kwargs['json']['messages'],[{'role':'user','content':'原神怎么配队？'}])

@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dynamic = ["dependencies"]
 
 [project.optional-dependencies]
+migration = ["chromadb==1.5.9"]
 evaluation = ["jsonschema>=4.23,<5"]
 
 [project.scripts]

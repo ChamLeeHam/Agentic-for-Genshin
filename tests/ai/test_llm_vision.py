@@ -18,9 +18,9 @@ def picture(mode='RGB',size=(320,180),fmt='PNG'):
     out=BytesIO();image=Image.new(mode,size,'white');image.save(out,format=fmt);image.close();return out.getvalue()
 
 class VisionInputTests(unittest.TestCase):
-    def test_known_glm_names_auto_case_and_org_prefix(self):
+    def test_model_names_alone_do_not_confirm_image_capability(self):
         for name in ('GLM-5.3-Flash','glm-5.3-flash','zai/glm-5.3-flashx'):
-            self.assertEqual(capability(name)['vision_state'],'supported')
+            self.assertEqual(capability(name)['vision_state'],'unknown')
         for name in ('GLM-5','test-model','random-flash'):
             self.assertEqual(capability(name)['vision_state'],'unknown')
     def test_metadata_and_manual_choice_override_name(self):
@@ -56,13 +56,15 @@ class VisionClientTests(unittest.TestCase):
         self.http=Mock();self.http.__enter__=Mock(return_value=self.http);self.http.__exit__=Mock(return_value=False)
         self.http.post.return_value=llm_fixture.response('这是一张测试图片。')
         self.client=LLMClient(self.root,lambda:self.http)
-        self.config={**llm_fixture.CONFIG,'model':'GLM-5.3-Flash','group_enabled':True}
+        self.config={**llm_fixture.CONFIG,'model':'GLM-5.3-Flash','group_enabled':True,'vision_mode':'enabled'}
         self.client.configure(self.config);self.img=prepare_image(picture())
     def tearDown(self):self.tmp.cleanup()
     def test_legacy_and_explicit_capability_restore_without_rewriting_config(self):
         self.client.configure({**self.config,'remember':True,'vision_mode':'disabled'});before=self.client.path.read_bytes()
         restored=LLMClient(self.root);self.assertEqual(restored.snapshot()['vision_state'],'unsupported');self.assertEqual(before,self.client.path.read_bytes())
-        self.client.configure({**self.config,'remember':True,'vision_mode':'auto'});self.assertEqual(LLMClient(self.root).snapshot()['vision_state'],'supported')
+        self.client.configure({**self.config,'remember':True,'vision_mode':'auto'});self.assertEqual(LLMClient(self.root).snapshot()['vision_state'],'unknown')
+        self.http.get.return_value=qq_fixture.Response({'data':[{'id':'GLM-5.3-Flash','capabilities':{'vision':True}}]})
+        self.client.models();self.assertEqual(LLMClient(self.root).snapshot()['vision_state'],'supported')
         self.assertNotIn(llm_fixture.KEY,json.dumps(restored.snapshot()))
     def test_invalid_capability_does_not_replace_config(self):
         old=self.client.snapshot()
@@ -70,7 +72,8 @@ class VisionClientTests(unittest.TestCase):
             with self.assertRaises(LLMError):self.client.configure({**self.config,'vision_mode':bad})
             self.assertEqual(old,self.client.snapshot())
     def test_models_metadata_recognizes_new_models_and_negative_override(self):
-        self.client.configure({**self.config,'model':'new-model'})
+        self.client.capabilities_configure({'model':'GLM-5.3-Flash','modes':{'vision':'auto'}})
+        self.client.configure({**self.config,'model':'new-model','vision_mode':'auto'})
         self.http.get.return_value=qq_fixture.Response({'data':[{'id':'new-model','input_modalities':['text','image']},{'id':'GLM-5.3-Flash','capabilities':{'vision':False}}]})
         result=self.client.models();self.assertEqual(self.client.snapshot()['vision_state'],'supported')
         self.assertEqual(next(m for m in result['model_capabilities'] if m['id']=='GLM-5.3-Flash')['vision_state'],'unsupported')
@@ -79,8 +82,8 @@ class VisionClientTests(unittest.TestCase):
         client=LLMClient(self.root/'new',lambda:self.http)
         self.http.get.return_value=qq_fixture.Response({'data':[{'id':'new-vision','input_modalities':['text','image']}]})
         client.models({'base_url':self.config['base_url'],'api_key':llm_fixture.KEY})
-        client.configure({**self.config,'model':'new-vision'});self.assertEqual(client.snapshot()['vision_state'],'supported')
-        client.configure({**self.config,'model':'new-vision','api_key':'other-key'});self.assertEqual(client.snapshot()['vision_state'],'unknown')
+        client.configure({**self.config,'model':'new-vision','vision_mode':'auto'});self.assertEqual(client.snapshot()['vision_state'],'supported')
+        client.configure({**self.config,'model':'new-vision','vision_mode':'auto','api_key':'other-key'});self.assertEqual(client.snapshot()['vision_state'],'unknown')
     def test_image_payload_contains_only_prompt_and_processed_data_not_qq_urls_or_auth(self):
         self.client.group_chat_images('opaque-user','这张是什么？',[self.img])
         body=self.http.post.call_args.kwargs['json'];content=body['messages'][0]['content']
@@ -94,7 +97,7 @@ class VisionClientTests(unittest.TestCase):
         self.client.group_session('A',reset=True);self.client.group_chat('A','新对话')
         self.assertEqual(self.http.post.call_args.kwargs['json']['messages'],[{'role':'user','content':'新对话'}])
     def test_unsupported_unknown_and_disabled_group_do_not_call_model_or_commit_images(self):
-        for changes in ({'model':'unknown'}, {'vision_mode':'disabled'},{'group_enabled':False}):
+        for changes in ({'model':'unknown','vision_mode':'auto'}, {'vision_mode':'disabled'},{'group_enabled':False}):
             self.client.configure({**self.config,**changes});self.http.post.reset_mock()
             with self.assertRaises(LLMError):self.client.group_chat_images('A','看图',[self.img])
             self.http.post.assert_not_called();self.assertFalse(self.client.sessions.entries)
@@ -124,7 +127,7 @@ class VisionRoutingTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(dir=HERE/'tmp');self.bot=QQBot(self.tmp.name,api_factory=qq_fixture.FakeApi)
         self.bot.config.update(app_id='1234567890',groups=['groupA']);self.bot.api=qq_fixture.FakeApi();self.bot.online=True
-        self.bot.features.llm.configure({**llm_fixture.CONFIG,'model':'GLM-5.3-Flash','group_enabled':True})
+        self.bot.features.llm.configure({**llm_fixture.CONFIG,'model':'GLM-5.3-Flash','group_enabled':True,'vision_mode':'enabled'})
         self.attachment={'content_type':'image/png','url':'https://gchat.qpic.cn/mock-image.png'}
     def tearDown(self):self.bot.stop();self.tmp.cleanup()
     def receive(self,text='',name='GROUP_AT_MESSAGE_CREATE',**fields):

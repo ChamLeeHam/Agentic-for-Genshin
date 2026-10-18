@@ -12,6 +12,10 @@ public sealed partial class MainWindow
     readonly ObservableCollection<AiLine> aiLines=new();
     readonly List<AiMessage> aiHistory=new();
     bool aiLoaded,aiLoading,aiConfigured;
+    bool aiCapabilityRendering;
+    bool aiHasJevKey;
+    JsonElement aiCapabilityConfiguration;
+    string[] aiKnownCapabilityModels=Array.Empty<string>();
     readonly HashSet<string> searchKeyProviders=new();
     string SearchProvider=>AiSearchProvider.SelectedIndex==1?"brave":"tavily";
     string aiSessionId=Guid.NewGuid().ToString("N");
@@ -23,12 +27,19 @@ public sealed partial class MainWindow
         AiTestButton.IsEnabled=AiSendButton.IsEnabled=idle&&aiLoaded;
         AiKey.IsEnabled=AiBaseUrl.IsEnabled=AiModel.IsEnabled=AiOutputTokens.IsEnabled=AiVisionMode.IsEnabled=AiWebEnabled.IsEnabled=AiRemember.IsEnabled=AiGroupEnabled.IsEnabled=idle;
         AiInput.IsEnabled=idle;
-        AiMultiAgentEnabled.IsEnabled=AiIntentModel.IsEnabled=AiReviewModel.IsEnabled=AiFormatModel.IsEnabled=AiReviewMode.IsEnabled=idle;
+        AiMultiAgentEnabled.IsEnabled=AiIntentModel.IsEnabled=AiReviewModel.IsEnabled=AiFormatMode.IsEnabled=AiReviewMode.IsEnabled=idle;
+        AiIntentProvider.IsEnabled=AiJevBaseUrl.IsEnabled=AiJevModel.IsEnabled=AiJevKey.IsEnabled=idle;
+        AiJevClearButton.IsEnabled=idle&&aiLoaded&&aiHasJevKey;
+        AiFormatModel.IsEnabled=idle&&AiFormatMode.SelectedIndex==1;
         AiStreamEnabled.IsEnabled=AiFastMode.IsEnabled=idle;
         AiProgramLayoutButton.IsEnabled=idle&&aiLoaded;
         AiReadingButton.IsEnabled=idle&&aiLines.Any(line=>line.Label!="你");
         AiSearchProvider.IsEnabled=AiSearchKey.IsEnabled=AiSearchQuery.IsEnabled=idle;
         AiSearchTestButton.IsEnabled=AiSearchClearButton.IsEnabled=idle&&aiLoaded;
+        AiCapabilityModel.IsEnabled=AiToolsMode.IsEnabled=AiStructuredMode.IsEnabled=AiStreamingMode.IsEnabled=idle;
+        AiCapabilityReadButton.IsEnabled=AiCapabilitySaveButton.IsEnabled=idle&&aiLoaded&&aiConfigured;
+        foreach(var entry in TimeBudgetFields())entry.Box.IsEnabled=idle;
+        foreach(var entry in ConcurrencyFields())entry.Box.IsEnabled=idle;
     }
     async Task LoadAi()
     {
@@ -40,13 +51,21 @@ public sealed partial class MainWindow
     {
         aiConfigured=value.B("configured");AiBaseUrl.Text=value.S("base_url");AiModel.Text=value.S("model");
         AiOutputTokens.Value=value.TryGetProperty("output_tokens",out var tokens)&&tokens.TryGetInt32(out int budget)?budget:8192;
-        AiVisionMode.SelectedIndex=value.S("vision_mode")=="enabled"?1:value.S("vision_mode")=="disabled"?2:0;AiVisionStatus.Text=value.S("vision_description");
+        JsonElement limits=value.TryGetProperty("time_limits",out var savedLimits)?savedLimits:default;
+        foreach(var entry in TimeBudgetFields())entry.Box.Value=limits.ValueKind==JsonValueKind.Object&&limits.TryGetProperty(entry.Key,out var seconds)&&seconds.TryGetInt32(out int count)?count:entry.Default;
+        JsonElement concurrency=value.TryGetProperty("concurrency_limits",out var savedConcurrency)?savedConcurrency:default;
+        foreach(var entry in ConcurrencyFields())entry.Box.Value=concurrency.ValueKind==JsonValueKind.Object&&concurrency.TryGetProperty(entry.Key,out var countValue)&&countValue.TryGetInt32(out int parallelCount)?parallelCount:entry.Default;
+        RenderCapabilityConfiguration(value);
         AiWebEnabled.IsChecked=value.B("web_enabled");
         searchKeyProviders.Clear();
         if(value.TryGetProperty("search_key_states",out var searchStates))foreach(var state in searchStates.EnumerateObject())if(state.Value.ValueKind==JsonValueKind.True)searchKeyProviders.Add(state.Name);
         AiSearchProvider.SelectedIndex=value.S("search_provider")=="brave"?1:0;UpdateSearchProviderLabel();
         AiStreamEnabled.IsChecked=value.B("stream_enabled");AiFastMode.IsChecked=value.B("fast_mode");
         AiMultiAgentEnabled.IsChecked=value.B("multi_agent_enabled");AiIntentModel.Text=value.S("intent_model");AiReviewModel.Text=value.S("review_model");AiFormatModel.Text=value.S("format_model");AiReviewMode.SelectedIndex=value.S("review_mode")=="all"?1:0;
+        AiIntentProvider.SelectedIndex=value.S("intent_provider")=="jev"?1:0;AiJevModel.Text=value.S("jev_model","jev-latest");AiJevBaseUrl.Text=value.S("jev_base_url","https://api.zhizengzeng.com/v1");
+        AiJevKey.Header=value.B("has_jev_key")?"Jev API Key（已配置；留空沿用）":"Jev API Key";
+        aiHasJevKey=value.B("has_jev_key");UpdateIntentProvider();
+        AiFormatMode.SelectedIndex=value.S("format_mode")=="model"?1:0;
         AiRemember.IsChecked=value.B("remember");AiGroupEnabled.IsChecked=value.B("group_enabled");
         AiKey.Header=value.B("has_key")?"API Key（已配置；留空沿用）":"API Key";
         string error=value.S("restore_error");
@@ -65,15 +84,114 @@ public sealed partial class MainWindow
         if(AiSearchKey==null||AiSearchStatus==null)return;AiSearchKey.Password="";UpdateSearchProviderLabel();
     }
     async Task SaveAi()=>await SaveAi(false);
-    async Task SaveAi(bool clearSearchKey)
+    (string Key,NumberBox Box,int Default)[] TimeBudgetFields()=>new[]{
+        ("total",AiTotalSeconds,180),("queue",AiQueueSeconds,210),("model",AiModelSeconds,120),("connect",AiConnectSeconds,10),("tools",AiToolsSeconds,25),
+        ("intent",AiIntentSeconds,60),("answer",AiAnswerSeconds,120),("research",AiResearchSeconds,60),("organize",AiOrganizeSeconds,60),("format",AiFormatSeconds,30)};
+    (string Key,NumberBox Box,int Default,int Maximum)[] ConcurrencyFields()=>new[]{
+        ("provider",AiProviderParallel,2,6),("model",AiModelParallel,2,6),("queue",AiQueueCapacity,256,1024),("member",AiMemberCapacity,16,64)};
+    Dictionary<string,int> ConcurrencyValues()
+    {
+        var values=new Dictionary<string,int>();
+        foreach(var entry in ConcurrencyFields())
+        {
+            double count=entry.Box.Value;
+            if(!double.IsFinite(count)||count!=Math.Truncate(count)||count<1||count>entry.Maximum)throw new InvalidOperationException($"并发和队列配置请填写 1 到 {entry.Maximum} 之间的整数。");
+            values[entry.Key]=(int)count;
+        }
+        return values;
+    }
+    Dictionary<string,int> TimeBudgetValues()
+    {
+        var values=new Dictionary<string,int>();
+        foreach(var entry in TimeBudgetFields())
+        {
+            double seconds=entry.Box.Value;int maximum=entry.Key=="connect"?60:600;
+            if(!double.IsFinite(seconds)||seconds!=Math.Truncate(seconds)||seconds<1||seconds>maximum)throw new InvalidOperationException($"时间预算请填写 1 到 {maximum} 之间的整数秒。");
+            values[entry.Key]=(int)seconds;
+        }
+        return values;
+    }
+    void UpdateIntentProvider()
+    {
+        if(AiIntentProvider==null||AiJevSettings==null||AiIntentModel==null)return;
+        bool jev=AiIntentProvider.SelectedIndex==1;
+        AiJevSettings.Visibility=jev?Visibility.Visible:Visibility.Collapsed;
+        AiIntentModel.Visibility=jev?Visibility.Collapsed:Visibility.Visible;
+    }
+    void AiIntentProvider_SelectionChanged(object sender,SelectionChangedEventArgs e)=>UpdateIntentProvider();
+    async void AiJevClear_Click(object sender,RoutedEventArgs e)=>await Run(async()=>
+    {
+        await ClearJevKey();ShowNotice("已清除 Jev 密钥，切回原有意图识别方式。",InfoBarSeverity.Success);
+    });
+    async Task ClearJevKey()
+    {
+        AiIntentProvider.SelectedIndex=0;AiJevKey.Password="";
+        await SaveAi(false,true);
+    }
+    async Task SaveAi(bool clearSearchKey,bool clearJevKey=false)
     {
         double budget=AiOutputTokens.Value;
         if(!double.IsFinite(budget)||budget!=Math.Truncate(budget)||budget<256||budget>32768)throw new InvalidOperationException("输出上限请填写 256 到 32768 之间的整数。");
-        RenderAi(await Rpc("ai_configure",new{api_key=AiKey.Password,base_url=AiBaseUrl.Text,model=AiModel.Text,output_tokens=(int)budget,vision_mode=AiVisionMode.SelectedIndex==1?"enabled":AiVisionMode.SelectedIndex==2?"disabled":"auto",web_enabled=AiWebEnabled.IsChecked==true,remember=AiRemember.IsChecked==true,group_enabled=AiGroupEnabled.IsChecked==true,
-            multi_agent_enabled=AiMultiAgentEnabled.IsChecked==true,intent_model=AiIntentModel.Text,review_model=AiReviewModel.Text,format_model=AiFormatModel.Text,review_mode=AiReviewMode.SelectedIndex==1?"all":"auto",stream_enabled=AiStreamEnabled.IsChecked==true,fast_mode=AiFastMode.IsChecked==true,
-            search_provider=SearchProvider,search_api_key=AiSearchKey.Password,search_clear_key=clearSearchKey},true));
-        AiKey.Password=AiSearchKey.Password="";StatusText.Text="AI 配置已更新。";
+        string capabilityModel=AiCapabilityModel.Text;var capabilityModes=CapabilityModes();bool saveCapabilities=AiTabs.SelectedIndex==5&&capabilityModel.Trim().Length>0;
+        string capabilityProvider=aiCapabilityConfiguration.ValueKind==JsonValueKind.Object?aiCapabilityConfiguration.S("base_url"):"";
+        RenderAi(await Rpc("ai_configure",new{api_key=AiKey.Password,base_url=AiBaseUrl.Text,model=AiModel.Text,output_tokens=(int)budget,web_enabled=AiWebEnabled.IsChecked==true,remember=AiRemember.IsChecked==true,group_enabled=AiGroupEnabled.IsChecked==true,
+            multi_agent_enabled=AiMultiAgentEnabled.IsChecked==true,intent_model=AiIntentModel.Text,review_model=AiReviewModel.Text,format_model=AiFormatModel.Text,format_mode=AiFormatMode.SelectedIndex==1?"model":"program",review_mode=AiReviewMode.SelectedIndex==1?"all":"auto",stream_enabled=AiStreamEnabled.IsChecked==true,fast_mode=AiFastMode.IsChecked==true,
+            intent_provider=AiIntentProvider.SelectedIndex==1?"jev":"chat",jev_base_url=AiJevBaseUrl.Text,jev_model=AiJevModel.Text,jev_api_key=AiJevKey.Password,jev_clear_key=clearJevKey,
+            search_provider=SearchProvider,search_api_key=AiSearchKey.Password,search_clear_key=clearSearchKey,time_limits=TimeBudgetValues(),concurrency_limits=ConcurrencyValues()},true));
+        if(saveCapabilities&&aiCapabilityConfiguration.S("base_url")==capabilityProvider)await SaveCapabilityProfile(capabilityModel,capabilityModes);
+        AiKey.Password=AiSearchKey.Password=AiJevKey.Password="";StatusText.Text="AI 配置已更新。";
     }
+    static string CapabilityMode(ComboBox box)=>box.SelectedIndex==1?"enabled":box.SelectedIndex==2?"disabled":"auto";
+    static int CapabilityIndex(string mode)=>mode=="enabled"?1:mode=="disabled"?2:0;
+    Dictionary<string,string> CapabilityModes()=>new(){["vision"]=CapabilityMode(AiVisionMode),["tools"]=CapabilityMode(AiToolsMode),["structured_output"]=CapabilityMode(AiStructuredMode),["streaming"]=CapabilityMode(AiStreamingMode)};
+    void RenderCapabilityConfiguration(JsonElement value)
+    {
+        bool sameProvider=aiCapabilityConfiguration.ValueKind==JsonValueKind.Object&&aiCapabilityConfiguration.S("base_url")==value.S("base_url");
+        aiCapabilityConfiguration=value.Clone();AiCapabilityProvider.Text=value.S("base_url").Length>0?"已保存服务商："+value.S("base_url"):"请先保存接口配置。";
+        aiCapabilityRendering=true;
+        try
+        {
+            string selected=sameProvider&&AiCapabilityModel.Text.Length>0?AiCapabilityModel.Text:value.S("model");
+            if(!sameProvider)aiKnownCapabilityModels=Array.Empty<string>();
+            var models=new[]{value.S("model"),value.S("intent_model"),value.S("review_model"),value.S("format_model"),selected}
+                .Concat(value.A("capability_profiles").Where(r=>r.S("base_url")==value.S("base_url")).Select(r=>r.S("model")))
+                .Concat(aiKnownCapabilityModels).Where(s=>s.Length>0).Distinct().ToArray();
+            AiCapabilityModel.ItemsSource=models;AiCapabilityModel.SelectedItem=selected.Length>0?selected:null;AiCapabilityModel.Text=selected;
+        }
+        finally{aiCapabilityRendering=false;}
+        RenderCapabilityDraft();
+        if(AiCapabilityModel.Text==value.S("model"))RenderCapabilities(value);
+    }
+    void RenderCapabilityDraft()
+    {
+        if(aiCapabilityRendering||AiToolsMode==null||aiCapabilityConfiguration.ValueKind!=JsonValueKind.Object)return;
+        string model=AiCapabilityModel.SelectedItem as string??AiCapabilityModel.Text;
+        var profile=aiCapabilityConfiguration.A("capability_profiles").FirstOrDefault(r=>r.S("base_url")==aiCapabilityConfiguration.S("base_url")&&r.S("model")==model);
+        JsonElement modes=profile.ValueKind==JsonValueKind.Object&&profile.TryGetProperty("modes",out var saved)?saved:default;
+        foreach(var entry in new[]{("vision",AiVisionMode),("tools",AiToolsMode),("structured_output",AiStructuredMode),("streaming",AiStreamingMode)})entry.Item2.SelectedIndex=CapabilityIndex(modes.ValueKind==JsonValueKind.Object?modes.S(entry.Item1):"");
+        AiVisionStatus.Text="已载入本服务商、本模型的保存选项；点击“读取保存的能力”查看确认状态。图片未确认时不会发送。";
+    }
+    void RenderCapabilities(JsonElement value)
+    {
+        if(!value.TryGetProperty("capabilities",out var states))return;
+        if(value.S("model").Length>0)
+        {
+            aiCapabilityRendering=true;
+            try{AiCapabilityModel.SelectedItem=value.S("model");AiCapabilityModel.Text=value.S("model");}
+            finally{aiCapabilityRendering=false;}
+        }
+        foreach(var entry in new[]{("vision",AiVisionMode),("tools",AiToolsMode),("structured_output",AiStructuredMode),("streaming",AiStreamingMode)})entry.Item2.SelectedIndex=CapabilityIndex(states.GetProperty(entry.Item1).S("mode"));
+        AiVisionStatus.Text=string.Join("\n",states.EnumerateObject().Select(p=>p.Value.S("description")))+"\n图片未确认时不会发送；不支持流式时使用普通响应。";
+    }
+    void AiCapabilityModel_SelectionChanged(object sender,SelectionChangedEventArgs e)=>RenderCapabilityDraft();
+    void AiCapabilityModel_TextSubmitted(ComboBox sender,ComboBoxTextSubmittedEventArgs args){sender.Text=args.Text;RenderCapabilityDraft();}
+    async Task SaveCapabilityProfile(string? model=null,Dictionary<string,string>? modes=null)
+    {
+        var value=await Rpc("ai_capabilities_configure",new{model=model??AiCapabilityModel.Text,modes=modes??CapabilityModes()},true);
+        RenderAi(value.GetProperty("configuration"));RenderCapabilities(value);AiVisionStatus.Text+="\n本模型能力已保存。";
+    }
+    async void AiCapabilityRead_Click(object sender,RoutedEventArgs e)=>await Run(async()=>RenderCapabilities(await Rpc("ai_capabilities",new{model=AiCapabilityModel.Text})));
+    async void AiCapabilitySave_Click(object sender,RoutedEventArgs e)=>await Run(async()=>await SaveCapabilityProfile());
     async void AiSearchTest_Click(object sender,RoutedEventArgs e)=>await Run(async()=>
     {
         string query=AiSearchQuery.Text.Trim();if(query.Length==0)throw new InvalidOperationException("请填写测试关键词。");
@@ -89,9 +207,10 @@ public sealed partial class MainWindow
     async void AiSave_Click(object sender,RoutedEventArgs e)=>await Run(SaveAi);
     async Task UseProgramLayout()
     {
-        AiFormatModel.Text="";await SaveAi();
+        AiFormatMode.SelectedIndex=0;await SaveAi();
         AiChatStatus.Text="已启用本地程序排版；群长回复自动生成阅读图片，排版不额外调用模型。";
     }
+    void AiFormatMode_SelectionChanged(object sender,SelectionChangedEventArgs e)=>AiButtons();
     async void AiProgramLayout_Click(object sender,RoutedEventArgs e)=>await Run(UseProgramLayout);
     async Task<List<BitmapImage>> ReadingPages(string text)
     {
@@ -120,6 +239,9 @@ public sealed partial class MainWindow
         string draft=AiModel.Text;string[] models=value.A("models").Select(v=>v.GetString()??"").ToArray();
         AiModel.ItemsSource=models;AiModel.SelectedItem=models.FirstOrDefault(v=>v==draft);AiModel.Text=draft;
         foreach(var selector in new[]{AiIntentModel,AiReviewModel,AiFormatModel}){string selected=selector.Text;selector.ItemsSource=models;selector.SelectedItem=models.FirstOrDefault(v=>v==selected);selector.Text=selected;}
+        aiCapabilityRendering=true;
+        try{string selected=AiCapabilityModel.Text;aiKnownCapabilityModels=models;AiCapabilityModel.ItemsSource=models.Append(selected).Where(s=>s.Length>0).Distinct().ToArray();AiCapabilityModel.SelectedItem=selected.Length>0?selected:null;AiCapabilityModel.Text=selected;}
+        finally{aiCapabilityRendering=false;}
         AiConfigStatus.Text="已读取 "+models.Length+" 个模型，请选择对话模型后保存。";
         if(draft.Length>0&&!models.Contains(draft))AiConfigStatus.Text+="当前填写的模型不在清单中。";
     }
@@ -180,27 +302,58 @@ public sealed partial class MainWindow
         bool draftPreserved=AiModel.Text=="draft-model";AiModel.SelectedItem="second-model";bool selectable=AiModel.Text=="second-model";
         AiModel.Text="manual-model";bool editable=AiModel.Text=="manual-model";
         AiBaseUrl.Text="http://localhost:1234/v1";AiModel.Text="simulated-model";AiKey.Password="simulated-preview-key";AiOutputTokens.Value=16384;AiVisionMode.SelectedIndex=1;AiWebEnabled.IsChecked=false;AiRemember.IsChecked=true;AiGroupEnabled.IsChecked=false;
-        AiMultiAgentEnabled.IsChecked=true;AiIntentModel.Text="simulated-intent";AiReviewModel.Text="simulated-review";AiFormatModel.Text="simulated-format";AiReviewMode.SelectedIndex=1;
+        AiMultiAgentEnabled.IsChecked=true;AiIntentModel.Text="simulated-intent";AiReviewModel.Text="simulated-review";AiFormatModel.Text="simulated-format";AiFormatMode.SelectedIndex=1;AiReviewMode.SelectedIndex=1;
         AiStreamEnabled.IsChecked=false;AiFastMode.IsChecked=false;
-        await SaveAi();bool configured=aiConfigured,keyCleared=AiKey.Password.Length==0,canTest=AiTestButton.IsEnabled,canSend=AiSendButton.IsEnabled;
+        int[] concurrencyValues={3,1,24,3};int concurrencyIndex=0;
+        foreach(var entry in ConcurrencyFields())entry.Box.Value=concurrencyValues[concurrencyIndex++];
+        int[] timeValues={90,7,15,4,12,10,40,30,20,8};int timeIndex=0;
+        foreach(var entry in TimeBudgetFields())entry.Box.Value=timeValues[timeIndex++];
+        await SaveAi();AiCapabilityModel.Text="simulated-model";AiVisionMode.SelectedIndex=1;AiToolsMode.SelectedIndex=1;AiStructuredMode.SelectedIndex=2;AiStreamingMode.SelectedIndex=2;await SaveCapabilityProfile();
+        bool configured=aiConfigured,keyCleared=AiKey.Password.Length==0,canTest=AiTestButton.IsEnabled,canSend=AiSendButton.IsEnabled;
         var value=await Rpc("ai_config");bool masked=!value.TryGetProperty("api_key",out _),groupOff=!value.B("group_enabled"),budgetSaved=value.GetProperty("output_tokens").GetInt32()==16384,visionSaved=value.S("vision_mode")=="enabled"&&value.S("vision_state")=="supported",webSaved=!value.B("web_enabled")&&value.B("agent_enabled");
-        bool pipelineSaved=value.B("multi_agent_enabled")&&value.S("intent_model")=="simulated-intent"&&value.S("review_model")=="simulated-review"&&value.S("format_model")=="simulated-format"&&value.S("review_mode")=="all";
+        bool pipelineSaved=value.B("multi_agent_enabled")&&value.S("intent_model")=="simulated-intent"&&value.S("review_model")=="simulated-review"&&value.S("format_model")=="simulated-format"&&value.S("format_mode")=="model"&&value.S("review_mode")=="all";
         bool responseModeSaved=!value.B("stream_enabled")&&!value.B("fast_mode");
+        bool concurrencySaved=ConcurrencyFields().Select((entry,index)=>value.GetProperty("concurrency_limits").GetProperty(entry.Key).GetInt32()==concurrencyValues[index]).All(result=>result);
+        foreach(var entry in ConcurrencyFields())entry.Box.Value=entry.Default;
+        bool timeLimitsSaved=TimeBudgetFields().Select((entry,index)=>value.GetProperty("time_limits").GetProperty(entry.Key).GetInt32()==timeValues[index]).All(result=>result);
+        foreach(var entry in TimeBudgetFields())entry.Box.Value=entry.Default;
+        RenderAi(await Rpc("ai_config"));
+        bool concurrencyReloaded=ConcurrencyFields().Select((entry,index)=>entry.Box.Value==concurrencyValues[index]).All(result=>result);
+        bool timeLimitsReloaded=TimeBudgetFields().Select((entry,index)=>entry.Box.Value==timeValues[index]).All(result=>result);
+        bool capabilitiesSaved=value.GetProperty("capabilities").GetProperty("tools").S("state")=="supported"&&value.GetProperty("capabilities").GetProperty("structured_output").S("state")=="unsupported"&&value.GetProperty("capabilities").GetProperty("streaming").S("state")=="unsupported";
+        AiCapabilityModel.Text="simulated-intent";AiVisionMode.SelectedIndex=2;AiToolsMode.SelectedIndex=2;AiStructuredMode.SelectedIndex=1;AiStreamingMode.SelectedIndex=1;await SaveCapabilityProfile();
+        bool separateModel=(await Rpc("ai_config")).S("vision_state")=="supported"&&(await Rpc("ai_capabilities",new{model="simulated-intent"})).GetProperty("capabilities").GetProperty("vision").S("state")=="unsupported";
+        AiCapabilityModel.Text="simulated-model";RenderCapabilities(await Rpc("ai_capabilities",new{model="simulated-model"}));
+        bool capabilitiesReloaded=AiVisionMode.SelectedIndex==1&&AiToolsMode.SelectedIndex==1&&AiStructuredMode.SelectedIndex==2&&AiStreamingMode.SelectedIndex==2;
         AiSearchProvider.SelectedIndex=1;AiSearchKey.Password="simulated-brave-search-key";await SaveAi();
         var searchValue=await Rpc("ai_config");bool searchSaved=searchValue.S("search_provider")=="brave"&&searchValue.B("has_search_key")&&AiSearchKey.Password==""&&!searchValue.GetRawText().Contains("simulated-brave-search-key");
         AiSearchProvider.SelectedIndex=0;AiSearchKey.Password="simulated-tavily-search-key";await SaveAi();
         AiSearchProvider.SelectedIndex=1;await SaveAi();bool searchRetained=(await Rpc("ai_config")).B("has_search_key");
         await SaveAi(true);var cleared=await Rpc("ai_config");bool searchCleared=!cleared.B("has_search_key")&&cleared.GetProperty("search_key_states").B("tavily");
         if(!searchSaved||!searchRetained||!searchCleared)throw new InvalidOperationException("Search API configuration probe failed.");
-        await UseProgramLayout();bool programLayoutSaved=(await Rpc("ai_config")).S("format_model")=="";
+        await UseProgramLayout();var programConfig=await Rpc("ai_config");bool programLayoutSaved=programConfig.S("format_mode")=="program"&&programConfig.S("format_model")=="simulated-format"&&!AiFormatModel.IsEnabled;
         var preview=await ReadingPages("# 本地阅读版\n\n**固定示例**，没有调用模型。\n\n参考来源：\n[S1] 示例来源\nhttps://example.org/source");
         bool readingPreviewVerified=preview.Count==1&&preview[0].PixelWidth>0;
         if(!programLayoutSaved||!readingPreviewVerified)throw new InvalidOperationException("Local reading layout probe failed.");
-        RenderAi(await Rpc("ai_forget",mutation:true));
-        bool pipelineReset=AiMultiAgentEnabled.IsChecked==false&&AiIntentModel.Text==""&&AiReviewModel.Text==""&&AiFormatModel.Text==""&&AiReviewMode.SelectedIndex==0;
+        AiTabs.SelectedIndex=5;await Task.Delay(700);Root.UpdateLayout();
+        bool capabilityTargetVisible=AiCapabilityModel.Text=="simulated-model";
+        AiBaseUrl.Text="http://localhost:2345/v1";await SaveAi();bool capabilityProviderIsolated=(await Rpc("ai_config")).S("vision_state")=="unknown";
+        AiBaseUrl.Text="http://localhost:1234/v1";await SaveAi();bool capabilityProviderRestored=(await Rpc("ai_config")).S("vision_state")=="supported";
+        if(!capabilityTargetVisible||!capabilityProviderIsolated||!capabilityProviderRestored)throw new InvalidOperationException("Capability target/provider isolation probe failed.");
+        await Task.Delay(700);Root.UpdateLayout();await Capture(path+".capabilities.png");
+        AiTabs.SelectedIndex=6;await Task.Delay(700);Root.UpdateLayout();await Capture(path+".budgets.png");
+        AiTabs.SelectedIndex=7;await Task.Delay(700);Root.UpdateLayout();await Capture(path+".concurrency.png");
+        AiConcurrencyScroll.ChangeView(null,AiConcurrencyScroll.ScrollableHeight,null);await Task.Delay(700);Root.UpdateLayout();await Capture(path+".concurrency-queue.png");
+        AiTabs.SelectedIndex=0;RenderAi(await Rpc("ai_forget",mutation:true));
+        bool concurrencyReset=ConcurrencyFields().All(entry=>entry.Box.Value==entry.Default);
+        if(!concurrencySaved||!concurrencyReloaded||!concurrencyReset)throw new InvalidOperationException("Concurrency configuration probe failed.");
+        bool timeLimitsReset=TimeBudgetFields().All(entry=>entry.Box.Value==entry.Default);
+        if(!timeLimitsSaved||!timeLimitsReloaded||!timeLimitsReset)throw new InvalidOperationException("Time budget configuration probe failed.");
+        bool pipelineReset=AiMultiAgentEnabled.IsChecked==false&&AiIntentModel.Text==""&&AiReviewModel.Text==""&&AiFormatModel.Text==""&&AiFormatMode.SelectedIndex==0&&AiReviewMode.SelectedIndex==0;
         bool responseModeReset=AiStreamEnabled.IsChecked==true&&AiFastMode.IsChecked==true;
         if(!pipelineSaved||!pipelineReset||!responseModeSaved||!responseModeReset)throw new InvalidOperationException("Multi-agent configuration probe failed.");
-        if(!(configured&&keyCleared&&canTest&&canSend&&masked&&groupOff&&!aiConfigured&&draftPreserved&&selectable&&editable&&budgetSaved&&AiOutputTokens.Value==8192&&visionSaved&&AiVisionMode.SelectedIndex==0&&webSaved&&AiWebEnabled.IsChecked==true))throw new InvalidOperationException("AI UI probe failed.");
-        File.WriteAllText(path,JsonSerializer.Serialize(new{busy_navigation_loaded=true,configuration_save_verified=configured,key_input_cleared=keyCleared,test_enabled=canTest,send_enabled=canSend,key_not_returned=masked,group_ai_default_off=groupOff,configuration_clear_verified=!aiConfigured,model_draft_preserved=draftPreserved,model_selection_verified=selectable,manual_model_entry_verified=editable,output_budget_save_verified=budgetSaved,output_budget_reset_verified=AiOutputTokens.Value==8192,vision_save_verified=visionSaved,vision_reset_verified=AiVisionMode.SelectedIndex==0,agent_web_save_verified=webSaved,agent_web_reset_verified=AiWebEnabled.IsChecked==true,multi_agent_save_verified=pipelineSaved,multi_agent_reset_verified=pipelineReset,response_mode_save_verified=responseModeSaved,response_mode_reset_verified=responseModeReset,local_program_layout_save_verified=programLayoutSaved,local_reading_preview_verified=readingPreviewVerified,search_provider_save_verified=searchSaved,search_provider_switch_retains_key=searchRetained,search_clear_current_preserves_other=searchCleared,real_ai_calls_sent=false,real_search_calls_sent=false}));
+        if(!(configured&&keyCleared&&canTest&&canSend&&masked&&groupOff&&!aiConfigured&&draftPreserved&&selectable&&editable&&budgetSaved&&AiOutputTokens.Value==8192&&visionSaved&&AiVisionMode.SelectedIndex==0&&webSaved&&AiWebEnabled.IsChecked==true&&capabilitiesSaved&&separateModel&&capabilitiesReloaded))throw new InvalidOperationException("AI UI probe failed.");
+        AiTabs.SelectedIndex=3;await Task.Delay(700);Root.UpdateLayout();await Capture(path+".png");
+        File.WriteAllText(path,JsonSerializer.Serialize(new{busy_navigation_loaded=true,configuration_save_verified=configured,key_input_cleared=keyCleared,test_enabled=canTest,send_enabled=canSend,key_not_returned=masked,group_ai_default_off=groupOff,configuration_clear_verified=!aiConfigured,model_draft_preserved=draftPreserved,model_selection_verified=selectable,manual_model_entry_verified=editable,output_budget_save_verified=budgetSaved,output_budget_reset_verified=AiOutputTokens.Value==8192,vision_save_verified=visionSaved,vision_reset_verified=AiVisionMode.SelectedIndex==0,agent_web_save_verified=webSaved,agent_web_reset_verified=AiWebEnabled.IsChecked==true,multi_agent_save_verified=pipelineSaved,multi_agent_reset_verified=pipelineReset,response_mode_save_verified=responseModeSaved,response_mode_reset_verified=responseModeReset,model_capabilities_save_verified=capabilitiesSaved,model_capabilities_isolation_verified=separateModel,model_capabilities_reload_verified=capabilitiesReloaded,capability_target_visible_verified=capabilityTargetVisible,capability_provider_isolation_verified=capabilityProviderIsolated,capability_provider_restore_verified=capabilityProviderRestored,local_program_layout_save_verified=programLayoutSaved,local_reading_preview_verified=readingPreviewVerified,search_provider_save_verified=searchSaved,search_provider_switch_retains_key=searchRetained,search_clear_current_preserves_other=searchCleared,time_budget_save_verified=timeLimitsSaved,time_budget_reload_verified=timeLimitsReloaded,time_budget_reset_verified=timeLimitsReset,concurrency_save_verified=concurrencySaved,concurrency_reload_verified=concurrencyReloaded,concurrency_reset_verified=concurrencyReset,real_ai_calls_sent=false,real_search_calls_sent=false}));
     }
 }

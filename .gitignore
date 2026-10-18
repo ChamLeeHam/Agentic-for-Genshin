@@ -258,3 +258,14 @@ __marimo__/
 
 # Local HTTP session trace created by development dependencies
 /:memory:.ses
+
+# Embedded public guide database (runtime only)
+/知识库/
+**/chroma/
+
+# Local embedding model weights and download staging
+/.models/
+
+# Local PostgreSQL cluster and connection credentials
+/.postgres/
+**/postgres.json

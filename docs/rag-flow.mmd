@@ -1,0 +1,46 @@
+flowchart TD
+    input["用户提出中文游戏问题"]:::blue
+    identity["定位角色或公开主题<br/>标准名称映射；必要时核对公开身份引文<br/>无法确认身份时请求补充"]:::blue
+    online{"主动联网且本轮允许？"}:::amber
+    lookup["优先查询本地知识库<br/>保留问题条件；通用攻略可复用查询向量<br/>主题与相似度筛选；较新来源优先；大库 HNSW<br/>具体问题无种子时，先按已确认主题回退检索"]:::blue
+    hit{"命中且覆盖所需维度？"}:::amber
+    allow{"本轮允许联网？"}:::amber
+    pack["组织命中证据<br/>补齐同源相邻分块与适用条件<br/>每类最多两个来源；保留分歧<br/>同源完全相同正文合并标签"]:::green
+    hit_llm["一次 LLM 生成中文回答<br/>完整问题 + 公共证据 + 真实引用<br/>不调用联网搜索"]:::green
+    gap["说明缺口<br/>禁止联网或没有可用正文<br/>不编造、不入库"]:::gray
+    keywords["生成公开搜索关键词<br/>明确角色时复用程序生成的查询<br/>其他情况调用一次关键词提取"]:::blue
+    search["现有搜索工具与正文读取<br/>Tavily / Brave：前五个结果<br/>优先使用正文，缺失时受控提取 HTML<br/>描述身份时先在前台核对并整理"]:::blue
+    miss_llm["生成中文答案并复用本轮处理<br/>普通未命中：回答 + 来源段落索引<br/>描述分支：复用前台清洗结果"]:::blue
+    validate["校验公开来源与引用<br/>只提取真实公开原文；不缓存聊天<br/>索引或存储出错仍保留可用答案"]:::blue
+    reply["完成前台回答并返回用户<br/>桌面可流式预览；附真实来源"]:::green
+    update{"回答完整且有新资料待入库？"}:::amber
+    done["本轮结束<br/>命中不重复入库"]:::gray
+    writer["回答完成后：有界异步更新队列<br/>核对配置、权限与关闭状态；分块不超过 480 tokens<br/>本地 BGE Embedding：CUDA → Apple Core ML → CPU<br/>同源替换；每角色维度最多 8 来源 / 512 片 / 96,000 字符<br/>记录分块、Embedding、写库耗时；后台 LLM 调用与 token 为 0"]:::purple
+    store["PostgreSQL + pgvector<br/>攻略/身份 180 天，剧情 42 天；HNSW 不足回退精确检索"]:::purple
+    input --> identity
+    identity --> online
+    online -->|"否"| lookup
+    online -->|"是：主动联网"| keywords
+    lookup --> hit
+    hit -->|"是"| pack
+    hit -->|"否"| allow
+    allow -->|"是"| keywords
+    allow -->|"否"| gap
+    pack --> hit_llm
+    keywords --> search
+    search -->|"有正文"| miss_llm
+    search -->|"无正文"| gap
+    miss_llm --> validate
+    validate --> reply
+    hit_llm --> reply
+    gap --> reply
+    reply --> update
+    update -->|"否"| done
+    update -->|"是：仅提交本地工作"| writer
+    writer --> store
+    store -.->|"后续问题复用"| lookup
+    classDef blue fill:#eff6ff,stroke:#a8c5e5,color:#173653
+    classDef green fill:#edf8f1,stroke:#a8cfb5,color:#173653
+    classDef amber fill:#fff8e7,stroke:#d8bf82,color:#173653
+    classDef purple fill:#f4effb,stroke:#c6b1dd,color:#173653
+    classDef gray fill:#f5f6f8,stroke:#ccd2da,color:#173653

@@ -11,6 +11,7 @@ from genshin_assistant.ai.context import (AGENT_DEADLINE, AgentError, BudgetExce
                            RunInvalidated, RunScope, owner_key)
 from genshin_assistant.ai.telemetry import CURRENT_REQUEST,TraceStore,CODES
 from genshin_assistant.ai.usage import UsageLedger
+from genshin_assistant.tools.results import bounded_search_result
 from genshin_assistant.ai.failures import category, failure_record
 
 
@@ -19,6 +20,8 @@ class RunLimits:
     model_calls: int = 3
     tool_calls: int = 2
     timeout: float = 180
+    stage_timeouts: tuple = ()
+    tool_timeout: float = 25
     context_chars: int = 32000
     total_input_chars: int = 100000
     total_reported_tokens: int = 131072
@@ -94,8 +97,10 @@ class RunContext:
     search_error_code: str = ''
     trace: object = field(default=None,repr=False)
     stage_depths: dict = field(default_factory=dict,repr=False)
+    stage_deadlines: dict = field(default_factory=dict,repr=False)
     usage: object = field(default=None,repr=False)
     failures: list = field(default_factory=list)
+    route: object = field(default=None)
 
     def __post_init__(self):self.usage=UsageLedger(self.run_id)
 
@@ -103,9 +108,15 @@ class RunContext:
     def stage_span(self, stage):
         self.stage=stage
         outer=not self.stage_depths.get(stage,0)
+        seconds=dict(self.budget.limits.stage_timeouts).get(stage)
+        if seconds is not None:
+            self.stage_deadlines.setdefault(stage,min(self.budget.deadline,time.monotonic()+seconds))
         self.stage_depths[stage]=self.stage_depths.get(stage,0)+1
         if outer:self.event('stage_started')
-        try:yield
+        try:
+            self.check()
+            yield
+            self.check()
         except Exception as exc:
             self.record_error(exc)
             if outer:self.event('stage_failed')
@@ -136,8 +147,20 @@ class RunContext:
             raise RunCancelled('本次 AI 任务已取消，没有自动重复调用。')
     def check(self):
         self.check_cancelled()
-        self.budget.check()
+        self.check_time()
         if self.guard: self.guard()
+
+    def effective_deadline(self):
+        return min(self.budget.deadline,self.stage_deadlines.get(self.stage,float('inf')))
+
+    def check_time(self):
+        # The total deadline wins attribution when both limits have elapsed.
+        self.budget.check()
+        if time.monotonic()>=self.stage_deadlines.get(self.stage,float('inf')):
+            raise BudgetExceeded('本次处理阶段已超时，请缩小问题后重新提问。',failure_category='stage_timeout')
+
+    def tool_deadline(self,maximum=None):
+        return min(self.effective_deadline(),time.monotonic()+min(self.budget.limits.tool_timeout,maximum or float('inf')))
 
     def event(self, kind, tool=None, *, http_status=None):
         # Only fixed event categories and registered tool names; no input or output.
@@ -213,7 +236,7 @@ class RunManager:
                     'stage_tool_calls':{s:v['tool_calls'] for s,v in usage['stages'].items() if v['tool_calls']},'intent':run.intent,
                     'review_status':run.review_status,'format_status':run.format_status,
                     'failure_code':run.failure_code or None,'failure_stage':run.failure_stage or None,
-                    'failures':copy.deepcopy(run.failures)}
+                    'failures':copy.deepcopy(run.failures),'route':copy.deepcopy(run.route)}
 
     def prune_records(self,persist=True):
         with self.lock:
@@ -320,8 +343,15 @@ class HarnessMiddleware(AgentMiddleware):
             except BaseException:
                 run.event('tool_failed',name);raise
             content = result.content
+            if isinstance(content,str) and len(content)>run.budget.limits.tool_result_chars and name=='web_search':
+                try:
+                    payload=json.loads(content)
+                    if isinstance(payload,dict) and isinstance(payload.get('results'),list):
+                        content=json.dumps(bounded_search_result(payload,run.budget.limits.tool_result_chars),ensure_ascii=False)
+                        result=result.model_copy(update={'content':content})
+                except (ValueError,TypeError):pass
             if not isinstance(content,str) or len(content) > run.budget.limits.tool_result_chars:
-                result = result.model_copy(update={'content':json.dumps({'status':'truncated','notice':'工具结果过大，已省略多余内容。'}, ensure_ascii=False)})
+                result = result.model_copy(update={'content':json.dumps({'status':'truncated','notice':'工具结果超出资料预算，未传入可用内容；不能据此声称已核实事实。'}, ensure_ascii=False)})
             self.completed[identity] = (fingerprint, copy.deepcopy(result))
             run.event('tool_finished', name)
             return result

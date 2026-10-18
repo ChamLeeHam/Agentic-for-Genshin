@@ -8,10 +8,11 @@ from dataclasses import asdict
 from collections import OrderedDict,deque
 from datetime import datetime
 from urllib.parse import urlparse,quote
-import base64,hashlib,io,json,queue,re,secrets,threading,time,uuid
+import base64,hashlib,io,json,queue,re,secrets,threading,time,uuid,ssl,socket
 import requests
 from PIL import Image
 from genshin_assistant.common.secure_store import protected_bytes
+from genshin_assistant.common.http_deadline import request_timeout,iter_content_until
 from genshin_assistant.integrations.miyoushe import Authorization,QrLogin,MiyousheClient,SignError
 from genshin_assistant.features.gacha import ArchiveStore,WishClient,statistics,uid_value,GachaError
 from genshin_assistant.features.cards.core import CARDS,Recognizer,combine
@@ -28,6 +29,9 @@ from genshin_assistant.ai.vision import prepare_image,MAX_IMAGES
 from genshin_assistant.ai.agent import AGENT_DEADLINE
 from genshin_assistant.ai.context import RUN_AUTH_GUARD,PermissionChanged,RunCancelled,owner_key
 from genshin_assistant.ai.telemetry import CURRENT_REQUEST,request_context
+from genshin_assistant.features.group_report.history import normalize_command
+from genshin_assistant.features.group_report.report import GroupReports
+from genshin_assistant.features.signin.verification import binding_key
 
 archive_lock=threading.RLock()
 BATTLE_COMMANDS={'危战':'onslaught','幽境危战':'onslaught','剧诗':'theater','幻想真境剧诗':'theater'}
@@ -48,10 +52,22 @@ HELP=('原神小助手\n帮助：查看指令\n绑定：在私聊扫码，再回
       '也可使用 AI 问题；每人每群独立会话。\n'
       '支持图片的模型：@机器人 + 图片 + 问题（最多3张）；只发图片时描述画面。\n'
       'AI 新对话 / AI 清空：重置自己的上下文\nAI 会话：查看自己的会话 ID\nAI 停止：取消自己正在执行的 AI 任务\n'
+      '群聊报告 今天 / 群聊报告 昨天：本群聊天统计、主题总结与群友榜单图片\n'
       '默认本期、危战默认单人；仅绑定一个角色时可省略 UID。\n'
       '深境螺旋暂不可用。查询仅限自己的绑定角色；识图只返回结果。')
 
 class BotError(ValueError):pass
+
+class VerificationDeliveryPending(BotError):pass
+
+class QQApiError(BotError):
+    def __init__(self,status,code,operation,sequence=None):
+        self.http_status=status;self.qq_code=code;self.operation=operation;self.msg_seq=sequence
+        label={'private_upload':'私聊图片上传','private_send':'私聊消息发送',
+               'group_upload':'群聊图片上传','group_send':'群聊消息发送','token':'授权','other':'请求'}[operation]
+        detail=f'HTTP {status}'+(f'，代码 {code}' if code else '')+(f'，回复序号 {sequence}' if sequence is not None else '')
+        hint='QQ 判定请求重复，本次未自动重发。' if code=='40054005' else '请检查对应接口配置或网络；本次未自动重发。'
+        super().__init__('QQ '+label+'未确认（'+detail+'）。'+hint)
 
 def group_caption(message,text):
     tag='<qqbot-at-user id="'+identifier(message['member'])+'" />'
@@ -108,6 +124,28 @@ def private_error(exc):
         # Known domain exceptions contain instructions, never request/response bodies.
         return str(exc)[:500]
     return '操作未完成，请稍后重试；没有自动重复提交。'
+def gateway_tls_context():
+    # Frozen libpq may supply OpenSSL with a build-machine CA path. Keep
+    # certificate/hostname checks and explicitly add the bundled root store.
+    import certifi
+    context=ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
+def gateway_error(exc):
+    # Gateway exceptions can contain headers, tokens or full URLs. Emit only
+    # classified hints; never concatenate a third-party exception message.
+    if isinstance(exc,ssl.SSLCertVerificationError):return 'QQ 网关 TLS 证书校验失败，请检查本机时间、受信任证书及应用证书包。'
+    if isinstance(exc,ssl.SSLError):return 'QQ 网关 TLS 握手失败，请检查网络与证书配置。'
+    if isinstance(exc,socket.gaierror):return 'QQ 网关域名解析失败，请检查网络或 DNS。'
+    if isinstance(exc,TimeoutError) or type(exc).__name__=='WebSocketTimeoutException':return 'QQ 网关连接超时，请检查网络。'
+    if type(exc).__name__=='WebSocketBadStatusException':return 'QQ 网关 WebSocket 握手被拒绝，请检查代理、网络或平台状态。'
+    if type(exc).__name__=='WebSocketProxyException':return 'QQ 网关代理连接失败，请检查代理配置。'
+    if isinstance(exc,BotError):return private_error(exc)
+    return 'QQ 网关连接未完成，请检查网络；稍后自动重连。'
+
+
 def encrypt_write(path,value):
     path.parent.mkdir(parents=True,exist_ok=True)
     tmp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
@@ -148,7 +186,14 @@ class QQApi:
                 try:code=response.json().get('code','')
                 except Exception:code=''
                 code=str(code) if re.fullmatch(r'-?\d{1,12}',str(code)) else ''
-                raise BotError(f'QQ 请求未确认（HTTP {response.status_code}'+(f'，代码 {code}' if code else '')+'）。请检查凭据、接口权限或网络。')
+                path=urlparse(url).path
+                scope='private' if re.fullmatch(r'/v2/users/[^/]+/(?:messages|files)',path) else 'group' if re.fullmatch(r'/v2/groups/[^/]+/(?:messages|files)',path) else ''
+                operation=(scope+('_upload' if path.endswith('/files') else '_send')) if scope else 'token' if path=='/app/getAppAccessToken' else 'other'
+                seq=(kwargs.get('json') or {}).get('msg_seq') if operation.endswith('_send') else None
+                if type(seq) is not int or not 1<=seq<=5:seq=None
+                trace=CURRENT_REQUEST.get()
+                if trace:trace.event('qq_'+operation+'_failed',stage='send',http_status=response.status_code)
+                raise QQApiError(response.status_code,code,operation,seq)
             if len(response.content)>2_000_000:raise BotError('QQ 返回内容过大。')
             value=response.json()
             if not isinstance(value,dict):raise BotError('QQ 返回格式无法确认。')
@@ -250,21 +295,33 @@ def download_image(attachment,session=None):
     allowed=host in ('multimedia.nt.qq.com.cn','gchat.qpic.cn','c2cpicdw.qpic.cn','gchat.qpic.cn') or host.endswith('.qpic.cn')
     if p.scheme!='https' or not allowed or p.username or p.password or p.port not in (None,443):raise BotError('图片地址不受支持，请直接上传 QQ 图片。')
     if attachment.get('content_type') not in ('image/png','image/jpeg','image/webp'):raise BotError('请上传 PNG、JPG 或 WebP 截图。')
+    ai_deadline=AGENT_DEADLINE.get()
+    def check_budget():
+        if ai_deadline is not None and time.monotonic()>=ai_deadline:
+            from genshin_assistant.ai.failures import public_hint
+            raise LLMError(public_hint('total_budget'),code='budget_exceeded',failure_category='total_budget')
+    check_budget()
     http=session or requests.Session()
     try:
-        with http.get(url,stream=True,timeout=(8,20),allow_redirects=False,headers={'Accept':'image/*'}) as response:
+        deadline=min(time.monotonic()+30,ai_deadline or float('inf'))
+        with http.get(url,stream=True,timeout=request_timeout(deadline,8,20) if ai_deadline is not None else (8,20),allow_redirects=False,headers={'Accept':'image/*'}) as response:
             if response.status_code!=200:raise BotError('QQ 图片已失效，请重新上传。')
             if int(response.headers.get('Content-Length','0'))>12_000_000:raise BotError('图片超过 12 MB，请裁剪后重试。')
             content=bytearray();start=time.monotonic()
-            for chunk in response.iter_content(65536):
+            for chunk in iter_content_until(response,65536,deadline,check_budget) if ai_deadline is not None else response.iter_content(65536):
+                check_budget()
                 content.extend(chunk)
                 if len(content)>12_000_000 or time.monotonic()-start>30:raise BotError('图片过大或下载过慢，请裁剪后重试。')
         with Image.open(io.BytesIO(content)) as image:
             if image.format not in ('PNG','JPEG','WEBP') or image.width*image.height>50_000_000:raise BotError('图片格式或尺寸不受支持。')
             image.verify()
         return bytes(content)
-    except BotError:raise
-    except Exception:raise BotError('图片下载或解码失败，请重新发送截图。') from None
+    except (BotError,LLMError):raise
+    except Exception:
+        check_budget()
+        raise BotError('图片下载或解码失败，请重新发送截图。') from None
+    finally:
+        if session is None:http.close()
 
 class BotFeatures:
     def __init__(self,data):
@@ -290,6 +347,7 @@ class BotFeatures:
         images=[]
         for a in attachments:
             try:images.append(prepare_image(download_image(a)))
+            except LLMError:raise
             except ValueError as exc:raise BotError(str(exc)) from None
         return self.llm.group_chat_images(key,argument.strip() or '请描述这些图片里的内容；如果有文字，请一并说明。',images,expected_epoch=epoch)['text']
     def panel(self,key,command,argument):
@@ -443,6 +501,7 @@ class QQBot:
     def __init__(self,data,features=None,api_factory=QQApi,qr_factory=QrLogin):
         self.directory=Path(data)/'QQ群机器人';self.path=self.directory/'机器人授权.bin'
         self.features=features or BotFeatures(data);self.api_factory=api_factory;self.qr_factory=qr_factory
+        self.group_reports=GroupReports(data,self.features.llm)
         self.lock=threading.RLock();self.stop_event=threading.Event();self.thread=None;self.worker=None;self.workers=[];self.login_worker=None;self.notice_worker=None;self.ws=None;self.api=None
         self.config={'app_id':'','secret':'','groups':[],'remember':True};self.groups=OrderedDict();self.logs=deque(maxlen=100);self.pending={};self.seen=OrderedDict()
         self.jobs=CommandQueue();self.notices=queue.Queue(maxsize=256);self.status='未启动';self.online=False
@@ -455,15 +514,21 @@ class QQBot:
                     self.config['groups']=[identifier(g) for g in value.get('groups',[])][:50]
             except Exception:self.status='保存的机器人授权无法读取，请重新填写。'
         for group in self.config['groups']:self.groups[group]=True
+        self._queue_policy=None;self._sync_queue_limits()
+    def _sync_queue_limits(self,force=False):
+        policy=self.features.llm.concurrency_limits()
+        if force or policy!=self._queue_policy:
+            self.jobs.configure(policy['queue'],policy['member'],policy['provider']);self._queue_policy=policy
     def log(self,text):
         with self.lock:self.logs.appendleft(datetime.now().strftime('%H:%M:%S')+'  '+text[:600])
     def active(self):return any(t and t.is_alive() for t in [self.thread,self.login_worker,self.notice_worker,*self.workers])
     def snapshot(self):
+        self._sync_queue_limits()
         with self.lock:
             return {'app_id':self.config['app_id'],'saved':bool(self.config['secret']),'remember':self.config['remember'],
                     'running':self.active(),'online':self.online,'status':self.status,
                     'groups':[{'id':g,'allowed':g in self.config['groups'],'label':g+(' · 已允许' if g in self.config['groups'] else ' · 待允许')} for g in self.groups],
-                    'logs':list(self.logs),'queued':self.jobs.qsize(),'processing':self.jobs.running(),'parallel_workers':8,'queue_capacity':self.jobs.maxsize,
+                    'logs':list(self.logs),'queued':self.jobs.qsize(),'processing':self.jobs.running(),'parallel_workers':8,'queue_capacity':self.jobs.maxsize,'ai_parallel_limit':self.jobs.ai_limit,'queue_per_member':self.jobs.per_member,
                     'heartbeat_sent':self.heartbeat_sent,'heartbeat_acks':self.heartbeat_acks,'message_events':self.message_events,'mention_events':self.mention_events,'panel_verification':self.panel_settings()}
     def panel_settings(self):return self.features.member_panels.verifier.snapshot()
     def panel_configure(self,p):
@@ -490,7 +555,8 @@ class QQBot:
             if allowed and group not in self.config['groups']:
                 if len(self.config['groups'])>=50:raise BotError('最多接入 50 个群。')
                 self.config['groups'].append(group)
-            elif not allowed and group in self.config['groups']:self.config['groups'].remove(group)
+            elif not allowed and group in self.config['groups']:
+                self.config['groups'].remove(group);self.group_reports.history.purge(self.config['app_id'],group)
             self.persist();self.log('已允许群回复。' if allowed else '已停用群回复。');return self.snapshot()
     def forget(self):
         with self.lock:
@@ -503,6 +569,7 @@ class QQBot:
             self.api=self.api_factory(self.config['app_id'],self.config['secret']);self.stop_event.clear();self.online=False;self.status='正在连接 QQ……'
             self.features.member_panels.verifier.start()
             self.pending.clear();self.jobs=CommandQueue();self.notices=queue.Queue(maxsize=256)
+            self._sync_queue_limits(force=True)
             self.heartbeat_sent=0;self.heartbeat_acks=0;self.message_events=0;self.mention_events=0;self.bot_user_id=''
             self.workers=[threading.Thread(target=self._process,args=(i<2,),daemon=True,name='QQ command '+str(i+1)) for i in range(8)]
             self.worker=self.workers[0]
@@ -513,6 +580,7 @@ class QQBot:
             return self.snapshot()
     def stop(self):
         self.stop_event.set()
+        self.group_reports.history.close()
         self.features.community_signs.close()
         self.features.member_panels.close()
         with self.jobs.condition:
@@ -529,15 +597,17 @@ class QQBot:
         import websocket
         session_id=None;seq=None;attempt=0
         while not self.stop_event.is_set():
-            connection=None;self.online=False
+            connection=None;self.online=False;phase='获取网关'
             try:
                 gateway=self.api.call('GET','/gateway');url=gateway.get('url','');parsed=urlparse(url)
                 if parsed.scheme!='wss' or parsed.username or parsed.port not in (None,443) or not (parsed.hostname=='api.sgroup.qq.com' or (parsed.hostname or '').endswith('.sbroker.qq.com')):raise BotError('QQ 网关地址无法确认。')
-                connection=websocket.create_connection(url,timeout=20,enable_multithread=True);self.ws=connection
+                phase='TLS 与 WebSocket 握手'
+                connection=websocket.create_connection(url,timeout=20,enable_multithread=True,sslopt={'context':gateway_tls_context()});self.ws=connection
                 hello=json.loads(connection.recv())
                 if hello.get('op')!=10:raise BotError('QQ 网关握手失败。')
                 interval=float(hello['d']['heartbeat_interval'])/1000
                 if not 1<=interval<=180:raise BotError('QQ 心跳参数无法确认。')
+                phase='登录确认'
                 token='QQBot '+self.api.access_token()
                 payload={'op':6,'d':{'token':token,'session_id':session_id,'seq':seq}} if session_id else {'op':2,'d':{'token':token,'intents':1<<25,'shard':[0,1],'properties':{'os':'Windows','browser':'GenshinAssistant','device':'GenshinAssistant'}}}
                 connection.send(json.dumps(payload));connection.settimeout(1)
@@ -574,14 +644,14 @@ class QQBot:
                         if name=='READY':
                             session_id=value['session_id'];own=(value.get('user') or {}).get('id','')
                             self.bot_user_id=str(own) if isinstance(own,(str,int)) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',str(own)) else ''
-                        attempt=0;ready=True;due=time.monotonic();ack=True
+                        attempt=0;ready=True;due=time.monotonic();ack=True;phase='接收事件与心跳'
                         self.status='QQ 登录已确认 · 正在确认心跳';self.log('QQ 登录已确认，等待首次心跳确认。')
                     elif op==0 and name in ('GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE','C2C_MESSAGE_CREATE'):self.receive(name,value)
                     elif op==0 and name=='GROUP_DEL_ROBOT':
                         group=value.get('group_openid','')
                         if group in self.config['groups']:self.allow_group({'group':group,'allowed':False})
             except Exception as exc:
-                if not self.stop_event.is_set():self.log(private_error(exc))
+                if not self.stop_event.is_set():self.log(phase+'：'+gateway_error(exc))
                 # Preserve the session and latest sequence after transport/heartbeat failure so QQ can replay missed events.
                 # Invalid resume is rejected with op 9, which clears the session above.
                 if re.search(r'HTTP\s+(?:401|403)',str(exc)):
@@ -598,6 +668,7 @@ class QQBot:
         self.status='已停止'
     def receive(self,name,value):
         try:
+            self._sync_queue_limits()
             with self.lock:self.message_events+=1
             group=identifier(value.get('group_openid','')) if name in ('GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE') else ''
             author=value.get('author') or {};member=identifier(author.get('member_openid') if group else author.get('user_openid'))
@@ -610,10 +681,17 @@ class QQBot:
             text=value.get('content','')
             if not isinstance(text,str) or len(text)>5000:return
             mentioned=bool(group and bot_mentioned(name,value,self.config['app_id'],self.bot_user_id))
+            with self.lock:
+                if group and group in self.config['groups'] and not self.stop_event.is_set():
+                    self.group_reports.capture(self.config['app_id'],group,{**value,'_event_name':name},mentioned)
             if mentioned:
                 with self.lock:self.mention_events+=1
             text=re.sub(r'<@!?[A-Za-z0-9_-]+>|<qqbot-at-user\s+id="[A-Za-z0-9_-]+"\s*/>','',text).strip().lstrip('/#').strip()
-            commands=('帮助','菜单','help','绑定','确认绑定','解除绑定','我的账号','抽卡统计','抽卡记录','更新抽卡','游戏签到','社区签到','社区验证','识图','圣牌识图','面板','圣遗物','更新面板',*PANEL_COMMANDS,*PANEL_AUTH_COMMANDS,*BATTLE_COMMANDS,*DISABLED_BATTLE_COMMANDS,*AI_COMMANDS,*AI_SESSION_COMMANDS)
+            report_command=normalize_command(text)
+            if report_command:
+                if group and not mentioned:return
+                text=' '.join(report_command)
+            commands=('群聊报告','帮助','菜单','help','绑定','确认绑定','解除绑定','我的账号','抽卡统计','抽卡记录','更新抽卡','游戏签到','社区签到','社区验证','识图','圣牌识图','面板','圣遗物','更新面板',*PANEL_COMMANDS,*PANEL_AUTH_COMMANDS,*BATTLE_COMMANDS,*DISABLED_BATTLE_COMMANDS,*AI_COMMANDS,*AI_SESSION_COMMANDS)
             attachments=value.get('attachments') or []
             if not isinstance(attachments,list) or len(attachments)>5:return
             elements=value.get('msg_elements') or []
@@ -642,7 +720,7 @@ class QQBot:
             ai_control=command in AI_SESSION_COMMANDS or command in AI_COMMANDS and (text.split(maxsplit=1)[-1] if text else '') in ('新对话','清空','清空对话','重置','会话','会话ID','停止','取消')
             image_ai=image_ai and not ai_control
             message={'scope':'group' if group else 'c2c','group':group,'member':member,'target':group or member,'id':identity,'content':text,'attachments':attachments,'received':now,'deadline':now+lifetime-15-max(age,0),
-                     'kind':'ocr' if command in ('识图','圣牌识图') else 'ai' if command in AI_COMMANDS and not ai_control else 'query','auto_image':automatic,'direct_ai':direct_ai,'bot_mentioned':mentioned,'image_ai':image_ai,
+                     'kind':'ocr' if command in ('识图','圣牌识图') else 'ai' if command=='群聊报告' or command in AI_COMMANDS and not ai_control else 'query','auto_image':automatic,'direct_ai':direct_ai,'bot_mentioned':mentioned,'image_ai':image_ai,
                      'quick':ai_control or command in ('帮助','菜单','help','确认绑定','解除绑定',*DISABLED_BATTLE_COMMANDS) or command=='绑定' and bool(group) or command not in commands}
             full=False
             # The stop command can run while this sender's normal lane is busy.
@@ -735,6 +813,7 @@ class QQBot:
             finally:message.pop('_ai_split',None)
     def _process(self,quick_only=False):
         while not self.stop_event.is_set():
+            self._sync_queue_limits()
             try:message=self.jobs.get(timeout=.3,quick_only=quick_only)
             except queue.Empty:continue
             trace=self.request_trace(message)
@@ -782,14 +861,23 @@ class QQBot:
             if not m.get('_worker_managed'):trace.finish()
     def _handle(self,m):
         automatic=m.get('auto_image',bool(m['group'] and m['attachments'] and not m['content'].strip()))
-        cutoff=min(m.get('deadline',m['received']+240)-25,m['received']+210)
-        if time.monotonic()>cutoff:
-            trace=CURRENT_REQUEST.get()
-            if trace:trace.fail('budget_exceeded',cause='queue_timeout',stage='queue',deadline=cutoff)
-            if automatic:return
-            self.log('指令等待超时，未执行签到或更新。')
-            self.reply(m,'这条指令排队时间过长，本次未执行。请重新发送指令。');return
         text=m['content'];parts=text.split(maxsplit=1);command=parts[0] if parts else ('识图' if m['attachments'] else '帮助');argument=parts[1].strip() if len(parts)>1 else ''
+        is_ai=not automatic and (m.get('direct_ai') or m.get('image_ai') or command in ('群聊报告',*AI_COMMANDS,*AI_SESSION_COMMANDS))
+        policy=self.features.llm.time_limits() if is_ai else None
+        cutoff=min(m.get('deadline',m['received']+240)-25,m['received']+210)
+        cause='queue_timeout'
+        if policy:
+            queue_deadline=min(m.get('deadline',m['received']+240)-25,m['received']+policy['queue'])
+            total_deadline=m['received']+policy['total']
+            cutoff=min(queue_deadline,total_deadline)
+            if total_deadline<=queue_deadline:cause='total_budget'
+        if time.monotonic()>=cutoff:
+            trace=CURRENT_REQUEST.get()
+            if trace:trace.fail('budget_exceeded',cause=cause,stage='queue',deadline=cutoff)
+            if automatic:return
+            from genshin_assistant.ai.failures import public_hint
+            self.log('指令等待超时，本次未执行。')
+            self.reply(m,public_hint(cause));return
         if automatic:
             trace=CURRENT_REQUEST.get()
             if trace:trace.event('routing_finished',stage='route')
@@ -801,6 +889,10 @@ class QQBot:
         key=key_for(self.config['app_id'],m['group'],m['member'])
         if m.get('direct_ai'):command='AI';argument=text
         trace=CURRENT_REQUEST.get()
+        if trace and command not in AI_COMMANDS:
+            from genshin_assistant.ai.routing import RoutePlan
+            trace.route=RoutePlan('business','business_command',0,0).snapshot()
+            trace.event('route_decided',stage='route')
         if trace:trace.event('routing_finished',stage='route')
         if command in ('帮助','菜单','help'):
             self.reply(m,HELP if m['group'] else '先在群里 @机器人 绑定，再在此私聊发送“绑定 配对码”。完整角色查询按群回复发送“米游社授权 配对码”或“米游社验证 配对码”。');return
@@ -844,12 +936,36 @@ class QQBot:
                 self._panel_pair(m,key,'panel-auth');return
             self._panel_private(m,command,argument);return
         if not m['group']:
-            self.reply(m,'账号指令请回原来的群 @机器人发送。');return
+            self.reply(m,'群聊报告仅支持在已允许的群里 @机器人发送。' if command=='群聊报告' else '账号指令请回原来的群 @机器人发送。');return
+        if command=='群聊报告':
+            if not m.get('bot_mentioned'):return
+            if m['attachments']:raise BotError('群聊报告直接使用本群已采集消息，无需附图片。')
+            deadline=AGENT_DEADLINE.set(min(m.get('deadline',m['received']+285)-8,m['received']+policy['total']))
+            report_deadline=AGENT_DEADLINE.get();report_epoch=self.features.llm.epoch
+            def report_guard():
+                if not self.permitted(m):raise LLMError('机器人已停止或本群权限已改变，本次报告取消。',code='permission_changed',failure_category='permission_changed')
+                if self.features.llm.epoch!=report_epoch:raise LLMError('AI配置已改变，本次报告取消。',code='config_changed',failure_category='config_changed')
+                if time.monotonic()>report_deadline:raise LLMError('本次群聊报告总预算已用完。',code='budget_exceeded',failure_category='total_budget')
+            permission=RUN_AUTH_GUARD.set(report_guard)
+            try:
+                trace=CURRENT_REQUEST.get()
+                report=self.group_reports.generate(self.config['app_id'],m['group'],m['member'],argument,guard=report_guard)
+                if not report['pages']:self.reply(m,report['text']);return
+                if trace:trace.event('presentation_finished',stage='presentation')
+                with self.lock:
+                    sequence=m.get('_sequence',0)+1
+                    if sequence+len(report['pages'])>4:raise BotError('本条消息剩余回复次数不足，请重新 @机器人请求报告。')
+                    m['_sequence']=sequence+len(report['pages'])
+                report_guard()
+                self.send_traced(m,lambda:self.api.reply_images(m,report['text'],report['pages'],sequence))
+                self.log('已回复本群的聊天报告。')
+            finally:RUN_AUTH_GUARD.reset(permission);AGENT_DEADLINE.reset(deadline)
+            return
         if command in (*AI_COMMANDS,*AI_SESSION_COMMANDS):
             if command in AI_SESSION_COMMANDS:
                 if argument:raise BotError('请直接发送“AI 新对话”“AI 清空”或“AI 会话”。')
                 argument={'AI新对话':'新对话','AI清空':'清空','AI会话':'会话','AI停止':'停止'}[command]
-            deadline=AGENT_DEADLINE.set(min(m.get('deadline',m['received']+285)-8,time.monotonic()+180))
+            deadline=AGENT_DEADLINE.set(min(m.get('deadline',m['received']+285)-8,m['received']+policy['total']))
             def auth_guard():
                 if self.stop_event.is_set():raise RunCancelled('机器人已停止，本次 AI 任务取消。')
                 if not self.permitted(m):raise PermissionChanged('群权限已改变，本次未继续发送 AI 请求。')
@@ -928,6 +1044,7 @@ class QQBot:
                 if p['key']==key and (p.get('kind')==kind or kind.startswith('panel-') and p.get('kind','').startswith('panel-')):
                     self.pending.pop(code,None)
                     if p['kind']=='panel-auth':self.features.member_panels.cancel_authorization(key)
+                    if p['kind']=='community-verify':self.features.community_signs.cancel(key)
             if len(self.pending)>=20:raise BotError('当前扫码/验证人数较多，请稍后重试。')
             code=secrets.token_hex(4).upper();self.pending[code]={'key':key,'group':m['group'],'member':m['member'],'app':self.config['app_id'],'uid':uid,'kind':kind,'until':time.monotonic()+300,'stage':'code'}
         command='米游社授权' if kind=='panel-auth' else '社区验证' if kind=='community-verify' else '米游社验证'
@@ -937,7 +1054,11 @@ class QQBot:
         code=argument.strip().upper();kind='panel-auth' if command=='米游社授权' else 'panel-verify' if command=='米游社验证' else 'community-verify' if command=='社区验证' else ''
         with self.lock:
             p=self.pending.get(code)
-            if not p or p.get('kind')!=kind or p['stage']!='code' or p['until']<time.monotonic() or p['group'] not in self.config['groups']:raise BotError('配对码无效，请回原群重新发起米游社授权或查询。')
+            if not p or p.get('kind')!=kind or p['stage']!='code' or p['until']<time.monotonic() or p['group'] not in self.config['groups']:
+                raise BotError('社区验证配对码已失效或已使用，请回原群重新发送“社区签到”领取新码。' if kind=='community-verify' else '配对码无效，请回原群重新发起米游社授权或查询。')
+            if kind=='community-verify':
+                if p.get('delivery_member',m['member'])!=m['member']:raise BotError('此社区验证入口已由另一私聊用户领取，请回原群重新发送“社区签到”。')
+                p['delivery_member']=m['member']
             p.update(stage='fetch',private=m)
         permission=self._panel_permission(p['group'],p['app'])
         try:
@@ -951,19 +1072,43 @@ class QQBot:
                     if self.pending.get(code) is not p:raise BotError('本次成员授权已取消。')
                     p.update(stage='scan',nonce=nonce,panel_auth=auth,until=time.monotonic()+180,next_poll=0)
             elif kind=='community-verify':
-                url=self.features.community_signs.verification(p['key'],auth,permission);permission()
-                self.reply(m,'请扫描二维码或打开下面的 HTTPS 链接，亲自完成本次社区签到验证码。链接 5 分钟有效，请勿转发。\n'+url+'\n通过后回原群重新发送“社区签到”。',image=self._verification_qr(url))
-                with self.lock:self.pending.pop(code,None)
+                self._community_private_delivery(m,p,code,auth,permission)
             else:
                 url=self.features.member_panels.verification(p['key'],auth,p['uid'],roles,permission);permission()
                 self.reply(m,'请扫描二维码或打开下面的 HTTPS 链接，亲自完成本次查询验证码。链接仅用于这次验证，5 分钟有效；不要转发。\n'+url+'\n成功后回原群重新发送“更新米游社面板”或“米游社面板 角色名”。',image=self._verification_qr(url))
                 with self.lock:self.pending.pop(code,None)
+        except VerificationDeliveryPending:raise
         except Exception:
             with self.lock:
-                if self.pending.get(code) is p:self.pending.pop(code,None)
+                owns_pair=self.pending.get(code) is p
+                if owns_pair:self.pending.pop(code,None)
             if kind=='panel-auth':self.features.member_panels.cancel_authorization(p['key'])
-            if kind=='community-verify':self.features.community_signs.cancel(p['key'])
+            if kind=='community-verify' and owns_pair:self.features.community_signs.cancel(p['key'])
             raise
+    def _community_private_delivery(self,m,p,code,auth,permission):
+        guard=self.features.community_signs.guard(p['key'],auth,permission);guard()
+        fingerprint=binding_key(auth)
+        with self.lock:
+            if self.pending.get(code) is not p or p['until']<time.monotonic():raise BotError('社区验证配对码已失效，请回原群重新发送“社区签到”。')
+            url=p.get('delivery_url')
+            if url and p.get('delivery_binding')!=fingerprint:raise BotError('绑定账号已变更，请回原群重新发送“社区签到”。')
+        if not url:
+            url=self.features.community_signs.verification(p['key'],auth,permission);guard()
+            with self.lock:
+                if self.pending.get(code) is not p or p['until']<time.monotonic():raise BotError('社区验证配对码已失效，请回原群重新发送“社区签到”。')
+                p.update(delivery_url=url,delivery_binding=fingerprint)
+        try:
+            # The usable link must not depend on a private-media upload.
+            self.reply(m,'请打开下面的 HTTPS 链接，亲自完成本次社区签到验证码。链接 5 分钟有效，请勿转发。\n'+url+'\n通过后回原群重新发送“社区签到”。')
+        except Exception as exc:
+            guard()
+            with self.lock:
+                if self.pending.get(code) is not p or p['until']<time.monotonic():raise
+                p['stage']='code'
+            raise VerificationDeliveryPending(private_error(exc)+'\n验证链接尚未确认送达。有效期内可在本私聊重新发送刚才的“社区验证”指令，无需立即回群领新码。') from None
+        guard()
+        with self.lock:
+            if self.pending.get(code) is p:self.pending.pop(code,None)
     @staticmethod
     def _verification_qr(url):
         import qrcode

@@ -19,11 +19,12 @@ STAGES = frozenset(('receive','queue','route','intent','answer','research','orga
 KINDS = frozenset(('received','enqueued','handling_started','routing_started','routing_finished',
     'started','stage_started','stage_finished','model_started','model_finished','tool_started','tool_finished',
     'tool_denied','tool_reused','search_handoff','response_started','first_content','sse_response','json_response',
-    'intent_rule','intent_account_rule','intent_offline_rule','intent_schema_fallback','intent_image_fallback','intent_clarify_fallback',
+    'intent_rule','intent_account_rule','intent_offline_rule','jev_intent','jev_intent_fallback','intent_schema_fallback','intent_image_fallback','intent_clarify_fallback',
     'article_text_ready','format_schema_fallback','vision_answer_preserved','presentation_started','presentation_finished',
     'send_started','send_finished','send_failed','answer_ready','request_failed','request_finished','queue_rejected',
     'model_timeout','http_error','network_error','invalid_response','download_started','download_finished',
-    'dequeued','queue_deferred','stage_failed','model_failed','tool_failed','reply_part_accepted','search_failed'))
+    'dequeued','queue_deferred','stage_failed','model_failed','tool_failed','reply_part_accepted','search_failed','route_decided',
+    'qq_private_upload_failed','qq_private_send_failed','qq_group_upload_failed','qq_group_send_failed','qq_token_failed','qq_other_failed'))
 CODES = frozenset(('agent_error','llm_error','backend_error','budget_exceeded','cancelled','config_changed',
     'permission_changed','model_timeout','http_error','network_error','invalid_response','queue_rejected','send_failed'))
 TIMING_METRICS = ('queue_wait','execution','route','intent','answer','research','organize','format','presentation','model','tools','send')
@@ -66,6 +67,7 @@ class RequestTrace:
         self.first_model_content_ms=None;self.first_reply_ms=None;self.complete_reply_ms=None
         self.last_reply_ms=None;self.send_failed=False
         self.failures=[]
+        self.route=None
     def bind(self, scope):
         if scope.origin != self.origin or scope.owner != self.owner: raise ValueError('请求身份与会话不一致。')
         session=owner_key(scope.session_id)
@@ -162,6 +164,7 @@ class RequestTrace:
                     'session_hash':self.session_hash,'status':self.status,'error_code':self.error_code,
                     'elapsed_ms':max(0,round((now-self.started)*1000)),
                     'recorded_at':self.recorded_at,'recorded_at_source':'observed',
+                    'route':copy.deepcopy(self.route),
                     'timings':{'metrics':{name:value.snapshot(now) for name,value in self.durations.items()},
                                'first_model_content_ms':self.first_model_content_ms,'first_reply_ms':self.first_reply_ms,
                                'complete_reply_ms':self.complete_reply_ms},

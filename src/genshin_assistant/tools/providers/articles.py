@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 import re,threading,time
 import requests
+from genshin_assistant.common.http_deadline import request_timeout,iter_content_until
 from genshin_assistant.tools.providers.search import _NoAuth
 
 CONTENT_LIMIT=3500
@@ -73,10 +74,10 @@ class ArticleReader:
                 # authorization/cookies and overrides any .netrc authentication.
                 session.trust_env=True;session.cookies.clear()
                 with session.get(endpoint,headers={'User-Agent':'GenshinAssistant/1.0','Accept':'text/html'},
-                                 timeout=(min(2,remaining),min(3,remaining)),allow_redirects=False,stream=True,auth=_NoAuth()) as response:
+                                 timeout=request_timeout(deadline,2,3),allow_redirects=False,stream=True,auth=_NoAuth()) as response:
                     if response.status_code!=200 or 'text/html' not in response.headers.get('Content-Type','').lower():return ''
                     raw=bytearray()
-                    for chunk in response.iter_content(1024):
+                    for chunk in iter_content_until(response,1024,deadline,guard):
                         guard();raw.extend(chunk)
                         if len(raw)>1024*1024 or time.monotonic()>deadline:return ''
                     encoding=response.encoding

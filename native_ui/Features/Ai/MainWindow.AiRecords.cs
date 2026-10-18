@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     static string FailureLabel(string value)=>value switch
     {
         "queue_timeout"=>"排队超时","queue_rejected"=>"等待队列已满","connect_timeout"=>"连接服务超时","connection_failed"=>"无法连接服务",
-        "read_timeout"=>"等待回复数据超时","model_timeout"=>"等待模型回复超时","total_budget"=>"整次任务时间用完","call_budget"=>"调用次数用完",
+        "read_timeout"=>"等待回复数据超时","model_timeout"=>"等待模型回复超时","total_budget"=>"整次任务时间用完","stage_timeout"=>"处理阶段超时","call_budget"=>"调用次数用完",
         "context_budget"=>"问题或资料过长","token_budget"=>"用量预算用完","output_limit"=>"输出额度用完，尚未生成正文","rate_limit"=>"AI 服务限流或额度不足",
         "model_not_found"=>"接口地址或模型不存在","authentication"=>"AI 服务鉴权或权限不足","invalid_response"=>"返回数据格式无效","http_error"=>"服务未接受请求",
         "tool_timeout"=>"搜索服务等待超时","tool_connection"=>"无法连接搜索服务","tool_rate_limit"=>"搜索限流或额度不足","tool_authentication"=>"搜索服务鉴权失败",
@@ -68,6 +68,12 @@ public sealed partial class MainWindow
         var value=await Rpc("ai_record",new{request_id=id});var record=value.GetProperty("request");
         AiRecordId.Text=record.S("request_id");AiRecordDetailStatus.Text=RecordState(record.S("status"))+" · "+RecordTime(record);
         var text=new StringBuilder();text.AppendLine("总用时："+RecordSeconds(record,"elapsed_ms"));
+        if(record.TryGetProperty("route",out var route)&&route.ValueKind==JsonValueKind.Object)
+        {
+            string path=route.S("path") switch{"chat"=>"普通聊天","knowledge"=>"知识与分析","vision"=>"看图及图片追问","research"=>"联网资料整理","business"=>"原有业务指令","clarify"=>"必要追问","complex"=>"复杂任务","agent"=>"手动 Agent 模式",_=>"未记录"};
+            text.AppendLine("处理路径："+path);text.AppendLine("本次调用上限：模型 "+route.S("model_calls")+" 次 · 工具 "+route.S("tool_calls")+" 次");
+            text.AppendLine("上限包含意图识别和可选排版，不表示实际次数，也不估算用量。");
+        }
         if(record.S("recorded_at_source")=="file_time")text.AppendLine("旧版时间取自记录文件，不能代表准确的提问时间。");
         if(record.TryGetProperty("timings",out var timings))
         {
@@ -98,6 +104,7 @@ public sealed partial class MainWindow
             text.AppendLine("剩余模型次数 "+RecordNumber(budget,"model_calls")+" · 工具次数 "+RecordNumber(budget,"tool_calls")+" · 输入字符 "+RecordNumber(budget,"input_chars")+" · 用量额度 "+RecordNumber(budget,"reported_tokens"));
         }
         if(failures.Length>0)text.AppendLine("失败明细保留发生过的问题；请结合最终状态判断是否已恢复。");
+        if(record.A("events").Any(e=>e.S("kind")=="jev_intent"))text.AppendLine("\n意图识别调用了 TypeSafe Jev。"+(record.A("events").Any(e=>e.S("kind")=="jev_intent_fallback")?"未得到可靠分类，已使用兜底流程。":""));
         text.AppendLine("\n事件记录："+record.A("events").Length+" 条，丢弃 "+record.S("dropped_events")+" 条。完整关联明细包含在诊断导出中。");
         AiRecordDetails.Text=text.ToString();
         AiRecordCase.SelectedItem=AiRecordCase.Items.OfType<AiCaseChoice>().FirstOrDefault(c=>c.Id==value.S("case_id",null!))??AiRecordCase.Items[0];
@@ -129,6 +136,9 @@ public sealed partial class MainWindow
     {
         Navigate("ai-records");await LoadAiRecords();if(aiRecordSelected.Length==0)throw new InvalidOperationException("Offline journal fixture is required.");
         string id=aiRecordSelected;bool populated=AiRecordDetails.Text.Contains("阶段耗时")&&AiRecordDetails.Text.Contains("失败归因");
+        var initial=await Rpc("ai_record",new{request_id=id});var initialRecord=initial.GetProperty("request");
+        bool routePresent=initialRecord.TryGetProperty("route",out var initialRoute)&&initialRoute.ValueKind==JsonValueKind.Object;
+        bool routeRendered=!routePresent||(AiRecordDetails.Text.Contains("处理路径：")&&AiRecordDetails.Text.Contains("本次调用上限："));
         AiRecordQuery.Text=id[..8];await LoadAiRecords();bool filtered=AiRecordList.Items.Count==1&&aiRecordSelected==id;
         AiRecordCase.SelectedIndex=1;await SaveAiRecordLink();string caseId=((AiCaseChoice)AiRecordCase.SelectedItem).Id!;
         await ReadAiRecord(id);bool linked=((AiCaseChoice)AiRecordCase.SelectedItem).Id==caseId;
@@ -145,7 +155,7 @@ public sealed partial class MainWindow
         }
         bool rendered=AiRecordList.ContainerFromItem(AiRecordList.SelectedItem) is DependencyObject container&&HasHeading(container);
         await Capture(path+".png");
-        File.WriteAllText(path,JsonSerializer.Serialize(new{populated,filtered,linked,exported,retention_saved=saved,row_rendered=rendered,real_ai_calls=0,real_qq_sends=0}));
-        if(!(populated&&filtered&&linked&&exported&&saved&&rendered))throw new InvalidOperationException("AI records UI probe failed.");
+        File.WriteAllText(path,JsonSerializer.Serialize(new{populated,filtered,linked,exported,retention_saved=saved,row_rendered=rendered,route_present=routePresent,route_budget_rendered=routeRendered,real_ai_calls=0,real_qq_sends=0}));
+        if(!(populated&&filtered&&linked&&exported&&saved&&rendered&&routeRendered))throw new InvalidOperationException("AI records UI probe failed.");
     }
 }

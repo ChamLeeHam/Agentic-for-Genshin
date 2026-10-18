@@ -1,0 +1,7 @@
+Local embedding: BAAI/bge-small-zh-v1.5 (MIT per original model card).
+https://huggingface.co/BAAI/bge-small-zh-v1.5
+ONNX export: Xenova/bge-small-zh-v1.5
+Revision: 75c43b069aac4d136ba6bc1122f995fedcfd2781
+https://huggingface.co/Xenova/bge-small-zh-v1.5
+FP32 weights (no integer quantization); CLS pooling; Chinese query instruction; L2 normalization.
+No remote model code is executed.

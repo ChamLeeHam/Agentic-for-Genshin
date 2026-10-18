@@ -100,10 +100,11 @@ class EvaluationReplayTests(unittest.TestCase):
 
     def test_missing_model_fixture_is_not_replaced_with_a_fabricated_answer(self):
         case = self.simple()
+        case['request']['model_fixture_ids'] = []
         row = run_replay([self.write_case(case)], work_root=self.work)['cases'][0]['requests'][0]
         self.assertEqual(row['fixture_error'], 'missing_model_fixture')
         self.assertEqual(row['text'], '')
-        self.assertTrue(any(e['kind'] == 'fixture_missing' and e['stage'] == 'intent' for e in row['events']))
+        self.assertTrue(any(e['kind'] == 'fixture_missing' and e['stage'] == 'answer' for e in row['events']))
 
     def test_virtual_long_delay_triggers_real_harness_budget_without_sleeping(self):
         case = self.simple(); case['fixtures']['models'][0]['delay_ms'] = 300000
