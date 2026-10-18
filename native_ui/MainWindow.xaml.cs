@@ -30,7 +30,7 @@ public sealed partial class MainWindow : Window
     string DataDir=>client?.DataDirectory??AppContext.BaseDirectory;
     public MainWindow()
     {
-        InitializeComponent();SystemBackdrop=new MicaBackdrop();ExtendsContentIntoTitleBar=true;
+        InitializeComponent();InitializeGlassMaterial();SystemBackdrop=new MicaBackdrop();ExtendsContentIntoTitleBar=true;
         AppWindow.TitleBar.PreferredHeightOption=TitleBarHeightOption.Tall;
         var area=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary).WorkArea;
         AppWindow.Resize(new SizeInt32(Math.Min(1520,area.Width-60),Math.Min(960,area.Height-60)));AppWindow.SetIcon(Asset("app.ico"));
@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
         Root.SizeChanged+=(_,_)=>SizeHome();Navigation.PaneOpened+=(_,_)=>SizeHome();Navigation.PaneClosed+=(_,_)=>SizeHome();
         windowsSettings.ColorValuesChanged+=(_,_)=>DispatcherQueue.TryEnqueue(ApplyTheme);
         AppWindow.Closing+=(_,e)=>{if(writes>0){e.Cancel=true;ShowNotice("当前操作正在提交，请完成后再关闭。",InfoBarSeverity.Warning);}};
-        Closed+=(_,_)=>{wishClosed=true;themeTimer.Stop();botTimer.Stop();StopHomeNews();StopDataCenter();weaponImages?.Dispose();client?.Dispose();};
+        Closed+=(_,_)=>{wishClosed=true;themeTimer.Stop();botTimer.Stop();StopHomeNews();StopResin();StopGlassMaterial();StopDataCenter();weaponImages?.Dispose();client?.Dispose();};
         botTimer.Tick+=async(_,_)=>{if(ready&&busy==0&&!qrOpen&&(page=="bot"||botRunning))try{await LoadBot();}catch(Exception ex){BotStatus.Text=ex.Message;}};
         themeTimer.Tick+=async(_,_)=>{if(page=="home"&&busy==0)await RefreshTheme();};
     }
@@ -58,6 +58,7 @@ public sealed partial class MainWindow : Window
         AiButtons();
         AiRecordButtons();
         LauncherButtons();
+        ResinButtons();
     }
     async Task<JsonElement> Rpc(string method,object? parameters=null,bool mutation=false)
     {
@@ -83,13 +84,17 @@ public sealed partial class MainWindow : Window
             client=new NativeClient();client.Progress+=text=>DispatcherQueue.TryEnqueue(()=>StatusText.Text=text);
             DataDirectoryText.Text=client.DataDirectory;
             string settings=Path.Combine(DataDir,"WinUI设置.json");
-            try {if(File.Exists(settings))theme=JsonDocument.Parse(File.ReadAllText(settings)).RootElement.S("theme","system");}catch(JsonException){}
-            rendering=true;ThemeChoice.SelectedIndex=theme=="light"?1:theme=="dark"?2:0;rendering=false;ApplyTheme();
+            ReadAppearanceSettings(settings);
+            rendering=true;ThemeChoice.SelectedIndex=theme=="light"?1:theme=="dark"?2:0;GlassChoice.IsOn=glassEnabled;GlassOpacityChoice.Value=glassOpacity*100;GlassOpacityValue.Text=$"{glassOpacity*100:0}%";rendering=false;ApplyTheme();
             Render(await Rpc("state"));PopulateFaq();ready=true;Buttons();
             string[] args=Environment.GetCommandLineArgs();
             Navigate(args.Contains("--open-gacha")?"gacha":args.Contains("--open-test")?"test":args.Contains("--open-tencent")?"tencent":args.Contains("--open-cards")?"cards":"home");
             await RefreshTheme(!args.Contains("--offline-preview"));
             InitializeHomeNews();
+            InitializeResin();
+            if(args.Contains("--glass-ui-probe")&&args.Contains("--offline-preview")){await ProbeGlassUI(args[Array.IndexOf(args,"--glass-ui-probe")+1],args.Contains("--expect-glass-off"));Close();return;}
+            if(args.Contains("--desktop-layout-probe")&&args.Contains("--offline-preview")){await ProbeDesktopLayout(args[Array.IndexOf(args,"--desktop-layout-probe")+1]);Close();return;}
+            if(args.Contains("--resin-ui-probe")&&args.Contains("--offline-preview")){await ProbeResinUI(args[Array.IndexOf(args,"--resin-ui-probe")+1]);Close();return;}
             if(args.Contains("--open-gacha"))await LoadWishes();
             if(args.Contains("--open-bot")){Navigate("bot");await LoadBot();}
             if(args.Contains("--bot-panel-ui-probe")&&args.Contains("--offline-preview")){await ProbeBotPanelUI(args[Array.IndexOf(args,"--bot-panel-ui-probe")+1]);Close();return;}
@@ -151,6 +156,7 @@ public sealed partial class MainWindow : Window
             string path=account.S("avatar");if(path!=avatarPath){Avatar.ProfilePicture=Picture(path);avatarPath=path;}
             LoginMenu.Text=loggedIn?"重新扫码登录":"扫码登录";
             var roles=value.A("roles");int roleIndex=GameRoles.SelectedIndex;
+            ResinAccounts(value);
             BattleAccounts(value);
             PanelAccounts(value);
             GameRoles.ItemsSource=new[]{"全部绑定的原神角色"}.Concat(roles.Select(r=>r.S("label"))).ToArray();GameRoles.SelectedIndex=Math.Clamp(roleIndex,0,roles.Length);
@@ -170,6 +176,7 @@ public sealed partial class MainWindow : Window
             int owned=incoming.Count(v=>int.TryParse(v.S("new"),out var q)&&q>0);int pending=incoming.Count(v=>v.S("new")=="");
             InventorySummary.Text=$"已识别 {owned} 种已拥有 · {pending} 种未展示或待核对 · 重复数量不增加种类";
             UidText.Text=value.B("uid_conflict")?"UID 冲突，请核对":"UID："+(value.S("uid") is ""?"未识别":value.S("uid"));
+            HomeSignResultsCard.Visibility=value.A("results").Length>0?Visibility.Visible:Visibility.Collapsed;
             SignResults.ItemsSource=value.A("results").Select(v=>new SignRecord(v.S("kind"),v.S("target"),v.S("status"),v.S("detail"))).ToArray();
             var qq=value.GetProperty("qq");if(!ready){ClientId.Text=qq.S("client_id");OpenId.Text=qq.S("open_id");TencentLink.Text=qq.S("link");}
             AccessToken.Header=qq.B("saved")?"访问令牌（已保存；留空沿用）":"访问令牌（Access Token）";
@@ -185,9 +192,11 @@ public sealed partial class MainWindow : Window
         page=target;
         foreach(var item in new (FrameworkElement control,string name)[]{(HomePage,"home"),(CardsPage,"cards"),(TestPage,"test"),(TencentPage,"tencent"),(GachaPage,"gacha"),(BotPage,"bot"),(BattlesPage,"battles"),(PanelPage,"panel"),(AiPage,"ai"),(AiRecordsPage,"ai-records"),(LauncherPage,"launcher"),(DataCenterPage,"data"),(FaqPage,"faq"),(SettingsPage,"settings")})item.control.Visibility=item.name==target?Visibility.Visible:Visibility.Collapsed;
         var selected=Navigation.MenuItems.Concat(Navigation.FooterMenuItems).OfType<NavigationViewItem>().FirstOrDefault(v=>v.Tag?.ToString()==target);
+        WorkspaceSectionName.Text=target=="settings"?"设置":selected?.Content?.ToString()??"首页签到";
         object? nav=target=="settings"?Navigation.SettingsItem:selected;if(nav!=null&&!ReferenceEquals(Navigation.SelectedItem,nav))Navigation.SelectedItem=nav;
         UpdateWorkspaceLayout();
-        if(pageChanged)AnimatePageEntrance();
+        if(target=="home")QueueResinRefresh();
+        if(pageChanged&&ShouldAnimateNavigation())AnimatePageEntrance();
     }
     async void Navigation_SelectionChanged(NavigationView sender,NavigationViewSelectionChangedEventArgs e)
     {
@@ -211,23 +220,23 @@ public sealed partial class MainWindow : Window
     {
         bool dark=theme=="dark"||(theme!="light"&&windowsSettings.GetColorValue(UIColorType.Background).R<128);
         Root.RequestedTheme=dark?ElementTheme.Dark:ElementTheme.Light;ContentSurface.RequestedTheme=Root.RequestedTheme;
-        UpdateWishTheme(dark);
+        UpdateWishTheme(dark);ApplyGlassMaterial();
         var bar=AppWindow.TitleBar;bar.ButtonBackgroundColor=Windows.UI.Color.FromArgb(0,0,0,0);bar.ButtonInactiveBackgroundColor=Windows.UI.Color.FromArgb(0,0,0,0);
         bar.ButtonForegroundColor=Windows.UI.Color.FromArgb(255,255,255,255);
     }
     void SizeHome()
     {
         if(HomeDashboard==null)return;
-        double pane=Navigation.IsPaneOpen?Navigation.OpenPaneLength:Navigation.CompactPaneLength;
-        HomeDashboard.Width=Math.Max(0,Math.Min(880,Root.ActualWidth-pane-64));
-        HomeSceneSpace.Height=Math.Clamp(Root.ActualHeight-720,92,160);
+        double available=Math.Max(0,ContentSurface.ActualWidth-ContentSurface.Padding.Left-ContentSurface.Padding.Right-8);
+        HomeDashboard.Width=Math.Min(1280,available);
+        HomeSceneSpace.Height=Root.ActualHeight<620?56:72;
         SidebarSignature.Visibility=Navigation.IsPaneOpen?Visibility.Visible:Visibility.Collapsed;
         UpdateWorkspaceLayout();
     }
     void ThemeChoice_Changed(object sender,SelectionChangedEventArgs e)
     {
         if(rendering||!ready)return;theme=(ThemeChoice.SelectedItem as ComboBoxItem)?.Tag?.ToString()??"system";ApplyTheme();
-        File.WriteAllText(Path.Combine(DataDir,"WinUI设置.json"),JsonSerializer.Serialize(new{theme}));
+        SaveAppearanceSettings();
     }
     async Task Capture(string path)
     {

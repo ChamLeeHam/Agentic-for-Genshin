@@ -6,6 +6,12 @@ namespace GenshinAssistant;
 
 public sealed partial class MainWindow
 {
+    bool ShouldAnimateNavigation()
+    {
+        // Frequent keyboard navigation responds immediately, with no entrance motion.
+        Windows.System.VirtualKey[] keys=[Windows.System.VirtualKey.Tab,Windows.System.VirtualKey.Enter,Windows.System.VirtualKey.Space,Windows.System.VirtualKey.Up,Windows.System.VirtualKey.Down,Windows.System.VirtualKey.Left,Windows.System.VirtualKey.Right];
+        return keys.All(key=>(Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)&Windows.UI.Core.CoreVirtualKeyStates.Down)==0);
+    }
     void AnimatePageEntrance()
     {
         if (PageHost == null) return;

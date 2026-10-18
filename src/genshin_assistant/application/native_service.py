@@ -14,6 +14,7 @@ from genshin_assistant.features.cards.core import CARDS,WorkbookFile,Recognizer,
 from genshin_assistant.integrations.miyoushe import Authorization,QrLogin,MiyousheClient,SignError
 from genshin_assistant.features.signin.verification import CommunityVerification,binding_key
 from genshin_assistant.features.signin.history import CommunitySignHistory
+from genshin_assistant.features.daily_note.service import DailyNotes,NoteError,NoteVerificationRequired
 from genshin_assistant.common.captcha_browser import CaptchaBrowser
 from genshin_assistant.integrations.tencent_docs import Credentials,TencentClient,OnlineWorkbook,VerificationPending,parse_link
 from genshin_assistant.common.secure_store import protected_bytes
@@ -44,6 +45,7 @@ class AssistantService:
         self.qr=None;self.pending_auth=None;self.login_id=0;self.last_commit_id=None;self.previous_auth=None
         self.community_verifier=None;self.community_browser=None;self.community_needs_verification=False
         self.community_history=CommunitySignHistory(self.data)
+        self.daily_notes=DailyNotes(diagnostic=self._daily_note_diagnostic)
         self.qq_values={};self.qq_client=None;self.qq_file=None;self.qq_entries=[];self.qq_link=''
         self.preview=None;self.revision=0;self.status='准备就绪';self.theme=ThemeClient(self.data/'启动器主题')
         self.gacha=ArchiveStore(self.data/'祈愿记录');self.gacha_uid=''
@@ -81,6 +83,7 @@ class AssistantService:
         marker=self.data/'米游社退出标记.json'
         if marker.exists():marker.unlink()
     def logout(self,p=None):
+        self.daily_notes.clear()
         self.community_verify_cancel();self.community_verifier=None;self.community_needs_verification=False
         self.owned_panels.forget_authorization(self.auth)
         invalidate(self.auth);self.battle_verifier.cancel_all()
@@ -156,6 +159,49 @@ class AssistantService:
             if exc.status=='登录过期':self.logout()
             raise
         return self.state()
+    def _daily_note_diagnostic(self,value):
+        # Fixed fields only: no UID, cookies, device IDs, nonce or CAPTCHA proof.
+        target=self.data/'便笺查询诊断.json';temporary=target.with_suffix('.tmp')
+        safe={key:value[key] for key in ('endpoint','method','code','server_hint','credential_kind','device_registered') if key in value}
+        safe['time']=datetime.now().isoformat(timespec='seconds')
+        try:
+            previous=json.loads(target.read_text(encoding='utf-8')) if target.exists() and target.stat().st_size<16000 else []
+            if not isinstance(previous,list):previous=[]
+            temporary.write_text(json.dumps([*previous[-11:],safe],ensure_ascii=False,indent=2),encoding='utf-8');temporary.replace(target)
+        except (OSError,ValueError):pass
+        finally:
+            try:temporary.unlink(missing_ok=True)
+            except OSError:pass
+    def daily_note(self,p=None):
+        p=p or {}
+        if not self.auth:return {'available':False,'message':'请先点击右上角头像登录米游社。'}
+        uid=str(p.get('uid',''));region=p.get('region','')
+        selected=next((r for r in self.roles if r.uid==uid and (not region or r.region==region)),None)
+        if selected is None:raise NoteError('请选择当前登录账号已读取的原神角色。')
+        auth=self.auth;deadline=time.monotonic()+45
+        def guard():
+            if self.auth is not auth or selected not in self.roles:raise NoteError('登录或角色已改变，请重新读取便笺。')
+            if time.monotonic()>=deadline:raise NoteError('便笺读取超时，请稍后刷新。')
+        try:
+            try:return self.daily_notes.fetch(auth,selected,force=p.get('force')is True,guard=guard)
+            except SignError as exc:
+                if exc.status!='登录过期':raise
+                self._renew();auth=self.auth
+                return self.daily_notes.fetch(auth,selected,force=True,guard=guard)
+        except (NoteError,SignError)as exc:return {'available':False,'uid':uid,'message':str(exc),'verification_required':isinstance(exc,NoteVerificationRequired)}
+    def daily_note_verify_start(self,p):
+        if not self.auth:raise NoteError('请先登录米游社。')
+        role=next((r for r in self.roles if r.uid==str(p.get('uid',''))),None)
+        if role is None:raise NoteError('请选择本人绑定的角色。')
+        auth=self.auth
+        def guard():
+            if self.auth is not auth or role not in self.roles:raise NoteError('账号或角色已切换，本次便笺验证取消。')
+        return self.daily_notes.verify_start(auth,role,guard)
+    def daily_note_verify_status(self,p):return self.daily_notes.verify_status(str(p.get('uid','')),p.get('nonce'))
+    def daily_note_verify_cancel(self,p=None):
+        p=p or {}
+        if self.daily_notes.browser and p.get('nonce')!=self.daily_notes.browser.nonce:raise NoteError('便笺验证码不匹配。')
+        self.daily_notes.close_browser(p.get('keep_accepted')is True);return {'canceled':True}
     def qr_start(self,p=None):
         path=self.data/'米游社设备.json'
         if path.exists():device=str(uuid.UUID(json.loads(path.read_text(encoding='utf-8'))['device_id']))
@@ -174,6 +220,7 @@ class AssistantService:
         if status=='Confirmed':self.pending_auth=auth
         return {'status':status}
     def qr_commit(self,p):
+        self.daily_notes.clear()
         if p.get('login_id')!=self.login_id or not self.pending_auth:raise ValueError('扫码已取消或失效。')
         self.owned_panels.forget_authorization(self.auth)
         invalidate(self.auth);self.battle_verifier.cancel_all()
@@ -646,6 +693,8 @@ class AssistantService:
         allowed=('state','logout','profile_refresh','roles_refresh','qr_start','qr_query','qr_commit','qr_cancel','sign','theme_refresh','open_book','context','image_add','image_remove','image_start','recognize','row_edit','row_toggle','save_local','header_targets','header_add','test_recognize','highlight','qq_connect','qq_load','qq_forget','online_preview','online_save','recheck','total_formula','gacha_view','gacha_fetch','gacha_import','gacha_export','faq')
         allowed+=('bot_status','bot_configure','bot_start','bot_stop','bot_group','bot_forget')
         allowed+=('bot_panel_configure',)
+        allowed+=('daily_note',)
+        allowed+=('daily_note_verify_start','daily_note_verify_status','daily_note_verify_cancel')
         allowed+=('battle_view','battle_fetch','battle_export')
         allowed+=('battle_verify_start','battle_verify_finish','battle_verify_cancel')
         allowed+=('panel_view','panel_fetch','panel_render','panel_export','panel_metadata_refresh','panel_weights_view','panel_weights_save')
@@ -706,6 +755,6 @@ def main():
             if context_token is not None:CURRENT_REQUEST.reset(context_token)
             if trace:trace.finish()
             request_id=None
-    service.community_verify_cancel();service.bot.stop();service.llm.close()
+    service.daily_notes.clear();service.community_verify_cancel();service.bot.stop();service.llm.close()
 
 if __name__=='__main__':main()

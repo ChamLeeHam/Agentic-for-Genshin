@@ -10,7 +10,7 @@ from genshin_assistant.integrations.miyoushe import SignError
 
 class CaptchaBrowser:
     def __init__(self,client,uid,guard=None,public_origin=None,*,purpose='panel',error_types=(SignError,)):
-        if purpose not in ('panel','community'):raise ValueError('Unsupported verification purpose')
+        if purpose not in ('panel','community','notes'):raise ValueError('Unsupported verification purpose')
         self.client=client;self.uid=uid;self.guard=guard or (lambda:None)
         self.lock=threading.RLock();self.status='waiting';self.error='';self.code=None
         self.created=time.monotonic();self.stop=threading.Event();self.submitted=False
@@ -41,6 +41,8 @@ catch(_){status.textContent='验证结果提交未确认，请返回软件查看
             self.html=self.html.replace('返回原神小助手查看角色获取结果'.encode(),'返回原神小助手，再点击“一键社区签到”'.encode())
             self.html=self.html.replace('返回原来的 QQ 群，重新发送米游社面板查询指令'.encode(),'返回原来的 QQ 群，重新发送“社区签到”'.encode())
             self.html=self.html.replace('请回原群重新发送“更新米游社面板”或“米游社面板 角色名”。'.encode(),'请回原群重新发送“社区签到”。'.encode())
+        if purpose=='notes':
+            self.html=self.html.replace('米游社角色查询'.encode(),'米游社原神便笺'.encode()).replace('查看角色获取结果'.encode(),'查看树脂读取结果'.encode())
         owner=self
         class Handler(BaseHTTPRequestHandler):
             def setup(self):
