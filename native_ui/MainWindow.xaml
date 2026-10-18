@@ -4,11 +4,54 @@
    <ResourceDictionary>
     <ResourceDictionary.ThemeDictionaries>
      <ResourceDictionary x:Key="Light">
-      <SolidColorBrush x:Key="GlassPanel" Color="#F7FCFDFE"/>
-      <SolidColorBrush x:Key="GlassStroke" Color="#FFDCE3EC"/>
-      <SolidColorBrush x:Key="WorkspaceBrush" Color="#F5EDF1F6"/>
+      <SolidColorBrush x:Key="ButtonForeground" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="ComboBoxForeground" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="ComboBoxForegroundFocused" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="ComboBoxForegroundFocusedPressed" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="ComboBoxPlaceHolderForeground" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="ComboBoxPlaceHolderForegroundFocusedPressed" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="AccentButtonForeground" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FF20242C"/>
+      <LinearGradientBrush x:Key="ButtonBackground" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99FFFFFF" Offset="0"/><GradientStop Color="#2EF1F7FF" Offset="0.42"/><GradientStop Color="#66FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBackgroundPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#B3FFFFFF" Offset="0"/><GradientStop Color="#80EDF4FF" Offset="0.42"/><GradientStop Color="#A6FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBackgroundPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#80E3EDFC" Offset="0"/><GradientStop Color="#40CFDCF0" Offset="0.42"/><GradientStop Color="#80F9FCFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackground" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99FFFFFF" Offset="0"/><GradientStop Color="#2EF1F7FF" Offset="0.42"/><GradientStop Color="#66FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackgroundPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#B3FFFFFF" Offset="0"/><GradientStop Color="#80EDF4FF" Offset="0.42"/><GradientStop Color="#A6FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackgroundPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#80E3EDFC" Offset="0"/><GradientStop Color="#40CFDCF0" Offset="0.42"/><GradientStop Color="#80F9FCFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackgroundUnfocused" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99FFFFFF" Offset="0"/><GradientStop Color="#2EF1F7FF" Offset="0.42"/><GradientStop Color="#66FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBackground" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99FFFFFF" Offset="0"/><GradientStop Color="#2EF1F7FF" Offset="0.42"/><GradientStop Color="#66FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBackgroundPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#B3FFFFFF" Offset="0"/><GradientStop Color="#80EDF4FF" Offset="0.42"/><GradientStop Color="#A6FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBackgroundFocused" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#D9F4F8FF" Offset="0.42"/><GradientStop Color="#F2FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBackground" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F0FFF0CC" Offset="0"/><GradientStop Color="#AEE8C477" Offset="0.42"/><GradientStop Color="#DBDBB266" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBackgroundPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#FAFFF2D1" Offset="0"/><GradientStop Color="#CFF3D593" Offset="0.42"/><GradientStop Color="#E6E9C172" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBackgroundPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F0FFE5AC" Offset="0"/><GradientStop Color="#B3EBC474" Offset="0.42"/><GradientStop Color="#DEDEB560" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBorderBrush" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBorderBrushPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBorderBrushPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBorderBrush" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBorderBrushPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBorderBrushPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackgroundBorderBrushUnfocused" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBorderBrush" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBorderBrushPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBorderBrush" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBorderBrushPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBorderBrushPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F2FFFFFF" Offset="0"/><GradientStop Color="#33B5CAE6" Offset="0.42"/><GradientStop Color="#B3FFFFFF" Offset="1"/></LinearGradientBrush>
+      <AcrylicBrush x:Key="ComboBoxDropDownBackground" TintColor="#FFF4F8FF" TintOpacity="0.65" TintLuminosityOpacity="0.9" FallbackColor="#FFFAFCFF"/>
+      <AcrylicBrush x:Key="GlassPanel" TintColor="#FFF4F8FF" TintOpacity="0.28" TintLuminosityOpacity="0.86" FallbackColor="#FFFAFCFF"/>
+      <LinearGradientBrush x:Key="GlassStroke" StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#FFFFFFFF" Offset="0"/><GradientStop Color="#66FFFFFF" Offset="0.38"/><GradientStop Color="#20ADC4E5" Offset="0.7"/><GradientStop Color="#A6FFFFFF" Offset="1"/></LinearGradientBrush>
+      <AcrylicBrush x:Key="WorkspaceBrush" TintColor="#FFF2F6FC" TintOpacity="0.48" TintLuminosityOpacity="0.82" FallbackColor="#FFEDF1F6"/>
       <SolidColorBrush x:Key="SubtlePanelBrush" Color="#FFF1F4F8"/>
-      <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF8A630F"/>
+      <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF281A05"/>
+      <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#FF281A05"/><SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#FF211604"/><SolidColorBrush x:Key="HyperlinkButtonForegroundPressed" Color="#FF181003"/>
+      <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#FF101827"/>
+      <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#FF101827"/>
       <Style x:Key="NewsListItemStyle" TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="34"/></Style>
     <DataTemplate x:Key="OfficialPostTemplate">
      <Grid ColumnSpacing="12" Padding="4,6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="46"/></Grid.ColumnDefinitions>
@@ -18,18 +61,102 @@
     </DataTemplate>
    </ResourceDictionary>
      <ResourceDictionary x:Key="Dark">
-      <SolidColorBrush x:Key="GlassPanel" Color="#F51F2631"/>
-      <SolidColorBrush x:Key="GlassStroke" Color="#FF394351"/>
-      <SolidColorBrush x:Key="WorkspaceBrush" Color="#F2141A24"/>
+      <SolidColorBrush x:Key="ButtonForeground" Color="#FFF1F5FC"/>
+      <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FFF1F5FC"/>
+      <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFF1F5FC"/>
+      <SolidColorBrush x:Key="ComboBoxForeground" Color="#FFF1F5FC"/>
+      <SolidColorBrush x:Key="ComboBoxForegroundFocused" Color="#FFF1F5FC"/>
+      <SolidColorBrush x:Key="ComboBoxForegroundFocusedPressed" Color="#FFF1F5FC"/>
+      <SolidColorBrush x:Key="ComboBoxPlaceHolderForeground" Color="#FFE6ECF6"/>
+      <SolidColorBrush x:Key="ComboBoxPlaceHolderForegroundFocusedPressed" Color="#FFE6ECF6"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#FFE6ECF6"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#FFE6ECF6"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#FFE6ECF6"/>
+      <SolidColorBrush x:Key="AccentButtonForeground" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FF20242C"/>
+      <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FF20242C"/>
+      <LinearGradientBrush x:Key="ButtonBackground" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#4D7086A9" Offset="0"/><GradientStop Color="#1A1C2C46" Offset="0.42"/><GradientStop Color="#334B6284" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBackgroundPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#554F6381" Offset="0"/><GradientStop Color="#332C405F" Offset="0.42"/><GradientStop Color="#4D6683A8" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBackgroundPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#403A4C6A" Offset="0"/><GradientStop Color="#33101C31" Offset="0.42"/><GradientStop Color="#4D3C5273" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackground" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#4D7086A9" Offset="0"/><GradientStop Color="#1A1C2C46" Offset="0.42"/><GradientStop Color="#334B6284" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackgroundPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#554F6381" Offset="0"/><GradientStop Color="#332C405F" Offset="0.42"/><GradientStop Color="#4D6683A8" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackgroundPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#403A4C6A" Offset="0"/><GradientStop Color="#33101C31" Offset="0.42"/><GradientStop Color="#4D3C5273" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackgroundUnfocused" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#4D7086A9" Offset="0"/><GradientStop Color="#1A1C2C46" Offset="0.42"/><GradientStop Color="#334B6284" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBackground" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#4D7086A9" Offset="0"/><GradientStop Color="#1A1C2C46" Offset="0.42"/><GradientStop Color="#334B6284" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBackgroundPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#554F6381" Offset="0"/><GradientStop Color="#332C405F" Offset="0.42"/><GradientStop Color="#4D6683A8" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBackgroundFocused" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#E61E2C43" Offset="0"/><GradientStop Color="#D91B293F" Offset="0.42"/><GradientStop Color="#E623344E" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBackground" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F0FFF0CC" Offset="0"/><GradientStop Color="#AEE8C477" Offset="0.42"/><GradientStop Color="#DBDBB266" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBackgroundPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#FAFFF2D1" Offset="0"/><GradientStop Color="#CFF3D593" Offset="0.42"/><GradientStop Color="#E6E9C172" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBackgroundPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#F0FFE5AC" Offset="0"/><GradientStop Color="#B3EBC474" Offset="0.42"/><GradientStop Color="#DEDEB560" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBorderBrush" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBorderBrushPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ButtonBorderBrushPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBorderBrush" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBorderBrushPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBorderBrushPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="ComboBoxBackgroundBorderBrushUnfocused" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBorderBrush" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="TextControlBorderBrushPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBorderBrush" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBorderBrushPointerOver" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <LinearGradientBrush x:Key="AccentButtonBorderBrushPressed" StartPoint="0,0" EndPoint="0.25,1"><GradientStop Color="#99E9F4FF" Offset="0"/><GradientStop Color="#1A90AACC" Offset="0.42"/><GradientStop Color="#668EAACA" Offset="1"/></LinearGradientBrush>
+      <AcrylicBrush x:Key="ComboBoxDropDownBackground" TintColor="#FF182437" TintOpacity="0.65" TintLuminosityOpacity="0.16" FallbackColor="#FF1F2631"/>
+      <AcrylicBrush x:Key="GlassPanel" TintColor="#FF182437" TintOpacity="0.62" TintLuminosityOpacity="0.18" FallbackColor="#FF1F2631"/>
+      <LinearGradientBrush x:Key="GlassStroke" StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#C0F0F7FF" Offset="0"/><GradientStop Color="#30BDD4F4" Offset="0.35"/><GradientStop Color="#0FEAF3FF" Offset="0.72"/><GradientStop Color="#50BCD4F5" Offset="1"/></LinearGradientBrush>
+      <AcrylicBrush x:Key="WorkspaceBrush" TintColor="#FF121B2A" TintOpacity="0.56" TintLuminosityOpacity="0.22" FallbackColor="#FF141A24"/>
       <SolidColorBrush x:Key="SubtlePanelBrush" Color="#FF262F3C"/>
-      <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FFF0D18A"/>
+      <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FFFFE4A3"/>
+      <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#FFFFE4A3"/><SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#FFFFF0C7"/><SolidColorBrush x:Key="HyperlinkButtonForegroundPressed" Color="#FFFFEDB5"/>
+      <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#FFE6ECF6"/>
+      <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#FFE0E7F3"/>
      </ResourceDictionary>
      <ResourceDictionary x:Key="HighContrast">
+      <SolidColorBrush x:Key="ButtonForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ButtonForegroundPressed" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxForegroundFocused" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxForegroundFocusedPressed" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxPlaceHolderForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxPlaceHolderForegroundFocusedPressed" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="AccentButtonForeground" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+      <SolidColorBrush x:Key="ButtonBackground" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="ComboBoxBackground" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="TextControlBackground" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="{ThemeResource SystemColorWindowColor}"/>
+      <SolidColorBrush x:Key="AccentButtonBackground" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="ButtonBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushUnfocused" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="TextControlBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="{ThemeResource SystemColorWindowTextColor}"/>
+      <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="GlassPanel" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="GlassStroke" Color="{ThemeResource SystemColorWindowTextColor}"/>
       <SolidColorBrush x:Key="WorkspaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="SubtlePanelBrush" Color="{ThemeResource SystemColorWindowColor}"/>
       <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+      <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="{ThemeResource SystemColorHotlightColor}"/><SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="{ThemeResource SystemColorHotlightColor}"/><SolidColorBrush x:Key="HyperlinkButtonForegroundPressed" Color="{ThemeResource SystemColorHotlightColor}"/>
      </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FFE8C477"/>
@@ -37,8 +164,8 @@
     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FFCEA75D"/>
     <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FF20242C"/>
     <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FF353C47"/>
-    <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
-    <Style x:Key="PrimaryActionStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}"><Setter Property="MinHeight" Value="38"/><Setter Property="Padding" Value="16,8"/><Setter Property="CornerRadius" Value="9"/></Style>
+    <CornerRadius x:Key="ControlCornerRadius">12</CornerRadius>
+    <Style x:Key="PrimaryActionStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}"><Setter Property="MinHeight" Value="38"/><Setter Property="Padding" Value="16,8"/><Setter Property="CornerRadius" Value="12"/></Style>
     <Style x:Key="PageHeaderStyle" TargetType="Border"><Setter Property="Padding" Value="6,4,6,12"/></Style>
     <Style x:Key="SettingsGroupStyle" TargetType="Expander">
      <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -47,7 +174,7 @@
      <Setter Property="BorderBrush" Value="{ThemeResource GlassStroke}"/>
      <Setter Property="CornerRadius" Value="10"/>
     </Style>
-   <Style x:Key="CardStyle" TargetType="Border"><Setter Property="Background" Value="{ThemeResource GlassPanel}"/><Setter Property="BorderBrush" Value="{ThemeResource GlassStroke}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="16"/><Setter Property="Padding" Value="20"/></Style>
+   <Style x:Key="CardStyle" TargetType="Border"><Setter Property="Background" Value="{ThemeResource GlassPanel}"/><Setter Property="BorderBrush" Value="{ThemeResource GlassStroke}"/><Setter Property="BorderThickness" Value="1.5"/><Setter Property="CornerRadius" Value="20"/><Setter Property="Padding" Value="20"/></Style>
    <Style x:Key="FaqExpanderStyle" TargetType="Expander"><Setter Property="Background" Value="{ThemeResource GlassPanel}"/><Setter Property="BorderBrush" Value="{ThemeResource GlassStroke}"/></Style>
    <Style x:Key="PageTitle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}"><Setter Property="FontSize" Value="28"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,6"/></Style>
    <Style x:Key="SectionTitle" TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}"><Setter Property="Margin" Value="0,0,0,12"/></Style>
@@ -60,14 +187,14 @@
   <Grid x:Name="TitleBar" Background="#B80F1724" RequestedTheme="Dark" Padding="24,0,140,0" ColumnSpacing="12" Loaded="TitleBar_Loaded" SizeChanged="TitleBar_SizeChanged">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <StackPanel x:Name="TitleDrag" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-    <Image x:Name="AppLogo" Width="28" Height="28"/><TextBlock Text="原神小助手" FontWeight="SemiBold" VerticalAlignment="Center"/><TextBlock Text="Ricardo.CHEN" FontSize="12" Opacity="0.75" VerticalAlignment="Center"/>
+    <Image x:Name="AppLogo" Width="28" Height="28"/><TextBlock Text="原神小助手" FontWeight="SemiBold" VerticalAlignment="Center"/><TextBlock x:Name="WorkspaceSectionName" Text="首页签到" FontSize="12" Opacity="0.72" VerticalAlignment="Center"/>
    </StackPanel>
-   <Button x:Name="AvatarButton" Grid.Column="1" Style="{StaticResource AvatarStyle}" VerticalAlignment="Center" FocusVisualPrimaryThickness="0" FocusVisualSecondaryThickness="0" SizeChanged="TitleBar_SizeChanged">
+   <Button x:Name="AvatarButton" Grid.Column="1" Style="{StaticResource AvatarStyle}" VerticalAlignment="Center" SizeChanged="TitleBar_SizeChanged">
     <StackPanel Orientation="Horizontal" Spacing="10"><PersonPicture x:Name="Avatar" Width="34" Height="34"/><TextBlock x:Name="Nickname" Text="未登录" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis"/><FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center"/></StackPanel>
     <Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="LoginMenu" Text="扫码登录" Click="Login_Click"><MenuFlyoutItem.Icon><SymbolIcon Symbol="Contact"/></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutSeparator/><MenuFlyoutItem x:Name="LogoutMenu" Text="退出登录" Click="Logout_Click"><MenuFlyoutItem.Icon><SymbolIcon Symbol="LeaveChat"/></MenuFlyoutItem.Icon></MenuFlyoutItem></MenuFlyout></Button.Flyout>
    </Button>
   </Grid>
-  <NavigationView x:Name="Navigation" Grid.Row="1" RequestedTheme="Dark" Background="Transparent" PaneDisplayMode="Auto" IsPaneOpen="True" OpenPaneLength="204" ExpandedModeThresholdWidth="1240" CompactModeThresholdWidth="760" IsBackButtonVisible="Collapsed" AlwaysShowHeader="False" IsSettingsVisible="True" SelectionChanged="Navigation_SelectionChanged">
+  <NavigationView x:Name="Navigation" Grid.Row="1" RequestedTheme="Dark" Background="Transparent" PaneDisplayMode="Auto" IsPaneOpen="True" OpenPaneLength="212" ExpandedModeThresholdWidth="1280" CompactModeThresholdWidth="760" IsBackButtonVisible="Collapsed" AlwaysShowHeader="False" IsSettingsVisible="True" SelectionChanged="Navigation_SelectionChanged">
    <NavigationView.Resources>
     <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent"/>
     <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent"/>
@@ -75,39 +202,96 @@
     <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#FF111926"/>
    </NavigationView.Resources>
    <NavigationView.MenuItems>
-    <NavigationViewItemHeader Content="日常与角色"/>
+    <NavigationViewItemHeader Content="原神日常"/>
     <NavigationViewItem x:Name="HomeNavigation" Content="首页签到" Icon="Home" Tag="home"/>
     <NavigationViewItem Content="抽卡记录" Icon="Favorite" Tag="gacha"/>
     <NavigationViewItem Content="战绩图片" Icon="Flag" Tag="battles"/>
     <NavigationViewItem Content="角色面板" Icon="Contact" Tag="panel"/>
     <NavigationViewItem Content="数据中心" Tag="data"><NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;"/></NavigationViewItem.Icon></NavigationViewItem>
-    <NavigationViewItemSeparator/><NavigationViewItemHeader Content="智能与连接"/>
+    <NavigationViewItemSeparator/><NavigationViewItemHeader Content="AI 与群服务"/>
     <NavigationViewItem Content="QQ群机器人" Icon="People" Tag="bot"/>
     <NavigationViewItem Content="AI 助手" Tag="ai"><NavigationViewItem.Icon><FontIcon Glyph="&#xE8BD;"/></NavigationViewItem.Icon></NavigationViewItem>
     <NavigationViewItem Content="AI 运行记录" Tag="ai-records"><NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;"/></NavigationViewItem.Icon></NavigationViewItem>
     <NavigationViewItem Content="游戏启动与插件" Tag="launcher"><NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;"/></NavigationViewItem.Icon></NavigationViewItem>
-    <NavigationViewItemSeparator/><NavigationViewItemHeader Content="圣牌与表格"/>
+    <NavigationViewItemSeparator/><NavigationViewItemHeader Content="圣牌工具"/>
     <NavigationViewItem Content="圣牌管理" Icon="Pictures" Tag="cards"/>
     <NavigationViewItem Content="识图测试" Icon="View" Tag="test"/>
     <NavigationViewItem Content="腾讯文档" Icon="Document" Tag="tencent"/>
    </NavigationView.MenuItems>
    <NavigationView.FooterMenuItems><NavigationViewItem Content="FAQ · 常见问题" Icon="Help" Tag="faq"/></NavigationView.FooterMenuItems>
    <NavigationView.PaneFooter><StackPanel x:Name="SidebarSignature" Visibility="Collapsed" Margin="20,8,0,20" Spacing="5"><TextBlock Text="Ricardo.CHEN" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Text="原神小助手" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/></StackPanel></NavigationView.PaneFooter>
-   <Grid x:Name="ContentSurface" Padding="24,18,24,18" RowSpacing="12" SizeChanged="Workspace_SizeChanged">
+   <Grid x:Name="ContentSurface" Padding="28,16,28,12" RowSpacing="8" SizeChanged="Workspace_SizeChanged">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True"/>
-    <Border x:Name="WorkspaceBackdrop" Grid.Row="1" Margin="-12,-8,-12,-8" Background="{ThemeResource WorkspaceBrush}" CornerRadius="22" IsHitTestVisible="False" Visibility="Collapsed"/>
+    <Border x:Name="WorkspaceBackdrop" Grid.Row="1" Margin="-12,-8,-12,-8" Background="{ThemeResource WorkspaceBrush}" CornerRadius="16" IsHitTestVisible="False" Visibility="Collapsed"/>
     <Grid x:Name="PageHost" Grid.Row="1">
-     <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto">
-      <StackPanel x:Name="HomeDashboard" Width="880" HorizontalAlignment="Left" Spacing="16">
-       <Grid x:Name="HomeSceneSpace" Height="200" IsHitTestVisible="False">
-        <StackPanel VerticalAlignment="Bottom" Spacing="10" Margin="4,0,4,18" RequestedTheme="Dark">
-
-         <TextBlock Text="让每次冒险，都有好准备" FontSize="32" FontWeight="SemiBold" Foreground="White" TextWrapping="Wrap"/>
-         <TextBlock Text="签到、角色与战绩，都在你的工具箱里。" FontSize="14" Foreground="#DBE3EF" TextWrapping="Wrap"/>
+     <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel x:Name="HomeDashboard" Width="880" HorizontalAlignment="Left" Spacing="20" Padding="0,0,0,12">
+       <Grid x:Name="HomeSceneSpace" Height="72" IsHitTestVisible="False">
+        <StackPanel VerticalAlignment="Center" Spacing="6" RequestedTheme="Dark">
+         <TextBlock Text="让每次冒险，都有好准备" FontSize="28" FontWeight="SemiBold" Foreground="White" TextWrapping="Wrap"/>
+         <TextBlock Text="签到、角色与战绩，都在你的工具箱里。" FontSize="13" Foreground="#E0E7F0" TextWrapping="Wrap"/>
         </StackPanel>
        </Grid>
-       <Border x:Name="HomeNewsCard" Style="{StaticResource CardStyle}" Padding="16">
+       <Grid x:Name="HomeBodyGrid" ColumnSpacing="20" RowSpacing="20">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="HomeResinColumn" Width="304"/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <Grid x:Name="HomeCardsGrid" Grid.Row="0" ColumnSpacing="16" RowSpacing="16"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="HomeCommunityColumn" Width="*"/></Grid.ColumnDefinitions>
+        <Border x:Name="HomeGameCard" Style="{StaticResource CardStyle}" Padding="18"><StackPanel Spacing="12">
+         <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE735;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/><TextBlock Text="原神游戏签到" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+         <TextBlock Text="领取每日奖励，今日已签到的角色自动跳过。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+         <ComboBox x:Name="GameRoles" HorizontalAlignment="Stretch" PlaceholderText="登录后自动读取绑定角色" AutomationProperties.Name="游戏签到角色"/>
+         <local:WrapPanel ItemSpacing="10" LineSpacing="10"><Button x:Name="GameSignButton" Content="一键游戏签到" Style="{StaticResource PrimaryActionStyle}" Click="GameSign_Click"/><Button x:Name="ReadRolesButton" Content="读取角色" Click="ReadRoles_Click"/></local:WrapPanel>
+         <HyperlinkButton Content="官方签到页" HorizontalAlignment="Left" Click="OfficialGame_Click" Padding="0"/>
+        </StackPanel></Border>
+        <Border x:Name="HomeCommunityCard" Grid.Column="1" Style="{StaticResource CardStyle}" Padding="18"><StackPanel Spacing="12">
+         <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE902;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/><TextBlock Text="米游社原神社区" FontSize="18" FontWeight="SemiBold"/></StackPanel>
+         <TextBlock Text="仅签到原神社区，米游币按平台规则发放。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+         <TextBlock Text="沿用本人登录；出现验证码时，请点击验证按钮完成。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+         <local:WrapPanel ItemSpacing="10" LineSpacing="10"><Button x:Name="CommunitySignButton" Content="一键社区签到" Style="{StaticResource PrimaryActionStyle}" Click="CommunitySign_Click"/><Button x:Name="CommunityVerifyButton" Content="验证社区签到" Click="CommunityVerify_Click"/></local:WrapPanel>
+         <HyperlinkButton Content="打开原神社区" HorizontalAlignment="Left" Click="OfficialCommunity_Click" Padding="0"/>
+        </StackPanel></Border>
+       </Grid>
+        <Grid x:Name="HomeSidebar" Grid.Column="1" Grid.RowSpan="3" VerticalAlignment="Top" ColumnSpacing="16" RowSpacing="16">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="HomeShortcutsColumn" Width="0"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <Border x:Name="HomeResinCard" Style="{StaticResource CardStyle}" VerticalAlignment="Top" Padding="18">
+        <StackPanel Spacing="14">
+         <Grid ColumnSpacing="10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock Text="原神便笺" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <Button x:Name="ResinRefreshButton" Grid.Column="1" Click="ResinRefresh_Click" Padding="8" ToolTipService.ToolTip="刷新树脂" AutomationProperties.Name="刷新原神树脂"><FontIcon Glyph="&#xE72C;" FontSize="14"/></Button>
+         </Grid>
+         <ComboBox x:Name="ResinRoles" HorizontalAlignment="Stretch" Header="原神角色" PlaceholderText="登录后读取角色" SelectionChanged="ResinRoles_Changed"/>
+         <StackPanel Spacing="8">
+          <TextBlock Text="原粹树脂" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock x:Name="ResinAmount" Text="— / —" FontSize="34" FontWeight="SemiBold"/>
+          <ProgressBar x:Name="ResinProgress" Value="0" Maximum="100" Height="6" Visibility="Collapsed" AutomationProperties.Name="原粹树脂恢复进度"/>
+         </StackPanel>
+         <StackPanel x:Name="ResinRecoveryPanel" Spacing="10" Visibility="Collapsed">
+          <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="距离回满" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock x:Name="ResinRemaining" Grid.Column="1" HorizontalAlignment="Right" FontWeight="SemiBold" TextWrapping="Wrap"/></Grid>
+          <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="预计回满" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock x:Name="ResinFullAt" Grid.Column="1" HorizontalAlignment="Right" TextWrapping="Wrap"/></Grid>
+         </StackPanel>
+         <TextBlock x:Name="ResinMessage" Text="登录米游社后，查看绑定角色的树脂。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+         <Button x:Name="ResinVerifyButton" Content="验证便笺查询" Click="ResinVerify_Click" Visibility="Collapsed"/>
+         <TextBlock x:Name="ResinUpdated" FontSize="11" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+         <HyperlinkButton Content="打开米游社原神社区" Click="OfficialCommunity_Click" HorizontalAlignment="Left" Padding="0"/>
+        </StackPanel>
+       </Border>
+         <Border x:Name="HomeShortcuts" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="16" VerticalAlignment="Top">
+          <StackPanel Spacing="14">
+           <TextBlock Text="常用入口" FontSize="16" FontWeight="SemiBold"/>
+           <Grid ColumnSpacing="8" RowSpacing="8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Button Tag="panel" Click="WorkspaceShortcut_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,9"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE77B;" FontSize="14"/><TextBlock Text="角色面板" FontSize="12"/></StackPanel></Button>
+            <Button Grid.Column="1" Tag="ai" Click="WorkspaceShortcut_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,9"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8BD;" FontSize="14"/><TextBlock Text="AI 助手" FontSize="12"/></StackPanel></Button>
+            <Button Grid.Row="1" Tag="bot" Click="WorkspaceShortcut_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,9"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE716;" FontSize="14"/><TextBlock Text="群机器人" FontSize="12"/></StackPanel></Button>
+            <Button Grid.Row="1" Grid.Column="1" Tag="launcher" Click="WorkspaceShortcut_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,9"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE7FC;" FontSize="14"/><TextBlock Text="游戏启动" FontSize="12"/></StackPanel></Button>
+           </Grid>
+          </StackPanel>
+         </Border>
+        </Grid>
+       <Border x:Name="HomeNewsCard" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="20">
  <Grid RowSpacing="10">
   <Grid.RowDefinitions>
    <RowDefinition Height="Auto" />
@@ -121,7 +305,7 @@
     <ColumnDefinition Width="Auto" />
    </Grid.ColumnDefinitions>
    <TextBlock Text="官方动态" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
-   <TextBlock x:Name="HomeNewsStatus" Grid.Column="1" Text="正在读取官方动态…" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+   <TextBlock x:Name="HomeNewsStatus" Grid.Column="1" Visibility="Collapsed" Text="正在读取官方动态…" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
    <Button x:Name="HomeNewsRefreshButton" Grid.Column="3" Click="HomeNewsRefresh_Click" ToolTipService.ToolTip="刷新官方动态" AutomationProperties.Name="刷新官方动态" Padding="8">
     <FontIcon Glyph="" FontSize="14" />
    </Button>
@@ -136,8 +320,8 @@
   </Grid>
   <Grid x:Name="HomeNewsBody" Grid.Row="1" ColumnSpacing="16" RowSpacing="12">
    <Grid.ColumnDefinitions>
-    <ColumnDefinition Width="1.3*" />
-    <ColumnDefinition x:Name="HomeNewsPostsColumn" Width="1.7*" />
+    <ColumnDefinition Width="1.2*" />
+    <ColumnDefinition x:Name="HomeNewsPostsColumn" Width="1.8*" />
    </Grid.ColumnDefinitions>
    <Grid.RowDefinitions>
     <RowDefinition Height="Auto" />
@@ -145,7 +329,7 @@
    </Grid.RowDefinitions>
    <Grid RowSpacing="6">
     <Grid.RowDefinitions>
-     <RowDefinition Height="160" />
+     <RowDefinition x:Name="HomeBannerHeight" Height="144" />
     </Grid.RowDefinitions>
     <Border Background="{ThemeResource SubtlePanelBrush}" CornerRadius="10">
      <Grid>
@@ -188,26 +372,11 @@
  </Grid>
 </Border>
 
-       <Grid x:Name="HomeCardsGrid" ColumnSpacing="16" RowSpacing="16"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="HomeCommunityColumn" Width="*"/></Grid.ColumnDefinitions>
-        <Border Style="{StaticResource CardStyle}"><StackPanel Spacing="12">
-         <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE735;" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/><TextBlock Text="原神游戏签到" FontSize="20" FontWeight="SemiBold"/></StackPanel>
-         <TextBlock Text="领取每日签到奖励，今日已签到的角色自动跳过。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-         <ComboBox x:Name="GameRoles" HorizontalAlignment="Stretch" PlaceholderText="登录后自动读取绑定角色"/>
-         <local:WrapPanel ItemSpacing="10" LineSpacing="10"><Button x:Name="GameSignButton" Content="一键游戏签到" Style="{StaticResource PrimaryActionStyle}" Click="GameSign_Click"/><Button x:Name="ReadRolesButton" Content="读取角色" Click="ReadRoles_Click"/></local:WrapPanel>
-         <HyperlinkButton Content="官方签到页" HorizontalAlignment="Left" Click="OfficialGame_Click" Padding="0"/>
-        </StackPanel></Border>
-        <Border x:Name="HomeCommunityCard" Grid.Column="1" Style="{StaticResource CardStyle}"><StackPanel Spacing="12">
-         <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE902;" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/><TextBlock Text="米游社原神社区" FontSize="20" FontWeight="SemiBold"/></StackPanel>
-         <TextBlock Text="仅签到原神社区，米游币按平台规则发放。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-         <TextBlock Text="沿用已保存的登录；遇到验证码时，点击下方验证按钮亲自完成。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-         <local:WrapPanel ItemSpacing="10" LineSpacing="10"><Button x:Name="CommunitySignButton" Content="一键社区签到" Style="{StaticResource PrimaryActionStyle}" Click="CommunitySign_Click"/><Button x:Name="CommunityVerifyButton" Content="验证社区签到" Click="CommunityVerify_Click"/></local:WrapPanel>
-         <HyperlinkButton Content="打开原神社区" HorizontalAlignment="Left" Click="OfficialCommunity_Click" Padding="0"/>
-        </StackPanel></Border>
-       </Grid>
-       <Border Style="{StaticResource CardStyle}"><StackPanel Spacing="14"><TextBlock Text="签到记录" Style="{StaticResource SubtitleTextBlockStyle}"/>
-        <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="200"/><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="类型" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="1" Text="账号 / 角色" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="2" Text="状态" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="3" Text="说明" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></Grid>
-        <ListView x:Name="SignResults" MinHeight="16" MaxHeight="200" SelectionMode="None"><ListView.ItemTemplate><DataTemplate><Grid Padding="0,8" ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="200"/><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Kind}"/><TextBlock Grid.Column="1" Text="{Binding Target}" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="2" Text="{Binding Status}"/><TextBlock Grid.Column="3" Text="{Binding Detail}" TextWrapping="Wrap"/></Grid></DataTemplate></ListView.ItemTemplate></ListView>
+       <Border x:Name="HomeSignResultsCard" Grid.Row="2" Style="{StaticResource CardStyle}"><StackPanel Spacing="14"><TextBlock Text="签到记录" FontSize="18" FontWeight="SemiBold"/>
+        <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width=".9*"/><ColumnDefinition Width="1.5*"/><ColumnDefinition Width=".9*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="类型" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="1" Text="账号 / 角色" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="2" Text="状态" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="3" Text="说明" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></Grid>
+        <ListView x:Name="SignResults" MinHeight="16" MaxHeight="200" SelectionMode="None"><ListView.ItemTemplate><DataTemplate><Grid Padding="0,8" ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width=".9*"/><ColumnDefinition Width="1.5*"/><ColumnDefinition Width=".9*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Kind}"/><TextBlock Grid.Column="1" Text="{Binding Target}" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="2" Text="{Binding Status}"/><TextBlock Grid.Column="3" Text="{Binding Detail}" TextWrapping="Wrap"/></Grid></DataTemplate></ListView.ItemTemplate></ListView>
        </StackPanel></Border>
+       </Grid>
       </StackPanel>
      </ScrollViewer>
      <Grid x:Name="LauncherPage" Visibility="Collapsed" RowSpacing="12">
@@ -661,9 +830,9 @@
       <Border x:Name="DataTimelineCard" Grid.Row="2" Style="{StaticResource CardStyle}" Visibility="Collapsed" Padding="16"><Grid RowSpacing="12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><local:WrapPanel ItemSpacing="12" LineSpacing="10"><TextBlock x:Name="DataTimelineStatus" Text="正在打开活动时间轴…" VerticalAlignment="Center" TextWrapping="Wrap"/><Button Content="刷新时间轴" Click="DataTimelineRefresh_Click"/><HyperlinkButton Content="在浏览器打开" Click="DataTimelineOpen_Click"/></local:WrapPanel><Grid x:Name="DataTimelineHost" Grid.Row="1"/></Grid></Border>
      </Grid>
      <ScrollViewer x:Name="FaqPage" Visibility="Collapsed"><Border Style="{StaticResource CardStyle}"><StackPanel x:Name="FaqSections" Spacing="14"><TextBlock Text="FAQ · 常见问题" Style="{StaticResource PageTitle}"/></StackPanel></Border></ScrollViewer>
-     <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed"><StackPanel Spacing="18"><Border Style="{StaticResource CardStyle}" Padding="18"><TextBlock Text="设置" Style="{StaticResource PageTitle}"/></Border><Border Style="{StaticResource CardStyle}"><StackPanel Spacing="16"><TextBlock Text="外观" Style="{StaticResource SubtitleTextBlockStyle}"/><ComboBox x:Name="ThemeChoice" Header="应用主题" SelectionChanged="ThemeChoice_Changed"><ComboBoxItem Content="跟随 Windows 系统" Tag="system" IsSelected="True"/><ComboBoxItem Content="浅色" Tag="light"/><ComboBoxItem Content="深色" Tag="dark"/></ComboBox><TextBlock Text="原生 WinUI 3 控件、圆角卡片与系统字体。" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></Border><Border Style="{StaticResource CardStyle}"><StackPanel Spacing="12"><TextBlock Text="数据" Style="{StaticResource SubtitleTextBlockStyle}"/><TextBlock x:Name="DataDirectoryText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><Button Content="打开数据文件夹" Click="DataFolder_Click" HorizontalAlignment="Left"/></StackPanel></Border><Border Style="{StaticResource CardStyle}"><StackPanel Spacing="10"><TextBlock Text="原神小助手" Style="{StaticResource SubtitleTextBlockStyle}"/><TextBlock Text="作者 Ricardo.CHEN"/></StackPanel></Border></StackPanel></ScrollViewer>
+     <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed"><StackPanel Spacing="18"><Border Style="{StaticResource CardStyle}" Padding="18"><TextBlock Text="设置" Style="{StaticResource PageTitle}"/></Border><Border Style="{StaticResource CardStyle}"><StackPanel Spacing="16"><TextBlock Text="外观" Style="{StaticResource SubtitleTextBlockStyle}"/><ComboBox x:Name="ThemeChoice" Header="应用主题" SelectionChanged="ThemeChoice_Changed"><ComboBoxItem Content="跟随 Windows 系统" Tag="system" IsSelected="True"/><ComboBoxItem Content="浅色" Tag="light"/><ComboBoxItem Content="深色" Tag="dark"/></ComboBox><ToggleSwitch x:Name="GlassChoice" Header="液态玻璃面板" IsOn="True" OnContent="开启" OffContent="关闭" Toggled="GlassChoice_Toggled"/><StackPanel MaxWidth="420" HorizontalAlignment="Left" Spacing="4"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="浅色面板不透明度"/><TextBlock x:Name="GlassOpacityValue" Grid.Column="1" Text="58%"/></Grid><Slider x:Name="GlassOpacityChoice" Width="360" Maximum="90" Minimum="40" Value="58" StepFrequency="1" TickFrequency="10" AutomationProperties.Name="浅色面板不透明度，数值越低越透明" ValueChanged="GlassOpacity_Changed"/><TextBlock Text="数值越低，背景越明显；调高可让文字更清楚。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel><TextBlock Text="面板透出模糊的原神背景；关闭可使用实色。Windows 关闭透明效果或开启高对比度时自动使用实色。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></Border><Border Style="{StaticResource CardStyle}"><StackPanel Spacing="12"><TextBlock Text="数据" Style="{StaticResource SubtitleTextBlockStyle}"/><TextBlock x:Name="DataDirectoryText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><Button Content="打开数据文件夹" Click="DataFolder_Click" HorizontalAlignment="Left"/></StackPanel></Border><Border Style="{StaticResource CardStyle}"><StackPanel Spacing="10"><TextBlock Text="原神小助手" Style="{StaticResource SubtitleTextBlockStyle}"/><TextBlock Text="作者 Ricardo.CHEN"/></StackPanel></Border></StackPanel></ScrollViewer>
     </Grid>
-    <Border Grid.Row="2" Background="#EA111926" RequestedTheme="Dark" CornerRadius="10" Padding="14,9"><StackPanel Orientation="Horizontal" Spacing="10"><ProgressRing x:Name="BusyRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed"/><TextBlock x:Name="StatusText" Text="准备就绪" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></StackPanel></Border>
+    <Border Grid.Row="2" Background="#E8111926" RequestedTheme="Dark" CornerRadius="8" Padding="12,6"><StackPanel Orientation="Horizontal" Spacing="10"><ProgressRing x:Name="BusyRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed"/><TextBlock x:Name="StatusText" Text="准备就绪" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></StackPanel></Border>
    </Grid>
   </NavigationView>
  </Grid>
