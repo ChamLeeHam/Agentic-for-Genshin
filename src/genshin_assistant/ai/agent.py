@@ -242,6 +242,7 @@ class HarnessAgent:
                     'review_status':run.review_status,'format_status':run.format_status,
                     **({'rag':outcome['rag']} if (rag_active or public_context) and 'rag' in outcome else {}),
                     **({'_after_answer':outcome['_after_answer']} if (rag_active or public_context) and '_after_answer' in outcome else {}),
+                    **({'business_action':outcome['business_action']} if pipeline.enabled and 'business_action' in outcome else {}),
                     'stage_calls':{s:v['model_calls'] for s,v in usage['stages'].items() if v['model_calls']},'commit_allowed':commit_allowed,'route':run.route}
         except GraphRecursionError:
             error=AgentError('Agent 已达到本次执行上限，请缩小问题后再试。');raise error from None

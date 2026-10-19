@@ -417,6 +417,7 @@ class LLMClient:
                     'harness':True,'run_id':result['run_id'],'reported_tokens':result['reported_tokens'],
                     'usage_complete':result['usage_complete'],'usage':result['usage'],'context_compacted':result['context_compacted'],
                     **({'rag':result['rag']} if 'rag' in result else {}),
+                    **({'business_action':result['business_action']} if 'business_action' in result else {}),
                     **({'_after_answer':result['_after_answer']} if '_after_answer' in result else {}),
                     **{key:result[key] for key in ('pipeline','intent','review_status','format_status','stage_calls','commit_allowed','route')}}
         except AgentError as exc:raise LLMError(str(exc),code=exc.code,failure_category=category(exc)) from None

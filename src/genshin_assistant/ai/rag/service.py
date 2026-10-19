@@ -6,6 +6,7 @@ from pathlib import Path
 from genshin_assistant.ai.rag.evidence import INDEX_PROMPT,source_paragraphs,parse_evidence
 from genshin_assistant.ai.context import AgentError
 from genshin_assistant.ai.model_tasks import ModelTask
+from genshin_assistant.ai.business import panel_analysis_request,business_request
 from genshin_assistant.ai.routing import RoutePlan,business_command,greeting,forbids_web
 from genshin_assistant.ai.rag.store import GuideChunk,LazyWriter,source_name_aliases,space_name
 from genshin_assistant.ai.rag.temporal import matches_version,evidence_metadata,source_metadata
@@ -147,7 +148,7 @@ def eligible(messages):
     # Keep private-account operations, image analysis, generic questions and
     # history-only followups out of the shared public corpus.
     question = messages[-1]['content']
-    if any(isinstance(row['content'],list) for row in messages) or not isinstance(question,str) or business_command(question) or greeting(question): return False
+    if any(isinstance(row['content'],list) for row in messages) or not isinstance(question,str) or business_command(question) or greeting(question) or panel_analysis_request(question) or business_request(question,model=True) is not None: return False
     return guide_question(contextual_question(messages))
 
 
