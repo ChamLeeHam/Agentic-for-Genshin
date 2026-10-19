@@ -484,6 +484,29 @@ class RagIntegrationTests(unittest.TestCase):
         self.assertIn('合成游戏',result['text'])
         self.assertEqual(result['model_calls'],1)
         self.store.upsert.assert_not_called()
+    def test_game_scope_uses_exact_spelling_source_instead_of_normalizing_a_quote(self):
+        traditional={**SOURCE,'title':'《異遊戲》陳千語攻略','url':'https://example.org/traditional',
+                     'content':'《異遊戲》陳千語攻略。'+TEXT}
+        exact={**SOURCE,'title':'《其他游戏》陈千语攻略','url':'https://example.org/exact',
+               'content':'《其他游戏》陈千语攻略。'+TEXT}
+        self.client.agent.search.search.return_value={'status':'ok','results':[traditional,exact]}
+        self.http.post.return_value=response(json.dumps({'game_name':'其他游戏','source_id':'S2','quote':'《其他游戏》陈千语攻略'}))
+        result=self.client.chat([{'role':'user','content':'陈千语怎么养？'}])
+        self.assertEqual(result['rag']['status'],'outside_game')
+        scope=self.http.post.call_args.kwargs['json']['messages'][-1]['content']
+        self.assertNotIn('陳千語',scope);self.assertIn('陈千语',scope)
+        self.store.upsert.assert_not_called()
+
+    def test_comparison_checks_draft_conditions_with_main_model_and_source_text(self):
+        source={**SOURCE,'title':'原神 刻晴与甘雨比较','content':'刻晴与甘雨的队友和条件。'+TEXT}
+        self.client.agent.search.search.return_value={'status':'ok','results':[source]}
+        self.http.post.side_effect=[response('同一条件下既推荐又不推荐。[S1]'),response('按队友条件分别选择，缺少量化对比。[S1]')]
+        result=self.client.chat([{'role':'user','content':'刻晴和甘雨二选一怎么选？'}])
+        self.assertTrue(result['rag']['comparison_review'])
+        self.assertIn('按队友条件分别选择',result['text']);self.assertNotIn('既推荐又不推荐',result['text'])
+        self.assertEqual(result['model_calls'],2)
+        self.assertTrue(all(call.kwargs['json']['model']==self.client.config['model'] for call in self.http.post.call_args_list))
+
     def test_equipment_attributes_without_a_reference_source_request_data_verification(self):
         self.store.query.return_value=[{**full_hits()[0],'section':'圣遗物','text':'合成套装4件套提供特定属性，只有社区攻略提供了这项说明。'}]
         self.http.post.return_value=response(indexed('以补查资料为准',topic='刻晴'))

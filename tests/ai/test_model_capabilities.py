@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 from genshin_assistant.ai.client import LLMClient, LLMError
+from genshin_assistant.ai.model_tasks import ModelTask
 from genshin_assistant.ai.capabilities import advertised, FEATURES
 from genshin_assistant.application.native_service import AssistantService
 from genshin_assistant.common.secure_store import protected_bytes
@@ -167,7 +168,7 @@ class ModelCapabilityTests(unittest.TestCase):
         self.save(vision='enabled')
         settings={**self.client.config,'model':'text-only-role'}
         with self.assertRaisesRegex(LLMError,'图片能力尚未确认'):
-            self.client._agent_completion([],None,time.monotonic()+10,settings,1,lambda:None)
+            self.client._agent_completion([],None,time.monotonic()+10,settings,1,lambda:None,task=ModelTask.ANSWER_GENERATION)
         self.http.post.assert_not_called()
 
     def test_stream_unsupported_uses_json_without_stream_options(self):
@@ -191,7 +192,7 @@ class ModelCapabilityTests(unittest.TestCase):
     def test_explicit_tools_unsupported_never_sends_tool_schema(self):
         self.save(tools='disabled')
         with self.assertRaisesRegex(LLMError,'不支持工具调用'):
-            self.client._agent_completion([],['tool-schema'],time.monotonic()+10,self.client.config,0,lambda:None)
+            self.client._agent_completion([],['tool-schema'],time.monotonic()+10,self.client.config,0,lambda:None,task=ModelTask.ANSWER_GENERATION)
         self.http.post.assert_not_called()
         self.client.test(); self.assertNotIn('tools',self.http.post.call_args.kwargs['json'])
 

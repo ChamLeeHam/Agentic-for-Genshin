@@ -1,0 +1,118 @@
+[
+  {
+    "label": "old-keqing",
+    "question": "刻晴现在怎么养？我零命，没有专武，主要打激化，武器、圣遗物和配队怎么选？"
+  },
+  {
+    "label": "old-ganyu",
+    "question": "甘雨现在还值得养吗？我想兼顾融化和冻结，装备和队伍有什么区别？"
+  },
+  {
+    "label": "new-odetta",
+    "question": "奥黛塔怎么养？武器、圣遗物、配队和操作有什么要注意的？"
+  },
+  {
+    "label": "new-visna",
+    "question": "薇斯纳怎么养？零命没有专武，给我一个能用的配队和循环。"
+  },
+  {
+    "label": "follow-skirk",
+    "question": "丝柯克怎么养？零命无专武，主要想知道配队和循环。",
+    "session": "switch"
+  },
+  {
+    "label": "follow-voyanisha",
+    "question": "沃雅妮莎呢？",
+    "session": "switch"
+  },
+  {
+    "label": "follow-same-team",
+    "question": "她能和丝柯克同队吗？",
+    "session": "switch"
+  },
+  {
+    "label": "follow-choice",
+    "question": "这两个人我只能抽一个，怎么选？",
+    "session": "switch"
+  },
+  {
+    "label": "typo-funingna",
+    "question": "芙宁那零命怎么配队？生命杯和水伤杯怎么选？"
+  },
+  {
+    "label": "typo-voyanisha",
+    "question": "沃亚妮莎的武器和圣遗物怎么选？"
+  },
+  {
+    "label": "typo-skirk",
+    "question": "斯苛刻能用四星武器吗？怎么配队？"
+  },
+  {
+    "label": "unreleased-ronova",
+    "question": "若娜瓦怎么配队？武器和圣遗物怎么选？"
+  },
+  {
+    "label": "unreleased-anastasia",
+    "question": "安娜斯塔夏怎么养？给个队伍和输出循环。"
+  },
+  {
+    "label": "other-chenqianyu",
+    "question": "陈千语怎么养？配队和装备怎么选？"
+  },
+  {
+    "label": "other-jingliu",
+    "question": "镜流零命怎么配队？圣遗物和武器怎么选？"
+  },
+  {
+    "label": "story-ronova",
+    "question": "若娜瓦是谁？她在剧情里起什么作用？",
+    "session": "story"
+  },
+  {
+    "label": "story-why",
+    "question": "她为什么这么做？",
+    "session": "story"
+  },
+  {
+    "label": "story-anastasia",
+    "question": "安娜斯塔夏呢？她的身份和目的是什么？",
+    "session": "story"
+  },
+  {
+    "label": "explicit-search",
+    "question": "搜一下刻晴现在的激化队怎么配，顺便比较一下不同来源的条件。"
+  },
+  {
+    "label": "jev-analysis",
+    "question": "如果我只想轻松玩，不追求深渊成绩，应该怎么决定抽喜欢的角色还是强力辅助？"
+  },
+  {
+    "label": "version-compare",
+    "question": "甘雨在6.0版本和现在的配队建议有哪些变化？"
+  },
+  {
+    "label": "repeat-keqing",
+    "question": "刻晴激化队没有五星武器的话，怎么选武器和圣遗物？"
+  },
+  {
+    "label": "jev-knowledge",
+    "question": "帮我分析一下，角色养成时应该怎么权衡暴击率和暴击伤害？"
+  },
+  {
+    "label": "jev-ambiguous",
+    "question": "帮我比较一下这两种思路，哪个更适合新手？"
+  },
+  {
+    "label": "jev-followup",
+    "question": "我想了解刚才提到的充能问题，可以解释一下吗？",
+    "session": "jev"
+  },
+  {
+    "label": "jev-explicit-search",
+    "question": "搜索原神最近一期版本公告，概括主要变化。"
+  },
+  {
+    "label": "jev-pure-explanation",
+    "question": "解释一下为什么先做规划再执行通常更省事？"
+  }
+]

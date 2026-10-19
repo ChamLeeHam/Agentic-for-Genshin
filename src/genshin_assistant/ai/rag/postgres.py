@@ -145,6 +145,7 @@ class PostgresCollection:
                 metadata->>'url' AS url, min((metadata->>'fetched_at')::bigint) AS stamp,
                 count(*) AS chunks, sum(length(document)) AS chars
             FROM ga_rag_chunks WHERE namespace=%s AND space=%s
+                AND coalesce(metadata->>'review_status','legacy')<>'stable'
                 AND metadata->>'url' NOT LIKE 'https://genshin-db-api.vercel.app/api/v5/%%' GROUP BY 1,2,3
         ), ranked AS (
             SELECT *, row_number() OVER w AS position,
@@ -155,6 +156,7 @@ class PostgresCollection:
             SELECT topic,section,url FROM ranked
             WHERE position<=%s AND total_chunks<=%s AND total_chars<=%s
         ) DELETE FROM ga_rag_chunks c WHERE c.namespace=%s AND c.space=%s
+            AND coalesce(c.metadata->>'review_status','legacy')<>'stable'
             AND NOT EXISTS (SELECT 1 FROM kept k WHERE k.topic=c.metadata->>'topic'
                 AND k.section=c.metadata->>'section' AND k.url=c.metadata->>'url')''',
             (self.client.namespace,self.name,MAX_FACET_CHUNKS,MAX_FACET_CHARS,
@@ -192,8 +194,10 @@ class PostgresCollection:
             return '('+' AND '.join(p[0] for p in parts)+')',[v for p in parts for v in p[1]]
         clauses=[];params=[]
         for field,value in where.items():
-            if field not in ('fetched_at','topic','url','section','identity_quote'):raise ValueError('Unsupported metadata filter')
-            column="(metadata->>'"+field+"')"+('::bigint' if field=='fetched_at' else '')
+            if field not in ('fetched_at','topic','url','section','identity_quote','review_status','release_id','applicable_version','entry_id',
+                             'source_published_at','source_updated_at','verified_at','game_version_from','game_version_to','release_status','update_policy'):raise ValueError('Unsupported metadata filter')
+            column="(metadata->>'"+field+"')"+('::bigint' if field in ('fetched_at','source_published_at','source_updated_at','verified_at') else '')
+            if field=='review_status':column="coalesce(metadata->>'review_status','legacy')"
             for op,operand in (value.items() if isinstance(value,dict) else [('$eq',value)]):
                 if op=='$in':clauses.append(column+' = ANY(%s)');params.append(list(operand))
                 else:

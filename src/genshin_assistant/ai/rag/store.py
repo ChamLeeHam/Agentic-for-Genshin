@@ -1,10 +1,11 @@
 """Shared guide retrieval policy and bounded lazy writer. Public documents only."""
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from pathlib import Path
 import hashlib,json,queue,threading,time,re
 from urllib.parse import unquote,urlsplit
 from collections import OrderedDict
 from genshin_assistant.ai.rag.identity import equipment_data_source
+from genshin_assistant.ai.rag.temporal import review_reason,source_rank,version,FIELDS
 
 # Whole sources are evicted, never individual tails containing qualifications.
 MAX_FACET_SOURCES=8
@@ -34,6 +35,20 @@ class GuideChunk:
     identity_quote: str = ""
     aliases: str = "[]"
     content_kind: str = "summary"
+    review_status: str = "legacy"
+    release_id: str = ""
+    applicable_version: str = ""
+    source_sha256: str = ""
+    entry_id: str = ""
+    coverage_points: str = "[]"
+    source_published_at: int = 0
+    source_updated_at: int = 0
+    verified_at: int = 0
+    game_version_from: str = ""
+    game_version_to: str = ""
+    release_status: str = "unknown"
+    update_policy: str = "version_environment"
+    dependencies: str = "[]"
 
 
 def space_name(configuration):
@@ -69,21 +84,37 @@ class GuideStore:
         canonical=names.get(topic,topic)
         return {'topic':{'$in':list({canonical,topic,*[n for n,c in names.items() if c==canonical]})}}
 
+    def _read_filter(self, configuration):
+        metadata=self.collection(configuration).metadata or {}
+        baseline=metadata.get('baseline',{}) if isinstance(metadata,dict) else {}
+        active=baseline.get('release_id')
+        requested=configuration.get('_requested_versions',())
+        releases=[r['release_id'] for r in metadata.get('releases',{}).values()]
+        if requested and releases:status={'$and':[{'review_status':'stable'},{'release_id':{'$in':releases}}]}
+        else:status={'$and':[{'review_status':'stable'},{'release_id':active}]} if active else {'review_status':'legacy'}
+        if requested and releases:return status
+        return {'$and':[{'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}},status]}
+
     def query(self, configuration, vector, *, topic=None, sections=(), expand=False):
         with self.lock:
             collection = self.collection(configuration)
             count=collection.count()
             if not count: return []
-            cutoff = int(time.time()) - configuration['max_age_days'] * 86400
-            where=({'$and':[{'fetched_at':{'$gte':cutoff}},self._topic_filter(configuration,topic)]} if topic else {'fetched_at':{'$gte':cutoff}})
+            where=self._read_filter(configuration)
+            if topic:where={'$and':[where,self._topic_filter(configuration,topic)]}
             if sections:where={'$and':[where,{'section':{'$in':list(sections)}}]}
             rows = collection.query(query_embeddings=[vector], n_results=min(count,configuration['top_k']*8),
                                     where=where,include=['documents','metadatas','distances'])
+        policy_metadata=collection.metadata or {}
+        targets=configuration.get('_requested_versions') or [policy_metadata.get('current_game_version') or policy_metadata.get('baseline',{}).get('game_version','')]
+        gameplay=configuration.get('_corpus','guides-v4-zh')=='guides-v4-zh'
+        def usable(row):
+            return not gameplay or any(not review_reason(row,policy_metadata,target,int(time.time()),configuration['max_age_days'],historical=bool(configuration.get('_requested_versions'))) for target in targets)
         hits = [];seen=set()
         for text, metadata, distance in zip(rows['documents'][0], rows['metadatas'][0], rows['distances'][0]):
-            if equipment_data_source(metadata):continue
+            if equipment_data_source(metadata) or not usable(metadata):continue
             score = 1 - distance
-            identity=(metadata.get('url'),metadata.get('section'),text)
+            identity=(metadata.get('url'),metadata.get('section'),metadata.get('release_id'),text)
             if score >= configuration['threshold'] and identity not in seen:
                 seen.add(identity)
                 hits.append({'text':text, 'score':score, **metadata})
@@ -94,13 +125,15 @@ class GuideStore:
             # the same sourced section so token splitting cannot lose an
             # exception/condition, and overview answers can cover all sections.
             groups={}
+            def group_key(meta):
+                return (meta['topic'],meta['section'],meta['url'],meta.get('release_id',''),tuple(meta.get(k) for k in FIELDS))
             with self.lock:
                 offset=0
                 while True:
                     related=collection.get(where=where,limit=256,offset=offset,include=['documents','metadatas'])
                     for text,meta in zip(related['documents'],related['metadatas']):
-                        if equipment_data_source(meta):continue
-                        groups.setdefault((meta['topic'],meta['section'],meta['url']),[]).append((text,meta))
+                        if equipment_data_source(meta) or not usable(meta):continue
+                        groups.setdefault(group_key(meta),[]).append((text,meta))
                     if len(related['documents'])<256:break
                     offset+=256
             expanded=[];used=set()
@@ -110,7 +143,7 @@ class GuideStore:
                 separator='' if all(p[1].get('content_kind') in ('source','source_unindexed') for p in pieces) else '\n'
                 return separator.join(p[0] for p in pieces)
             for anchor in hits:
-                key=(anchor['topic'],anchor['section'],anchor['url'])
+                key=group_key(anchor)
                 if key in used:continue
                 pieces=sorted(groups.get(key,[]),key=lambda p:p[1].get('chunk_index',0))
                 expanded.append({**anchor,'text':joined(pieces) or anchor['text']});used.add(key)
@@ -121,22 +154,22 @@ class GuideStore:
             hits=expanded
         if sections:
             hits=[h for h in hits if h.get('section') in sections]
-        # Similarity gates relevance; recency ranks the surviving public sources.
+        # Similarity gates relevance; verification and source dates rank survivors.
         # A fetch timestamp is not a publication date or a game version.
-        hits.sort(key=lambda h:(-h.get('fetched_at',0),-(h.get('score') or 0),h.get('url','')))
+        hits.sort(key=source_rank)
         selected=[]
         # Cover the requested facets first, then retain a second public source
         # per facet. A single high-scoring source can hide a contradictory
         # condition that is present in another cached source.
         for _ in range(2 if expand else 1):
             for section in sections:
-                urls={h.get('url') for h in selected if h.get('section')==section}
-                match=next((h for h in hits if h.get('section')==section and h.get('url') not in urls and h not in selected),None)
+                urls={(h.get('url'),h.get('release_id')) for h in selected if h.get('section')==section}
+                match=next((h for h in hits if h.get('section')==section and (h.get('url'),h.get('release_id')) not in urls and h not in selected),None)
                 if match:selected.append(match)
         limit=max(configuration['top_k'],len(sections)*2) if expand else configuration['top_k']
         result=[];size=0;seen=set();bodies=set()
         for hit in (selected+[h for h in hits if h not in selected]):
-            identity=(hit.get('url'),hit.get('section'),hit['text'])
+            identity=(hit.get('url'),hit.get('section'),hit.get('release_id'),hit['text'])
             if identity in seen or len(result)>=limit:continue
             body=hit['text'].removeprefix(f"{hit.get('topic',topic)} · {hit.get('section')}\n")
             content=(hit.get('url'),body)
@@ -145,19 +178,39 @@ class GuideStore:
             result.append(hit);seen.add(identity);bodies.add(content);size+=additional
         return result
 
+    def record_version_event(self, configuration, *, game_version, kind, entities):
+        if not version(game_version) or kind not in ('equipment_added','teammate_added','mechanics_changed'):
+            raise ValueError('版本变更事件无效。')
+        if not isinstance(entities,list) or not 1<=len(entities)<=100 or any(not isinstance(n,str) or not 1<=len(n)<=80 for n in entities):
+            raise ValueError('须明确列出受影响的角色、装备或关系依赖。')
+        with self.lock:
+            collection=self.collection(configuration)
+            with self.client.transaction():
+                self.client.execute('SELECT 1 FROM ga_rag_spaces WHERE namespace=%s AND name=%s FOR UPDATE',(self.namespace,collection.name))
+                metadata=dict(collection.metadata or {});events=list(metadata.get('version_events',[]))
+                current=metadata.get('current_game_version') or metadata.get('baseline',{}).get('game_version')
+                if current and version(game_version)<version(current):raise ValueError('变更事件不能倒退当前版本。')
+                event={'game_version':game_version,'kind':kind,'entities':sorted(set(entities)),'recorded_at':int(time.time())}
+                previous=next((e for e in events if all(e[k]==event[k] for k in ('game_version','kind','entities'))),None)
+                if previous:return previous
+                if len(events)>=128:raise ValueError('版本事件已满；请先维护知识库，不能丢弃复核记录。')
+                collection.modify({**metadata,'current_game_version':game_version,'version_events':[*events,event]})
+            self.topic_cache.clear()
+        return event
+
     def has_guides(self, configuration, topic=None):
         with self.lock:
-            where={'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}}
+            where=self._read_filter(configuration)
             if topic:where={'$and':[where,self._topic_filter(configuration,topic)]}
             return bool(self.collection(configuration).get(where=where,limit=1,include=[])['ids'])
 
     def learned_profiles(self, configuration):
         by_name={};offset=0
         with self.lock:
-            cutoff=int(time.time())-configuration['max_age_days']*86400
             collection=self.collection(configuration)
+            visible=self._read_filter(configuration)
             while True:
-                rows=collection.get(where={'$and':[{'identity_quote':{'$ne':''}},{'fetched_at':{'$gte':cutoff}}]},
+                rows=collection.get(where={'$and':[{'identity_quote':{'$ne':''}},visible]},
                                     limit=256,offset=offset,include=['metadatas'])
                 for row in rows['metadatas']:
                     name=row['topic'];previous=by_name.get(name)
@@ -171,11 +224,13 @@ class GuideStore:
     def _topic_rows(self, configuration):
         result=[];offset=0
         with self.lock:
-            identity=(space_name(configuration),configuration['max_age_days'])
+            metadata=self.collection(configuration).metadata or {}
+            active=metadata.get('baseline',{}).get('release_id') if isinstance(metadata,dict) else None
+            identity=(space_name(configuration),configuration['max_age_days'],active,tuple(configuration.get('_requested_versions',())))
             cached=self.topic_cache.get(identity)
             if cached and time.monotonic()-cached[0]<5:return cached[1]
             collection=self.collection(configuration)
-            where={'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}}
+            where=self._read_filter(configuration)
             while True:
                 rows=collection.get(where=where,limit=256,offset=offset,include=['metadatas'])
                 result.extend(rows['metadatas'])
@@ -214,22 +269,26 @@ class GuideStore:
         if len(chunks) != len(vectors): raise ValueError('Chunk/vector count differs')
         # One ID per public source/topic/section/chunk index: refresh replaces old
         # claims instead of accumulating conflicting historical variants.
-        ids=[]; groups={};indices=[]
+        ids=[];groups={};indices=[]
         for c in chunks:
-            group=(c.url,c.topic,c.section); index=groups.get(group,0); groups[group]=index+1
-            indices.append(index)
-            ids.append(hashlib.sha256(json.dumps([*group,index],ensure_ascii=False).encode()).hexdigest())
-        metadata = [{'title':c.title,'url':c.url,'fetched_at':c.fetched_at,'topic':c.topic,'section':c.section,'identity_quote':c.identity_quote,'aliases':c.aliases,'chunk_index':i,'content_kind':c.content_kind} for c,i in zip(chunks,indices)]
+            group=(c.url,c.topic,c.section,c.review_status,c.release_id)
+            index=groups.get(group,0);groups[group]=index+1;indices.append(index)
+            identity=[*group[:3],index] if c.review_status=='legacy' else [*group,index]
+            ids.append(hashlib.sha256(json.dumps(identity,ensure_ascii=False).encode()).hexdigest())
+        metadata=[{**{k:v for k,v in c.__dict__.items() if k!='text'},'chunk_index':i} for c,i in zip(chunks,indices)]
         with self.lock:
-            self.topic_cache.clear()
-            collection=self.collection(configuration)
-            collection.upsert(ids=ids, documents=[c.text for c in chunks], embeddings=vectors, metadatas=metadata)
+            self.topic_cache.clear();collection=self.collection(configuration)
+            collection.upsert(ids=ids,documents=[c.text for c in chunks],embeddings=vectors,metadatas=metadata)
             keep=set(ids)
-            for url,topic,section in groups:
-                previous=collection.get(where={'$and':[{'url':url},{'topic':topic},{'section':section}]},include=[])
+            for url,topic,section,status,release in groups:
+                where={'$and':[{'url':url},{'topic':topic},{'section':section},{'review_status':status}]}
+                if release:where['$and'].append({'release_id':release})
+                previous=collection.get(where=where,include=[])
                 obsolete=[identity for identity in previous['ids'] if identity not in keep]
                 if obsolete:collection.delete(ids=obsolete)
-            collection.delete(where={'fetched_at':{'$lt':int(time.time())-configuration['max_age_days']*86400}})
+            collection.delete(where={'$and':[{'review_status':{'$ne':'stable'}},
+                {'fetched_at':{'$lt':int(time.time())-configuration['max_age_days']*86400}}]})
+
 
 
 class LazyWriter:
@@ -265,6 +324,10 @@ class LazyWriter:
             if self.closed:return 'closed'
             if generation is None:generation=self.generation
             if generation!=self.generation:return 'cancelled'
+            # Runtime gameplay evidence is a candidate, never an approved base.
+            # Public identity/story corpora retain their independent cache policy.
+            if configuration.get('_corpus','guides-v4-zh')=='guides-v4-zh':
+                chunks=tuple(replace(c,review_status='pending',release_id='',applicable_version='',source_sha256='',entry_id='',coverage_points='[]') for c in chunks)
             fingerprint=self._fingerprint(configuration,chunks,generation)
             if fingerprint in self.pending:return 'pending'
             try:self.jobs.put_nowait((fingerprint,dict(configuration),tuple(chunks),embeddings,guard,generation))

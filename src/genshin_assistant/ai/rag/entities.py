@@ -44,7 +44,8 @@ def rewritten(question,topic):
     qualifiers=list(gameplay_terms(question))
     if '专武' in question and re.search(r'叫什么|名称|名字|哪把',question):qualifiers.append('专武名称')
     qualifiers+=re.findall(r'(?:不带|不用|没有|没抽|缺少)[^，,。；;？?！!\s]{1,16}',question)
-    return '原神 '+topic+' '+' '.join([*partners,*qualifiers,*terms])+' 中文攻略'
+    current=['当前版本'] if re.search(r'现在|目前|当前|最新',question) else []
+    return '原神 '+topic+' '+' '.join([*partners,*qualifiers,*terms,*current])+' 中文攻略'
 
 
 def same_team_question(question):
@@ -85,9 +86,14 @@ def name_hint(question):
     text=re.sub(r'^(?:那么|那麼|请问|請問|我想了解|我想知道|原神\s*)', '', question.strip()).strip()
     if constraint_followup(text):return None
     text=re.split(r'[，,。；;？?]',text,maxsplit=1)[0]
-    match=re.match(r'([\u4e00-\u9fff]{2,12}?)(?:在原神(?:里|中)?|的|\s)*(?:攻略|养成|培养|怎么玩|怎么养|怎么培养|怎么用|怎么样|怎么配队|如何配队|配队|适合什么队伍|现在适合|没有专武|没专武|无专武|(?:用|带|选)什么(?:武器|圣遗物)|(?:武器|圣遗物|配装|配队|天赋|操作|循环|机制|命座)(?:呢|怎么选|怎么用)?|呢)(?=$|[\s？?！!，,。；;、]|还是|有没有|有什么|该|要|更|能|我|和|与|怎么|如何)',text)
+    equipment=re.match(r'([\u4e00-\u9fff]{2,12}?)(?:能用|可以用)(?:[三四五345]星|武器|专武|聖遺物|圣遗物)',text)
+    if equipment:return equipment[1]
+    partner=re.match(r'([\u4e00-\u9fff]{2,12}?)(?:能|可以|适合|是否能)?(?:和|与|跟).{1,24}(?:同队|配队|组队|搭配|一起)',text)
+    if partner:return partner[1] if partner[1] not in ('她','他','它') else None
+    match=re.match(r'([\u4e00-\u9fff]{2,12}?)(?:在原神(?:里|中)?|的|\s)*(?:能用|可以用|攻略|养成|培养|怎么玩|怎么养|怎么培养|怎么用|怎么样|怎么配队|如何配队|配队|适合什么队伍|现在适合|没有专武|没专武|无专武|(?:用|带|选)什么(?:武器|圣遗物)|(?:武器|圣遗物|配装|配队|天赋|操作|循环|机制|命座)(?:呢|怎么选|怎么用)?|(?:能|可以|适合|是否能)?(?:和|与|跟)|呢)(?=$|[\s？?！!，,。；;、]|还是|有没有|有什么|该|要|更|能|我|和|与|怎么|如何)',text)
     if not match:return None
-    name=match[1]
+    name=re.sub(r'(?:(?:零|[0-6一二三四五六])命|现在|目前|当前|零氪|平民)+$','',match[1])
+    if len(name)<2:return None
     if re.search(r'原神|角色|圣遗物|武器|配队|天赋|养成|游戏|操作|循环|机制|命座|充能|伤害|四星|五星|锻造|这个|那个|上面|刚才|之前|我们|你们|还有|然后',name):return None
     return name
 
@@ -109,6 +115,9 @@ class CharacterResolver:
     def resolve(self,question,configuration,embedding,store,*,deadline,guard):
         # A named opening request defines the target; later teammate mentions
         # and negated ownership must not replace it.
+        pair=re.match(r'^([\u4e00-\u9fff]{2,12}?)(?:与|和|、|vs)([\u4e00-\u9fff]{2,12}?)(?=[，,]|二选一|只能抽|怎么选|哪个|谁|相比|比较)',question,re.I)
+        if pair and re.search(r'二选一|只能抽|怎么选|比较|哪个|谁',question) and not same_team_question(question):
+            return {'status':'multiple','topics':list(pair.groups()),'query':('原神 '+question+' 抽取比较')[:300],'method':'comparison'}
         hint=name_hint(question) if not descriptive(question) else None
         target=hint or question
         named=explicit_names(target)

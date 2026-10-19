@@ -3,6 +3,7 @@ from collections import OrderedDict
 from datetime import datetime,timezone,timedelta
 import re,threading,time
 from genshin_assistant.ai.routing import identity_subject
+from genshin_assistant.ai.rag.temporal import source_metadata,evidence_metadata
 from genshin_assistant.ai.rag.store import GuideChunk,space_name
 from genshin_assistant.tools.providers.search import public_link
 
@@ -24,6 +25,28 @@ def fact_request(question):
     if section=='剧情':
         facet+='：'+next((label for label,pattern in (('关系',r'关系'),('动机',r'目的|动机|为什么'),('作用',r'作用|扮演'),('时间',r'何时|什么时候|时间')) if re.search(pattern,question)),'概况')
     return {'topic':topic,'section':section,'facet':facet,'refresh':refresh}
+
+
+def fact_question(messages):
+    """Carry a public-fact subject through user followups, never AI claims."""
+    subject=None;section=None;current=messages[-1]['content']
+    for row in messages:
+        if row['role']!='user':continue
+        text=row['content']
+        if not isinstance(text,str):return current
+        if subject and re.match(r'^(?:她|他|它)(?:为什么|为何|的(?:目的|动机|身份|背景)|在剧情)',text):
+            facet='剧情动机' if re.search(r'为什么|为何|目的|动机',text) else '剧情'
+            text=subject+'的'+facet+'：'+text
+        elif subject:
+            switch=re.match(r'^([\u4e00-\u9fff]{2,12})呢[？?，,]?(.*)$',text)
+            if switch and (not switch[2] or re.search(r'身份|背景|剧情|目的|动机',switch[2])):
+                suffix='的剧情' if section=='剧情' or switch[2] else '的身份背景'
+                text=switch[1]+suffix+('：'+switch[2] if switch[2] else '')
+        request=fact_request(text)
+        if request:subject=request['topic'];section=request['section']
+        else:subject=None;section=None
+        if row is messages[-1] and request:current=text
+    return current
 
 
 def fact_configuration(configuration,section):
@@ -70,8 +93,8 @@ class PublicEvidenceRequest:
             stamp=min(int(p['fetched_at']) for p in pieces)
             fetched=datetime.fromtimestamp(stamp,timezone(timedelta(hours=8))).isoformat()
             result.append({'id':'S'+str(len(result)+1),'title':pieces[0]['title'],'url':url,'snippet':body[:600],
-                           'content':body,'fetched_at':fetched,
-                           'content_notice':'本机保存的公开来源文字；抓取于 '+fetched+'，不是本轮联网搜索。'})
+                           'content':body,'fetched_at':fetched,**evidence_metadata(pieces[0]),
+                           'content_notice':'本机保存的公开来源文字；抓取于 '+fetched+'，不是本轮联网搜索；来源日期和适用版本未核实，不能由抓取时间推断。'})
         return result
 
     def adequate(self,rows):
@@ -122,7 +145,7 @@ class PublicEvidenceRequest:
             # token splitting remains in LazyWriter; preserve exact boundaries.
             body=body[:12000]
             for start in range(0,len(body),3200):
-                chunks.append(GuideChunk(body[start:start+3200],row['title'],row['url'],now,self.request['topic'],self.request['facet'],content_kind='source'))
+                chunks.append(GuideChunk(body[start:start+3200],row['title'],row['url'],now,self.request['topic'],self.request['facet'],content_kind='source',**source_metadata(row)))
         if not chunks:
             self.report['update']='no_reusable_source';return outcome
         self.report.update(update='scheduled',chunks=len(chunks))

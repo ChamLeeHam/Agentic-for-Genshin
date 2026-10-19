@@ -20,18 +20,23 @@ struct LauncherBackdrop: View {
 }
 struct FloatingGlass: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("liquidGlassEnabled") private var enabled = true
+    @AppStorage("lightPanelOpacity") private var opacity = 0.58
+    private var tint: Color { scheme == .dark ? Color(nsColor: .windowBackgroundColor).opacity(0.35) : Color.white.opacity(min(0.90, max(0.40, opacity))) }
     @ViewBuilder func body(content: Content) -> some View {
-        if reduceTransparency {
+        if !enabled || reduceTransparency || contrast == .increased {
             content.background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
         } else {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
-                content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18))
+                content.glassEffect(.regular.tint(tint), in: RoundedRectangle(cornerRadius: 18))
             } else {
-                content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).background(tint, in: RoundedRectangle(cornerRadius: 18))
             }
             #else
-            content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+            content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).background(tint, in: RoundedRectangle(cornerRadius: 18))
             #endif
         }
     }
