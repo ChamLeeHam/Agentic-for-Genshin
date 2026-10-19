@@ -12,7 +12,8 @@ from genshin_assistant.integrations.miyoushe import SignError,MiyousheClient,ds
 from genshin_assistant.features.signin.verification import binding_key
 
 class NoteError(ValueError):pass
-class NoteVerificationRequired(NoteError):pass
+class NoteVerificationRequired(NoteError):
+    def __init__(self,message,code=None):super().__init__(message);self.code=code
 
 def integer(value,maximum=10000):
     if type(value)is int and 0<=value<=maximum:return value
@@ -90,7 +91,7 @@ class NoteClient(OwnedClient):
                 # excluding the /game_record[/app] base and query parameters.
                 self.challenge_path='/genshin/api/dailyNote';self.trace=trace_header(trace)
                 if code==5003:return self.account_note(role)
-                raise NoteVerificationRequired(f'米游社便笺要求人工验证（{code}），请点击“验证便笺查询”。')
+                raise NoteVerificationRequired(f'米游社便笺要求人工验证（{code}），请点击“验证便笺查询”。',code=code)
             if code in (-100,-111,10001,-10001,-101):raise SignError('便笺登录已过期，请重新扫码登录。','登录过期',code)
             if code!=0:raise NoteError(f'米游社便笺暂时无法读取（代码 {code}）。')
             return obj.get('data')

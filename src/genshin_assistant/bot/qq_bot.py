@@ -4,7 +4,7 @@ Protocol references: tencent-connect/qqbot-nodejs (gateway, token, media)
 and tencent-connect/bot-docs api-v2. Independently implemented.
 """
 from pathlib import Path
-from dataclasses import asdict
+from dataclasses import asdict,replace
 from collections import OrderedDict,deque
 from datetime import datetime
 from urllib.parse import urlparse,quote
@@ -20,10 +20,14 @@ from genshin_assistant.features.battles.records import BattleService,BattleError
 from genshin_assistant.features.panels.showcase import PanelService,PanelError,PRESETS
 from genshin_assistant.bot.miyoushe_panels import MemberPanels,MemberVerificationRequired,PANEL_COMMANDS,PANEL_AUTH_COMMANDS
 from genshin_assistant.bot.community_sign import MemberCommunitySign
+from genshin_assistant.bot.daily_notes import MemberDailyNotes,MemberNoteVerificationRequired,NOTE_COMMANDS,NOTE_VERIFY_COMMANDS
+from genshin_assistant.features.daily_note.service import NoteError
+from genshin_assistant.bot.daily_notes import GuardedSession
 from genshin_assistant.features.signin.history import community_day
 from genshin_assistant.common.concurrency import CommandQueue,RESOURCE_LOCKS
 from genshin_assistant.features.cards.saint_image import saint_grid_slots
 from genshin_assistant.ai.client import LLMClient,LLMError
+from genshin_assistant.ai.business import BusinessRequest,business_request
 from genshin_assistant.presentation.reply_layout import wants_image,plain_reply,render_reply
 from genshin_assistant.ai.vision import prepare_image,MAX_IMAGES
 from genshin_assistant.ai.agent import AGENT_DEADLINE
@@ -41,6 +45,7 @@ AI_SESSION_COMMANDS=('AI新对话','AI清空','AI会话','AI停止')
 HELP=('原神小助手\n帮助：查看指令\n绑定：在私聊扫码，再回群确认 UID\n'
       '我的账号 / 解除绑定\n抽卡统计 [UID] / 抽卡记录 [UID] / 更新抽卡 [UID]\n'
       '游戏签到 [UID] / 社区签到\n识图 [左上第一张圣牌] [列名] + 一张截图\n'
+      '树脂 [UID] / 原神便笺 [UID]：本人树脂、回满时间；需要时私聊人工验证\n'
       '幽境危战图片：危战 [UID] [本期/上期] [单人/联机]\n'
       '幻想真境剧诗图片：剧诗 [UID] [本期/上期]\n'
       '也可使用完整名称“幽境危战”“幻想真境剧诗”。\n'
@@ -120,7 +125,7 @@ def private_error(exc):
     if isinstance(exc,LLMError) and getattr(exc,'failure_category',None):
         from genshin_assistant.ai.failures import public_hint
         return public_hint(exc.failure_category)
-    if isinstance(exc,(BotError,SignError,GachaError,BattleError,PanelError,LLMError)):
+    if isinstance(exc,(BotError,SignError,GachaError,BattleError,PanelError,LLMError,NoteError)):
         # Known domain exceptions contain instructions, never request/response bodies.
         return str(exc)[:500]
     return '操作未完成，请稍后重试；没有自动重复提交。'
@@ -332,6 +337,7 @@ class BotFeatures:
         self.panels=PanelService(data)
         self.member_panels=MemberPanels(data,self.panels,self.store)
         self.community_signs=MemberCommunitySign(self.store,self.member_panels.verifier)
+        self.member_notes=MemberDailyNotes(self.store,self.member_panels.verifier)
         self.llm=LLMClient(data)
     def ai(self,key,argument):
         if not argument.strip():raise BotError('请发送“AI 你的问题”。本次问题会发送到配置的 AI 接口。')
@@ -339,7 +345,11 @@ class BotFeatures:
         if argument.strip() in ('新对话','清空','清空对话','重置','会话','会话ID'):
             reset=argument.strip() not in ('会话','会话ID');value=self.llm.group_session(key,reset)
             return ('已清空上下文，开始新对话。' if reset else '已保留 '+str(value['turns'])+' 轮上下文。')+'\n你的会话 ID：'+value['session_id']
-        return self.llm.group_chat(key,argument)['text']
+        epoch=self.llm.epoch
+        result=self.llm.group_chat(key,argument)
+        action=result.get('business_action')
+        request=business_request(argument,action,model=True) if action else None
+        return replace(request,epoch=epoch) if request else result['text']
     def ai_vision(self,key,argument,attachments):
         epoch=self.llm.image_epoch()
         if not isinstance(attachments,list) or not 1<=len(attachments)<=MAX_IMAGES:raise BotError('看图每次支持 1 到 3 张图片。')
@@ -373,6 +383,9 @@ class BotFeatures:
     def miyoushe_panel(self,key,command,argument,permission):
         _,client,roles=self.client(key)
         return self.member_panels.query(key,client.auth,roles,command,argument,permission)
+    def daily_note(self,key,argument,permission):
+        _,client,roles=self.client(key,guard=permission)
+        return self.member_notes.query(key,client.auth,roles,argument,permission)
     def battle(self,key,kind,argument):
         if kind=='abyss':raise BotError('深境螺旋暂不可用，请发送“危战”或“剧诗”查询各自的战绩图片。')
         if kind not in BATTLE_COMMANDS.values():raise BotError('战绩类型不受支持，请发送“帮助”。')
@@ -396,20 +409,28 @@ class BotFeatures:
             raise BotError(f'本次群战绩查询触发人工验证（代码 {exc.code}）。手机 App 正常查看不会代替此次群查询验证；群成员授权与电脑主账号相互独立。') from None
         image=self.battles.qq_image(result['image']);report=result['report']
         return report['title']+' · UID '+selected.uid+' · '+report['period'],image
-    def client(self,key):
+    def client(self,key,*,guard=None):
         with RESOURCE_LOCKS.hold(('member-auth',str(self.data.resolve()),key)):
-            return self._client(key)
-    def _client(self,key):
+            return self._client(key,guard=guard)
+    def _client(self,key,*,guard=None):
+        if guard:guard()
         binding=self.store.get(key)
         if not binding:raise BotError('请先发送“绑定”，使用自己的米游社账号扫码。')
         auth=Authorization(**binding['auth']);client=MiyousheClient(auth)
+        if guard:client.session=GuardedSession(client.session,guard)
         try:roles=client.roles()
         except SignError as exc:
             if exc.status!='登录过期':raise
             try:
-                auth=QrLogin(device_id=auth.device_id).exchange(auth.account_id,auth.stoken,auth.mid)
+                login=QrLogin(device_id=auth.device_id)
+                if guard:login.session=GuardedSession(login.session,guard)
+                auth=login.exchange(auth.account_id,auth.stoken,auth.mid)
                 if auth.account_id!=binding['auth']['account_id']:raise BotError('账号续用无法确认，请重新绑定。')
-                client=MiyousheClient(auth);roles=client.roles()
+                client=MiyousheClient(auth)
+                if guard:
+                    client.session=GuardedSession(client.session,guard)
+                    guard()
+                roles=client.roles()
                 binding['auth']=asdict(auth);self.store.put(key,binding)
             except SignError:raise BotError('登录已过期，请解除绑定后重新扫码。') from None
         return binding,client,roles
@@ -582,6 +603,7 @@ class QQBot:
         self.stop_event.set()
         self.group_reports.history.close()
         self.features.community_signs.close()
+        self.features.member_notes.close()
         self.features.member_panels.close()
         with self.jobs.condition:
             queued_ids={m.get('_request_id') for lane in self.jobs.lanes.values() for m in lane}
@@ -691,12 +713,21 @@ class QQBot:
             if report_command:
                 if group and not mentioned:return
                 text=' '.join(report_command)
-            commands=('群聊报告','帮助','菜单','help','绑定','确认绑定','解除绑定','我的账号','抽卡统计','抽卡记录','更新抽卡','游戏签到','社区签到','社区验证','识图','圣牌识图','面板','圣遗物','更新面板',*PANEL_COMMANDS,*PANEL_AUTH_COMMANDS,*BATTLE_COMMANDS,*DISABLED_BATTLE_COMMANDS,*AI_COMMANDS,*AI_SESSION_COMMANDS)
+            commands=('群聊报告','帮助','菜单','help','绑定','确认绑定','解除绑定','我的账号','抽卡统计','抽卡记录','更新抽卡','游戏签到','社区签到','社区验证','识图','圣牌识图','面板','圣遗物','更新面板',*NOTE_COMMANDS,*NOTE_VERIFY_COMMANDS,*PANEL_COMMANDS,*PANEL_AUTH_COMMANDS,*BATTLE_COMMANDS,*DISABLED_BATTLE_COMMANDS,*AI_COMMANDS,*AI_SESSION_COMMANDS)
             attachments=value.get('attachments') or []
             if not isinstance(attachments,list) or len(attachments)>5:return
+            # Only a real mention can turn natural language into an account
+            # command. Ordinary group chatter retains the existing behavior.
+            if mentioned:
+                candidate=text
+                first=candidate.split(maxsplit=1)
+                if len(first)==2 and first[0] in AI_COMMANDS:candidate=first[1]
+                request=business_request(candidate,has_images=bool(attachments))
+                if request:text=request.command+(' '+request.argument if request.argument else '')
             elements=value.get('msg_elements') or []
             nested_media=isinstance(elements,list) and any(isinstance(el,dict) and el.get('attachments') for el in elements)
             command=text.split(maxsplit=1)[0] if text else ''
+            if group and command in (*NOTE_COMMANDS,*NOTE_VERIFY_COMMANDS) and not mentioned:return
             ai_enabled=self.features.llm.snapshot()['group_enabled']
             if len(text)>500 and command not in AI_COMMANDS and not (mentioned and (not attachments or ai_enabled)):return
             # AI group calls require an explicit mention; ordinary group conversation stays local.
@@ -926,8 +957,8 @@ class QQBot:
                     if self.pending.get(code) is pending:self.pending.pop(code,None)
                 raise
             return
-        if command=='社区验证':
-            if m['group']:raise BotError('请在机器人私聊发送群回复中的“社区验证 配对码”。')
+        if command in ('社区验证',*NOTE_VERIFY_COMMANDS):
+            if m['group']:raise BotError('请在机器人私聊发送群回复中的“'+('便笺验证' if command in NOTE_VERIFY_COMMANDS else '社区验证')+' 配对码”。')
             self._panel_private(m,command,argument);return
         if command in PANEL_AUTH_COMMANDS:
             if m['group']:
@@ -975,6 +1006,19 @@ class QQBot:
                     if not m['group'] or not m.get('bot_mentioned'):raise BotError('看图请在已允许的群里真实 @机器人，并直接附上图片。')
                     answer=self.features.ai_vision(key,argument,m['attachments'])
                 else:answer=self.features.ai(key,argument)
+                if isinstance(answer,BusinessRequest):
+                    auth_guard()
+                    if not m['group'] or not m.get('bot_mentioned') or m['attachments']:
+                        raise BotError('请在已允许的群里真实 @机器人发起业务请求。')
+                    if answer.epoch!=self.features.llm.epoch:
+                        raise RunCancelled('配置已改变，本次未执行业务操作。')
+                    if time.monotonic()>=AGENT_DEADLINE.get():
+                        raise RunCancelled('本次请求已超时，未执行业务操作。')
+                    # Re-enter the existing command branch. It still checks
+                    # this member's binding, UID, captcha and allowed group.
+                    routed={**m,'content':answer.command+(' '+answer.argument if answer.argument else ''),
+                            'direct_ai':False,'image_ai':False,'auto_image':False}
+                    return self._handle(routed)
             finally:RUN_AUTH_GUARD.reset(permission);AGENT_DEADLINE.reset(deadline)
             self.reply_ai(m,answer)
             self.log('QQ 已接受 AI 回复。');return
@@ -986,6 +1030,7 @@ class QQBot:
                 if uid not in [r.uid for r in selected['roles']]:raise BotError('UID 与本次扫码账号不符，未绑定；请核对或重新扫码。')
                 previous=self.features.store.get(key)
                 self.features.community_signs.cancel(key)
+                self.features.member_notes.cancel(key)
                 self.features.member_panels.cancel(key,Authorization(**previous['auth']) if previous else None,forget=True)
                 self.features.store.put(key,{'auth':asdict(selected['auth']),'confirmed_uid':uid})
                 for code,p in list(self.pending.items()):
@@ -994,12 +1039,23 @@ class QQBot:
         if command=='解除绑定':
             binding=self.features.store.get(key)
             self.features.community_signs.cancel(key)
+            self.features.member_notes.cancel(key)
             self.features.member_panels.cancel(key,Authorization(**binding['auth']) if binding else None,forget=True)
             self.features.store.remove(key)
             with self.lock:
                 for code,p in list(self.pending.items()):
                     if p['key']==key:del self.pending[code]
             self.reply(m,'已删除本群中你的签到授权；抽卡历史保留在本地。');return
+        if command in NOTE_COMMANDS:
+            if not m.get('bot_mentioned'):return
+            if m['attachments']:raise NoteError('查询树脂无需附图片，请发送“树脂 [本人UID]”。')
+            permission=self._panel_permission(m['group'],self.config['app_id'],min(m.get('deadline',m['received']+285)-8,time.monotonic()+180))
+            try:self.reply(m,self.features.daily_note(key,argument,permission))
+            except MemberNoteVerificationRequired as exc:
+                if not self.features.member_panels.verifier.server:
+                    self.reply(m,'本次便笺需要人工验证（代码 '+str(exc.code)+'）。公网验证页尚未部署，请管理员配置 HTTPS 验证地址；也可先在米游社 App 查看实时便笺。');return
+                self._panel_pair(m,key,'notes-verify',uid=exc.uid)
+            return
         if command in PANEL_COMMANDS:
             try:
                 caption,image=self.features.miyoushe_panel(key,command,argument,self._panel_permission(m['group'],self.config['app_id'],min(m.get('deadline',m['received']+285)-8,time.monotonic()+180)))
@@ -1047,22 +1103,24 @@ class QQBot:
                     if p['kind']=='community-verify':self.features.community_signs.cancel(key)
             if len(self.pending)>=20:raise BotError('当前扫码/验证人数较多，请稍后重试。')
             code=secrets.token_hex(4).upper();self.pending[code]={'key':key,'group':m['group'],'member':m['member'],'app':self.config['app_id'],'uid':uid,'kind':kind,'until':time.monotonic()+300,'stage':'code'}
-        command='米游社授权' if kind=='panel-auth' else '社区验证' if kind=='community-verify' else '米游社验证'
-        follow='完成后回本群重新发送“社区签到”。' if kind=='community-verify' else '完成后回本群重新发送米游社面板指令。'
+        command='米游社授权' if kind=='panel-auth' else '社区验证' if kind=='community-verify' else '便笺验证' if kind=='notes-verify' else '米游社验证'
+        follow='完成后回本群重新发送“社区签到”。' if kind=='community-verify' else '完成后回本群重新发送“树脂 [本人UID]”。' if kind=='notes-verify' else '完成后回本群重新发送米游社面板指令。'
         self.reply(m,'请在机器人私聊发送：'+command+' '+code+'\n配对码 5 分钟有效，授权/验证链接在私聊中发送。'+follow)
     def _panel_private(self,m,command,argument):
-        code=argument.strip().upper();kind='panel-auth' if command=='米游社授权' else 'panel-verify' if command=='米游社验证' else 'community-verify' if command=='社区验证' else ''
+        code=argument.strip().upper();kind='panel-auth' if command=='米游社授权' else 'panel-verify' if command=='米游社验证' else 'community-verify' if command=='社区验证' else 'notes-verify' if command in NOTE_VERIFY_COMMANDS else ''
         with self.lock:
             p=self.pending.get(code)
             if not p or p.get('kind')!=kind or p['stage']!='code' or p['until']<time.monotonic() or p['group'] not in self.config['groups']:
                 raise BotError('社区验证配对码已失效或已使用，请回原群重新发送“社区签到”领取新码。' if kind=='community-verify' else '配对码无效，请回原群重新发起米游社授权或查询。')
-            if kind=='community-verify':
-                if p.get('delivery_member',m['member'])!=m['member']:raise BotError('此社区验证入口已由另一私聊用户领取，请回原群重新发送“社区签到”。')
+            if kind in ('community-verify','notes-verify'):
+                if p.get('delivery_member',m['member'])!=m['member']:raise BotError('此验证入口已由另一私聊用户领取，请回原群重新发起对应查询或签到。')
                 p['delivery_member']=m['member']
             p.update(stage='fetch',private=m)
         permission=self._panel_permission(p['group'],p['app'])
         try:
-            _,client,roles=self.features.client(p['key']);auth=client.auth
+            if kind=='notes-verify':_,client,roles=self.features.client(p['key'],guard=permission)
+            else:_,client,roles=self.features.client(p['key'])
+            auth=client.auth
             if kind=='panel-auth':
                 url,nonce=self.features.member_panels.auth_start(p['key'],auth,permission)
                 import qrcode
@@ -1073,6 +1131,8 @@ class QQBot:
                     p.update(stage='scan',nonce=nonce,panel_auth=auth,until=time.monotonic()+180,next_poll=0)
             elif kind=='community-verify':
                 self._community_private_delivery(m,p,code,auth,permission)
+            elif kind=='notes-verify':
+                self._notes_private_delivery(m,p,code,auth,roles,permission)
             else:
                 url=self.features.member_panels.verification(p['key'],auth,p['uid'],roles,permission);permission()
                 self.reply(m,'请扫描二维码或打开下面的 HTTPS 链接，亲自完成本次查询验证码。链接仅用于这次验证，5 分钟有效；不要转发。\n'+url+'\n成功后回原群重新发送“更新米游社面板”或“米游社面板 角色名”。',image=self._verification_qr(url))
@@ -1084,7 +1144,28 @@ class QQBot:
                 if owns_pair:self.pending.pop(code,None)
             if kind=='panel-auth':self.features.member_panels.cancel_authorization(p['key'])
             if kind=='community-verify' and owns_pair:self.features.community_signs.cancel(p['key'])
+            if kind=='notes-verify' and owns_pair:self.features.member_notes.cancel(p['key'])
             raise
+    def _notes_private_delivery(self,m,p,code,auth,roles,permission):
+        guard=self.features.member_notes.guard(p['key'],auth,permission);guard()
+        fingerprint=binding_key(auth)
+        with self.lock:
+            if self.pending.get(code) is not p or p['until']<time.monotonic():raise NoteError('便笺验证配对码已失效，请回原群重新查询“树脂”。')
+            url=p.get('delivery_url')
+            if url and p.get('delivery_binding')!=fingerprint:raise NoteError('绑定账号已变更，请回原群重新查询“树脂”。')
+        if not url:
+            url=self.features.member_notes.verification(p['key'],auth,p['uid'],roles,permission);guard()
+            with self.lock:
+                if self.pending.get(code) is not p or p['until']<time.monotonic():raise NoteError('便笺验证配对码已失效，请回原群重新查询“树脂”。')
+                p.update(delivery_url=url,delivery_binding=fingerprint)
+        try:
+            self.reply(m,'请打开下面的 HTTPS 链接，亲自完成本次原神便笺验证码。链接 5 分钟有效，请勿转发；验证成功后回原群重新发送“树脂 [本人UID]”。\n'+url)
+        except BotError:
+            with self.lock:
+                if self.pending.get(code) is p:p.update(stage='code')
+            raise VerificationDeliveryPending('验证链接发送未确认。请重新发送相同的“便笺验证 '+code+'”；本次没有自动重复发送。') from None
+        with self.lock:
+            if self.pending.get(code) is p:self.pending.pop(code,None)
     def _community_private_delivery(self,m,p,code,auth,permission):
         guard=self.features.community_signs.guard(p['key'],auth,permission);guard()
         fingerprint=binding_key(auth)
@@ -1121,6 +1202,7 @@ class QQBot:
                 if p['until']<now or p['group'] not in self.config['groups']:
                     self.pending.pop(code,None)
                     if p.get('kind')=='panel-auth':self.features.member_panels.cancel_authorization(p['key'])
+                    if p.get('kind')=='notes-verify':self.features.member_notes.cancel(p['key'])
                     continue
                 if p['stage']=='scan' and p['next_poll']<=now and not p.get('polling'):
                     eligible.append((code,p))

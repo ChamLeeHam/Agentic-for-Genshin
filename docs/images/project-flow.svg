@@ -51,7 +51,7 @@
 <rect x="310" y="664" width="230" height="124" rx="12" fill="#f3f9f7" stroke="#b7d8ce" stroke-width="1.5"/>
 <text x="425.0" y="697" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">签到 / 树脂</text>
 <text x="425.0" y="725" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">游戏 / 原神社区</text>
-<text x="425.0" y="749" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">本人树脂与回满时间</text>
+<text x="425.0" y="749" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">桌面 / 群内本人树脂</text>
 <path d="M 425 640 L 425 664" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <path d="M 425 788 L 425 818" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round"/>
 <rect x="560" y="664" width="230" height="124" rx="12" fill="#f3f9f7" stroke="#b7d8ce" stroke-width="1.5"/>

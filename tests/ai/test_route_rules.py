@@ -103,9 +103,10 @@ class RuntimeTests(unittest.TestCase):
         self.client.configure({**self.client.config,'vision_mode':'enabled'});self.http.post.return_value=api.response('图片描述')
         self.client.group_chat_images('A','描述图片，不要联网',[prepare_image(picture())])
         self.assertEqual(self.http.post.call_count,1);self.search.search.assert_not_called();self.record('vision')
-    def test_business_reminder_uses_zero_models_and_never_executes_account_operation(self):
+    def test_business_proposal_uses_zero_models_and_has_no_agent_side_effects(self):
         result=self.client.group_chat('A','帮我执行游戏签到')
-        self.assertIn('明确群指令',result['text']);self.http.post.assert_not_called();self.search.search.assert_not_called()
+        self.assertEqual(result['business_action'],'game_sign');self.assertFalse(result['commit_allowed'])
+        self.http.post.assert_not_called();self.search.search.assert_not_called()
         self.record('business')
     def test_missing_account_followup_gets_specific_question_without_search(self):
         result=self.client.group_chat('A','他一般直播什么')
