@@ -9,19 +9,27 @@ Harness 围绕 Agent 执行循环管理任务，`create_agent` / LangGraph 继�
 ```mermaid
 flowchart TD
     entry["软件聊天 / 群 AI"] --> session["本人会话与可信来源"]
-    session --> run["HarnessAgent / RunManager<br/>独立任务 ID / 配置快照"]
-    run --> graph["create_agent / LangGraph<br/>RunContext 注入运行时"]
-    graph --> middleware["HarnessMiddleware<br/>取消 / 时限 / 调用预算 / 上下文"]
-    middleware --> model["CompatibleModel<br/>原有模型 HTTP 通道"]
-    model --> decision{"请求工具？"}
-    decision -->|是| registry["只读工具白名单<br/>权限 / 参数 / 重复调用检查"]
-    registry --> web["web_search / PublicSearch"]
-    web --> bounded["公开来源校验 / 结果限长"]
-    bounded --> middleware
-    decision -->|否| validity["再次检查任务和配置有效性"]
-    validity --> success["提交成功回答 / 返回原请求"]
-    run --> journal["本机脱敏运行摘要"]
-    control["真实 @ AI 停止<br/>独立控制队列"] -->|仅本人| middleware
+    session --> run["HarnessAgent / RunManager<br/>请求编号、配置快照、统一预算"]
+    run --> path{"请求路径"}
+    path --> rag["攻略 RAG<br/>检索、角色 / 条件检查、按权限补搜"]
+    path --> public["人物 / 剧情资料上下文<br/>复用公开来源或按权限搜索"]
+    path --> normal["普通规则 / 可选多阶段 / 手动 Agent"]
+    rag --> main["RAG 模型任务<br/>显式 rag_query / entity_resolution / evidence_check<br/>主聊天接口，不进入 Jev"]
+    public --> graph["create_agent / LangGraph<br/>共享 RunContext"]
+    normal --> graph
+    main --> graph
+    graph --> middleware["HarnessMiddleware<br/>取消、时限、预算、上下文与工具门禁"]
+    middleware --> protocol{"本次模型任务"}
+    protocol -->|task 为 route_classification 且选择 Jev| jev["独立 Jev / systemone<br/>六类意图结构"]
+    protocol -->|其他任务| chat["聊天模型兼容接口<br/>按任务需要各自结构或正文"]
+    middleware --> registry["显式注册的只读工具<br/>web_search / bilibili_account"]
+    registry --> bounded["权限、参数、限长与重复调用校验"]
+    jev --> valid["再次检查任务和配置有效性"]
+    chat --> valid
+    bounded --> graph
+    valid --> result["返回原请求；允许时提交会话"]
+    run -.-> journal["脱敏请求记录、阶段耗时及真实用量"]
+    control["群 AI 停止 · 独立控制队列"] -->|仅本人| middleware
 ```
 
 身份由客户端和可信群消息建立，不进入模型提示或工具参数。每次请求创建独立图和中间件，预算、工具结果与重复调用缓存不会跨用户共享。
@@ -35,6 +43,8 @@ flowchart TD
 | `src/genshin_assistant/tools/` | 工具参数与工厂、显式目录、只读注册和每次请求的工具上下文；HTTP 实现在 `providers/` |
 | `src/genshin_assistant/ai/agent.py` | `HarnessAgent` 装配图与搜索工具；保留 `AgentRunner` 兼容入口 |
 | `src/genshin_assistant/ai/pipeline.py` | 外层 LangGraph 的意图分流、联网搜索、资料整理与模板布局计划 |
+| `src/genshin_assistant/ai/rag/` | 攻略检索、身份/剧情来源复用、证据校验及回答后异步向量入库 |
+| `src/genshin_assistant/ai/model_tasks.py` | 必填 ModelTask 枚举及任务到接口、角色模型和输出上限的策略；不读取 stage 或 run.rag |
 | `src/genshin_assistant/ai/jev.py` | 独立 Jev 分类通道、返回校验和实际用量；共用 Harness 意图阶段与取消检查 |
 | `src/genshin_assistant/tools/providers/articles.py` | 常见攻略页的有限公开正文读取、文字解析与内存缓存 |
 | `src/genshin_assistant/tools/providers/bilibili.py` | 匿名 B站账号/直播读取、来源核对与按成员/会话绑定的公开 UID |
@@ -45,7 +55,7 @@ flowchart TD
 
 ## 运行政策
 
-- 每次最多 **3 次模型调用、2 次工具执行、180 秒**；群请求还受原 QQ 回复期限约束。最终模型调用不开放工具，即使模型强行返回工具也不执行。
+- 手动 Agent 默认最多 **3 次模型调用、2 次工具执行、180 秒**；可选多阶段默认最多 4 次模型调用，各路由进一步收紧上限。180 秒是可配置的总时限默认值，详见 [时间预算](AI时间预算.md)；群请求还受原 QQ 回复期限约束。最终模型调用不开放工具，即使模型强行返回工具也不执行。
 - 单次上下文文本最多 32,000 字符，累计模型输入最多 100,000 字符；图片使用现有数量、尺寸与编码内存限制。字符预算不等同 tokenizer 的 token 数。
 - 每次模型输出上限沿用用户配置。接口提供有效 `usage` 时记录 token 用量，累计达到 131,072 后停止新的模型调用。未报告用量时标为 `usage_complete: false`，不伪装成精确计数或零费用。
 - 裁剪完整 human/assistant 单元，当前问题及完整工具链不可拆开。当前单元过大则停止，提示缩小问题；不额外调用模型做摘要。
@@ -66,19 +76,19 @@ flowchart TD
 | 资料整理 | 1 | 无；原问题、有限近期文字、初步回答与实际搜索结果 |
 | 可选布局计划 | 1 | 无；仅收到固定正文块，输出 ID 和样式 |
 
-全流程共享最多 4 次模型调用、2 次工具、180 秒、180,000 累计文本输入字符及 196,608 已报告 token 预算。明确搜索在本地规则分流，不调用意图模型；含糊追问仍调用分类模型。可信代码根据原问题和必要的近期追问上下文调用注册工具，调用前检查权限、预算、取消和关键词中的密钥，再限制关键词长度。搜索结果直接交接资料模型，不产生规划或中间回答调用。程序排版时明确搜索只需一次模型调用，启用布局模型时为两次。整理阶段读取超时为 60 秒，全流程仍检查统一期限。单次文本上限仍为 32,000 字符，超出时停止而非自动追加付费摘要。
+可选多阶段默认共享最多 4 次模型调用、2 次工具、180,000 累计文本输入字符及 196,608 已报告 token；总时限默认 180 秒、整理阶段默认 60 秒，均可在预算页调整。明确搜索在本地规则分流，不调用意图模型；含糊追问仍调用分类模型。可信代码根据原问题和必要的近期追问上下文调用注册工具，调用前检查权限、预算、取消和关键词中的密钥，再限制关键词长度。搜索结果直接交接资料模型，不产生规划或中间回答调用。明确搜索只需一次资料整理模型调用，联网资料路径始终使用程序排版，不因配置布局模型追加调用。整理阶段使用配置的阶段时限，全流程仍检查统一期限。单次文本上限仍为 32,000 字符，超出时停止而非自动追加付费摘要。
 
 意图 JSON 必须符合固定枚举；格式异常时走知识回答加整理，不再付费重做分类。明确的联网、最新或核实请求不能被分类降级为闲聊。业务意图只提示原明确指令或软件入口，不执行签到、写表格或借用授权。
 
 clarify 只接受没有上下文、没有图片的纯代词或空泛追问。即使分类模型不认识某个游戏术语，将有主题的消息判为 clarify，程序也会转回 chat 交给主模型；主模型可自然询问具体含义，不编造术语解释。该回退不执行业务功能或开启联网，不跨用户补充上下文。
 
-中间模型负责整理现有内容，直接输出正文，不返回审核判决，不要求官方来源，不阻断普通网页、B站或社区内容。没有审核放行或补查节点。旧配置键 review_model / review_mode 兼容沿用，界面显示“资料整理模型”和“整理范围”。普通闲聊在 auto 模式跳过整理，all 模式也整理闲聊。联网请求没有实际搜索结果时直接给本地提示；模型接口出错同样跳过后续阶段，不把初步回答或兜底加入会话。
+中间模型负责整理现有内容，直接输出正文，不返回审核判决，不要求官方来源，不阻断普通网页、B站或社区内容。普通 Agent 流水线没有审核放行或补查循环；攻略 RAG 则可检查缓存条件并在缺资料时受预算约束地补搜。旧配置键 review_model / review_mode 兼容沿用，界面显示“资料整理模型”和“整理范围”。普通闲聊在 auto 和 all 模式都跳过整理。联网请求没有实际搜索结果时直接给本地提示；模型接口出错同样跳过后续阶段，不把初步回答或兜底加入会话。
 
 搜索使用已配置的 Tavily 或 Brave API，密钥与模型 Key 独立。优先整理 API 返回的公开网页文字；没有正文时才由可信代码读取最多两篇允许站点的文章节选，失败时保留摘要。旧 RSS / HTML 入口没有回退路径，未配置、鉴权失败、限流、额度和超时给出各自提示。资料模型基于正文与摘要先给结论、具体方案和理由，最后总结，避免只列资料入口。正文缓存仅在内存中，正文与链接仍不进入运行摘要。
 
 布局模型仅返回正文块原 ID、原顺序和有限样式；代码与表格类型不可变，不能提供替换正文。布局异常或该模型接口错误会保留整理好的文本，用程序排版；取消、权限撤销和预算错误仍终止任务。实际来源列表由程序追加，稳定来源标记 `[S1]` 不重新编号，不要求资料模型提供冗余的来源 ID 清单。
 
-资料整理依据搜索摘要，不等同于验证网页全文。原图只发送到主模型，意图模型看到标记，整理模型只看文字，不声称独立核验图像细节。运行摘要记录固定意图、阶段次数和整理状态，仍不记录正文、证据或模型配置。兼容响应字段 review_status 的 organized / skipped / fallback 分别表示整理完成、短流程跳过、本地提示。
+资料整理依据实际返回的公开正文及摘要；仅有节选时不能声称验证了网页全文。原图只发送到主模型，意图模型看到标记，整理模型只看文字，不声称独立核验图像细节。运行摘要记录固定意图、阶段次数和整理状态，仍不记录正文、证据或模型配置。兼容响应字段 review_status 的 organized / skipped / fallback 分别表示整理完成、短流程跳过、本地提示。
 
 ## 取消与配置变化
 

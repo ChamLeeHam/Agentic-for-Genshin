@@ -38,7 +38,7 @@
 
 | 字段 | 计时范围 |
 | --- | --- |
-| `resolve_ms` | 本地角色或主题解析；额外模型身份核对计入 `intent_model_ms` |
+| `resolve_ms` | 本地角色或主题解析；额外模型身份核对计入 `intent_model_ms`；该字段也可包含关键词或证据充分性检查，不能据此判断调用了 Jev |
 | `storage_check_ms` / `query_embedding_ms` / `storage_query_ms` | 存储检查、查询向量化、数据库查询 |
 | `retrieval_ms` | 解析、存储检查、向量化及数据库查询细项之和，与这些细项重叠 |
 | `search_ms` / `read_ms` | 搜索服务及必要的公开正文读取 |

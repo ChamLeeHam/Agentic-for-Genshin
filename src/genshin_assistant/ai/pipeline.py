@@ -5,6 +5,7 @@ from dataclasses import dataclass,replace
 from typing import Literal,TypedDict
 from pydantic import BaseModel,ConfigDict,Field,ValidationError
 from langgraph.graph import StateGraph,START,END
+from genshin_assistant.ai.model_tasks import ModelTask
 from genshin_assistant.ai.context import AgentError,BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged
 from genshin_assistant.ai.failures import public_hint
 from genshin_assistant.tools.providers.search import search_failure_text
@@ -174,7 +175,7 @@ class AgentPipeline:
         recent=[{'role':r['role'],'text':r['text'][:1500]} for r in self.rows[-4:]]
         payload={'recent':recent,'has_images':self.current_has_images}
         try:
-            message=self.call('intent',[{'role':'user','content':json.dumps(payload,ensure_ascii=False)}],self.options.intent_model or self.model,INTENT_PROMPT,False)
+            message=self.call('intent',[{'role':'user','content':json.dumps(payload,ensure_ascii=False)}],self.options.intent_model or self.model,INTENT_PROMPT,False,task=ModelTask.ROUTE_CLASSIFICATION)
             decision=parse_stage(message,IntentDecision)
             intent=decision.intent if decision.confidence>=.6 else 'answer'
             if decision.confidence<.6:
@@ -216,7 +217,7 @@ class AgentPipeline:
 
     @timed_stage('answer')
     def answer(self,state):
-        try:message=self.call('answer',self.messages,self.model,ANSWER_PROMPT,False)
+        try:message=self.call('answer',self.messages,self.model,ANSWER_PROMPT,False,task=ModelTask.ANSWER_GENERATION)
         except (BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged):raise
         except ValueError as exc:
             self.run.record_error(exc)
@@ -281,7 +282,7 @@ class AgentPipeline:
         available=max(256,self.run.budget.limits.context_chars-overhead)
         payload['evidence']=bounded_search_result({'status':'ok','results':self.run.evidence},available)['results']
         try:
-            message=self.call('organize',[{'role':'user','content':json.dumps(payload,ensure_ascii=False)}],self.options.review_model or self.model,ORGANIZE_PROMPT,False)
+            message=self.call('organize',[{'role':'user','content':json.dumps(payload,ensure_ascii=False)}],self.options.review_model or self.model,ORGANIZE_PROMPT,False,task=ModelTask.CONTENT_ORGANIZATION)
             text=re.sub(r'^\s*<think>[\s\S]*?</think>\s*','',message.content,count=1).strip()
             if not text or text.startswith('<think>'):
                 self.run.record_failure('invalid_response');return {'fallback_reason':'service_error'}
@@ -306,7 +307,7 @@ class AgentPipeline:
         blocks=split_blocks(text)
         if self.run.stage_limits.get('format',0) and self.options.format_model and 1<=len(blocks)<=64:
             try:
-                message=self.call('format',[{'role':'user','content':json.dumps({'blocks':blocks},ensure_ascii=False)}],self.options.format_model,LAYOUT_PROMPT,False)
+                message=self.call('format',[{'role':'user','content':json.dumps({'blocks':blocks},ensure_ascii=False)}],self.options.format_model,LAYOUT_PROMPT,False,task=ModelTask.LAYOUT_PLANNING)
                 text=apply_layout(blocks,parse_stage(message,LayoutPlan));self.run.format_status='model'
             except (BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged):raise
             except ValueError as exc:
@@ -345,7 +346,7 @@ class AgentPipeline:
 
     @timed_stage('answer')
     def complex(self,state):
-        try:message=self.call('answer',self.messages,self.model,self.answer_prompt or ANSWER_PROMPT,True)
+        try:message=self.call('answer',self.messages,self.model,self.answer_prompt or ANSWER_PROMPT,True,task=ModelTask.ANSWER_GENERATION)
         except (BudgetExceeded,RunCancelled,RunInvalidated,PermissionChanged):raise
         except ValueError as exc:
             self.run.record_error(exc);return {'fallback_reason':'service_error'}

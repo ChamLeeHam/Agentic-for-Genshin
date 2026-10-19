@@ -84,6 +84,12 @@ struct AIRecordsPage: View {
                     Text("上限包含意图识别和可选排版，不表示实际次数，也不估算用量。").font(.caption).foregroundStyle(.secondary)
                 }
                 if request.text("recorded_at_source") == "file_time" { Text("旧版时间取自记录文件，不能代表准确的提问时间。").font(.caption).foregroundStyle(.secondary) }
+                if request.rows("events").contains(where: { $0.text("kind") == "jev_intent" }) {
+                    Text("意图识别调用了 TypeSafe Jev。").font(.caption)
+                    if request.rows("events").contains(where: { $0.text("kind") == "jev_intent_fallback" }) {
+                        Text("未得到可靠分类，已使用兜底流程。").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 timingSection
                 usageSection
                 failureSection

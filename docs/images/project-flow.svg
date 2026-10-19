@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1580" viewBox="0 0 1600 1580" role="img" aria-labelledby="title description">
 <title id="title">原神小助手整体项目流程</title>
-<desc id="description">桌面 JSON 与 QQ 网关进入本机服务，调用六类业务，分别返回原请求。AI 优先检查适用的本机 RAG；其余多 Agent 请求先走本地规则，需要分类时选择原有聊天模型或独立 Jev 接口。Harness 统一管理预算与取消，内存会话与脱敏摘要分离。</desc>
+<desc id="description">桌面 JSON 与 QQ 网关进入本机服务，调用六类业务，分别返回原请求。AI 优先检查适用的本机 RAG；人物和剧情资料采用独立公开来源复用；普通路由先走本地规则，需要分类时选择聊天模型或 Jev。攻略 RAG 内部结构化任务使用主聊天接口。Harness 统一管理预算与取消，内存会话与脱敏摘要分离。</desc>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#3b6aab"/></marker><marker id="gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/></marker><marker id="purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8b74ba"/></marker></defs>
 <rect width="1600" height="1580" fill="#fff"/>
 <text x="60" y="64" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="36" font-weight="600" fill="#18334f" text-anchor="start">原神小助手 · 整体项目流程</text>
 <text x="60" y="101" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#64748b" text-anchor="start">桌面与群聊入口 → 本机调度 → 业务处理 → 原请求结果</text>
 <text x="1540" y="66" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="20" font-weight="400" fill="#475569" text-anchor="end">Ricardo.CHEN</text>
-<text x="1540" y="100" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="end">RAG 优先 · 原有 / Jev 意图切换</text>
+<text x="1540" y="100" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="end">2026-10-19 · RAG / 事实复用 / Jev 边界</text>
 <text x="60" y="139" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="20" font-weight="600" fill="#475569" text-anchor="start">01  用户入口</text>
 <rect x="160" y="157" width="480" height="84" rx="12" fill="#f4f8fd" stroke="#b9cce5" stroke-width="1.5"/>
 <text x="400.0" y="190" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">桌面操作</text>
@@ -17,7 +17,7 @@
 <text x="60" y="276" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="20" font-weight="600" fill="#475569" text-anchor="start">02  本机调度与账号范围</text>
 <rect x="160" y="307" width="480" height="84" rx="12" fill="#f4f8fd" stroke="#b9cce5" stroke-width="1.5"/>
 <text x="400.0" y="340" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">NativeClient · 本地 JSON 通道</text>
-<text x="400.0" y="368" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">标准输入 / 标准输出 · 无本机 HTTP 监听</text>
+<text x="400.0" y="368" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">标准输入 / 标准输出 · 验证临时页另行监听</text>
 <rect x="880" y="295" width="480" height="62" rx="12" fill="#f4f8fd" stroke="#b9cce5" stroke-width="1.5"/>
 <text x="1120.0" y="333.0" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">QQ 官方 WebSocket</text>
 <rect x="880" y="384" width="480" height="74" rx="12" fill="#f4f8fd" stroke="#b9cce5" stroke-width="1.5"/>
@@ -74,8 +74,8 @@
 <path d="M 1175 788 L 1175 818" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round"/>
 <rect x="1310" y="664" width="230" height="124" rx="12" fill="#f3f9f7" stroke="#b7d8ce" stroke-width="1.5"/>
 <text x="1425.0" y="697" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">AI / Harness Agent</text>
-<text x="1425.0" y="725" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">多轮 / 看图 / 本机 RAG</text>
-<text x="1425.0" y="749" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">原有分类 / Jev / 联网</text>
+<text x="1425.0" y="725" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">攻略 / 身份剧情 / 看图</text>
+<text x="1425.0" y="749" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">普通路由可选 Jev</text>
 <path d="M 1425 640 L 1425 664" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <path d="M 1425 788 L 1425 818" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round"/>
 <path d="M 175 818 L 1425 818" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round"/>
@@ -108,8 +108,8 @@
 <path d="M 1080 788 L 1080 877" fill="none" stroke="#94a3b8" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#gray)"/>
 <rect x="1310" y="877" width="230" height="106" rx="12" fill="#fafbfc" stroke="#d7e0e8" stroke-width="1.5"/>
 <text x="1425.0" y="910" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="18" font-weight="600" fill="#1e3a5f" text-anchor="middle">模型 / RAG / 搜索</text>
-<text x="1425.0" y="938" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">Jev 独立接口与密钥</text>
-<text x="1425.0" y="962" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">本机攻略 / 公开资料</text>
+<text x="1425.0" y="938" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">主聊天 / Jev 独立接口</text>
+<text x="1425.0" y="962" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">PostgreSQL / Embedding</text>
 <path d="M 1330 788 L 1330 877" fill="none" stroke="#94a3b8" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#gray)"/>
 <rect x="550" y="1003" width="500" height="78" rx="12" fill="#edf4ff" stroke="#b9cce5" stroke-width="1.5"/>
 <text x="800.0" y="1036" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="24" font-weight="600" fill="#1e3a5f" text-anchor="middle">业务结果 · 按原请求返回</text>
@@ -125,21 +125,21 @@
 <path d="M 800 1081 L 800 1128 L 1170 1128 L 1170 1134" fill="none" stroke="#3b6aab" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <text x="60" y="1260" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="20" font-weight="600" fill="#475569" text-anchor="start">06  状态保存与演进方向</text>
 <rect x="60" y="1290" width="710" height="204" rx="12" fill="#f8fafc" stroke="#d7e0e8" stroke-width="1.5"/>
-<text x="415.0" y="1323" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="23" font-weight="600" fill="#1e3a5f" text-anchor="middle">D 盘本地数据 · 按业务需要保存</text>
-<text x="415.0" y="1351" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">Windows 账户加密授权与配置</text>
+<text x="415.0" y="1323" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="23" font-weight="600" fill="#1e3a5f" text-anchor="middle">各平台本地数据 · 按业务需要保存</text>
+<text x="415.0" y="1351" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">Windows DPAPI / macOS 本机文件密钥加密</text>
 <text x="415.0" y="1375" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">祈愿存档 · 战绩 / 评分图片 · 公开资料与主题缓存</text>
-<text x="415.0" y="1399" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">RAG 保存公开攻略与索引，不保存完整群聊天</text>
+<text x="415.0" y="1399" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">PostgreSQL 保存公开原文与向量，不保存私人聊天</text>
 <text x="415.0" y="1423" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">桌面授权与群成员授权独立</text>
 <text x="415.0" y="1447" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">腾讯表格写入需预览确认，保留种类公式</text>
 <rect x="850" y="1290" width="690" height="80" rx="12" fill="#f8fafc" stroke="#d7e0e8" stroke-width="1.5"/>
 <text x="1195.0" y="1323" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">AI 内存会话</text>
 <text x="1195.0" y="1351" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">按群 / 成员隔离 · 不持久化聊天历史</text>
 <rect x="850" y="1397" width="690" height="97" rx="12" fill="#faf8fd" stroke="#ac9bc8" stroke-width="1.5"/>
-<text x="1195.0" y="1430" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="23" font-weight="600" fill="#1e3a5f" text-anchor="middle">规则优先 · 原有分类 / Jev</text>
-<text x="1195.0" y="1458" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">需模型分类时按配置选择；Jev 使用独立接口与密钥</text>
-<text x="1195.0" y="1482" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">回答 / 整理沿用原模型；共享预算、并发与取消</text>
+<text x="1195.0" y="1430" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="23" font-weight="600" fill="#1e3a5f" text-anchor="middle">只有 route_classification 可选 Jev</text>
+<text x="1195.0" y="1458" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">显式 ModelTask 选择协议；RAG 内部任务用主模型</text>
+<text x="1195.0" y="1482" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">人物 / 剧情单独复用；共享预算、并发与取消</text>
 <path d="M 1540 726 L 1560 726 L 1560 1445 L 1540 1445" fill="none" stroke="#8b74ba" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#purple)"/>
 <text x="1574" y="1207" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="15" fill="#8b74ba" transform="rotate(-90 1574 1207)">AI 执行管理</text>
 <text x="60" y="1531" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="start">实线：请求 / 结果 / 执行管理    灰色虚线：数据依赖</text>
-<text x="1540" y="1531" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="end">RAG 按问题分支 · 分类最多 1 次 · 共用预算与取消</text>
+<text x="1540" y="1531" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="end">数据库服务单独运行 · 前台用量与后台入库分开记录</text>
 </svg>

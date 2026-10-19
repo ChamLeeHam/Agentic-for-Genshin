@@ -44,9 +44,19 @@ struct ModelSelector: View {
 struct SettingsPage: View {
     @EnvironmentObject var model: AppModel
     @AppStorage("applicationTheme") private var theme = "system"
+    @AppStorage("liquidGlassEnabled") private var glass = true
+    @AppStorage("lightPanelOpacity") private var opacity = 0.58
     var body: some View {
         Card("设置") {
             Picker("应用主题", selection: $theme) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") }.frame(maxWidth: 360)
+            Toggle("液态玻璃面板", isOn: $glass)
+            HStack {
+                Text("浅色面板不透明度")
+                Slider(value: $opacity, in: 0.40...0.90, step: 0.01).frame(maxWidth: 220).disabled(!glass)
+                Text("\(Int((opacity * 100).rounded()))%")
+            }
+            Text("数值越低越通透；系统降低透明度或提高对比度时使用实色。").font(.caption).foregroundStyle(.secondary)
+            Button("更新启动器背景") { model.perform("theme_refresh") { model.background = ($0 as? Object)?.text("image") ?? "" } }
             Button("打开数据文件夹") { NSWorkspace.shared.open(model.backend.data) }
             Text("主题切换沿用原生卡片和液态玻璃材质。").foregroundStyle(.secondary)
         }

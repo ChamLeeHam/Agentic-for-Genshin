@@ -9,6 +9,7 @@ from genshin_assistant.ai.sessions import Conversations
 from genshin_assistant.ai.agent import AgentRunner,AgentError
 from genshin_assistant.ai.context import ACTIVE_RUN,AGENT_DEADLINE,RUN_SCOPE,RUN_AUTH_GUARD,RunScope,RunInvalidated,owner_key
 from genshin_assistant.ai.harness import RunManager
+from genshin_assistant.ai.model_tasks import ModelTask,completion_settings
 from genshin_assistant.ai.pipeline import PipelineOptions
 from genshin_assistant.ai.stream import ChatStream,StreamError
 from genshin_assistant.tools.providers.search import PROVIDERS,SearchError
@@ -386,15 +387,10 @@ class LLMClient:
             with self.guard:
                 if epoch!=self.epoch:raise RunInvalidated('知识库配置已改变。')
             if permission_guard:permission_guard()
-        def complete(rows,tools,deadline):
-            active=ACTIVE_RUN.get();stage=active.stage if active else 'answer'
-            role=None if getattr(active,'rag',False) else {'intent':'intent_model','organize':'review_model','format':'format_model'}.get(stage)
-            settings={**c,'model':c.get(role) or c['model']} if role else c
-            if stage=='intent' and c['intent_provider']=='jev':
-                settings={**settings,'base_url':c['jev_base_url'],'api_key':c['jev_api_key'],'model':c['jev_model'],'_jev_intent':True}
-            if stage in ('intent','format'):settings={**settings,'output_tokens':min(c['output_tokens'],2048)}
+        def complete(rows,tools,deadline,*,task:ModelTask):
+            settings=completion_settings(c,task)
             images=any(isinstance(row.get('content'),list) and any(p.get('type')=='image_url' for p in row['content']) for row in rows)
-            return self._agent_completion(rows,tools,deadline,settings,int(images),guard)
+            return self._agent_completion(rows,tools,deadline,settings,int(images),guard,task=task)
         try:
             if session_id is not None and (not isinstance(session_id,str) or not re.fullmatch(r'[0-9a-f]{32}',session_id)):
                 raise LLMError('会话标识无效，请开始新对话。')
@@ -427,7 +423,8 @@ class LLMClient:
         finally:
             AGENT_DEADLINE.reset(deadline_token)
             self.slots.release()
-    def _agent_completion(self,messages,tools,deadline,c,image_count,guard):
+    def _agent_completion(self,messages,tools,deadline,c,image_count,guard,*,task:ModelTask):
+        if not isinstance(task,ModelTask):raise TypeError('Model calls require an explicit ModelTask.')
         wait_deadline=min(deadline,time.monotonic()+c['time_limits']['queue'])
         def check():
             guard()
@@ -438,7 +435,7 @@ class LLMClient:
             # HTTP call must still share provider and per-model capacity.
             with self.model_slots.hold(('provider',c['base_url'],''),c['concurrency_limits']['provider'],wait_deadline,check):
                 with self.model_slots.hold((c['base_url'],c['model']),c['concurrency_limits']['model'],wait_deadline,check):
-                    if c.get('_jev_intent'):
+                    if task is ModelTask.ROUTE_CLASSIFICATION and c['intent_provider']=='jev':
                         from genshin_assistant.ai.jev import completion
                         return completion(self.session_factory,messages,deadline,c,guard)
                     return self._model_completion(messages,tools,deadline,c,image_count,guard)

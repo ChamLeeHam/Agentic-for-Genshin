@@ -26,7 +26,7 @@ struct ContentView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         switch page ?? .home {
-                        case .home: HomePage()
+                        case .home: HomePage(page: $page)
                         case .dataCenter: DataCenterPage(publicContent: model.publicContent)
                         case .gacha: GachaPage()
                         case .panel: PanelPage()
@@ -84,9 +84,28 @@ struct StatusContent: View {
 }
 struct HomePage: View {
     @EnvironmentObject var model: AppModel
+    @Binding var page: Page?
     @State private var uid = ""
     @State private var communityVerification = false
+    @State private var width: CGFloat = 0
     var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if width >= 900 {
+                HStack(alignment: .top, spacing: 20) {
+                    mainContent
+                    auxiliary.frame(width: 304)
+                }
+            } else {
+                signIn
+                auxiliary
+                newsAndResults
+            }
+        }
+        .background(GeometryReader { geometry in Color.clear.onAppear { width = geometry.size.width }.onChange(of: geometry.size.width) { width = geometry.size.width } })
+        .sheet(isPresented: $communityVerification) { CommunityVerificationSheet().environmentObject(model) }
+    }
+    var mainContent: some View { VStack(spacing: 20) { signIn; newsAndResults } }
+    var signIn: some View {
         Card("你好，旅行者") {
             Text("把签到、角色养成和日常工具放在一起。").font(.title3).foregroundStyle(.secondary)
             HStack { Picker("绑定角色", selection: $uid) { Text("全部绑定角色").tag(""); ForEach(model.roles.indices, id: \.self) { i in Text(model.roles[i].text("label")).tag(model.roles[i].text("uid")) } }; Button("读取角色") { model.perform("roles_refresh") }.disabled(!model.loggedIn) }
@@ -98,23 +117,31 @@ struct HomePage: View {
                 Link("打开原神社区", destination: URL(string: "https://www.miyoushe.com/ys/")!)
             }
         }
+    }
+    var auxiliary: some View {
+        VStack(spacing: 20) {
+            ResinCard()
+            Card("常用入口") {
+                ActionFlow {
+                    Button("角色面板") { page = .panel }
+                    Button("AI 助手") { page = .ai }
+                    Button("QQ群机器人") { page = .bot }
+                    Button("游戏启动与插件") { page = .launcher }
+                }
+            }
+        }
+    }
+    @ViewBuilder var newsAndResults: some View {
         OfficialNewsCard(publicContent: model.publicContent)
+        if !model.state.rows("results").isEmpty {
         Card("签到记录") {
-            if model.state.rows("results").isEmpty { ContentPlaceholder(title: "登录并签到后，在这里查看结果", symbol: "checkmark.seal") }
             ForEach(model.state.rows("results").indices, id: \.self) { i in
                 let row = model.state.rows("results")[i]
                 HStack { Text(row.text("kind")); Text(row.text("target")); Spacer(); Text(row.text("status")).bold(); Text(row.text("detail")).foregroundStyle(.secondary) }
                 Divider()
             }
         }
-        Card("本机设置") {
-            Text("授权与配置使用本机文件密钥保存，不调用 macOS 钥匙串；账号数据保存在当前用户的 Application Support 目录。").foregroundStyle(.secondary)
-            HStack {
-                Button("更新启动器背景") { model.perform("theme_refresh") { model.background = ($0 as? Object)?.text("image") ?? "" } }
-                Button("打开数据目录") { NSWorkspace.shared.open(model.backend.data) }
-            }
         }
-        .sheet(isPresented: $communityVerification) { CommunityVerificationSheet().environmentObject(model) }
     }
 }
 struct LoginSheet: View {

@@ -87,6 +87,11 @@ struct AIPage: View {
     @State private var query = "原神 官方"
     @State private var input = ""
     @State private var intent = ""
+    @State private var intentProvider = "chat"
+    @State private var jevBase = "https://api.zhizengzeng.com/v1"
+    @State private var jevModel = "jev-latest"
+    @State private var jevKey = ""
+    @State private var hasJevKey = false
     @State private var review = ""
     @State private var format = ""
     @State private var reviewMode = "auto"
@@ -123,10 +128,14 @@ struct AIPage: View {
     @State private var showRequests = false
     @State private var clearConfiguration = false
     @State private var clearKnowledge = false
-    var config: Object { ["base_url": base, "api_key": key, "model": selectedModel, "search_api_key": searchKey, "search_provider": provider, "remember": remember, "group_enabled": group, "web_enabled": web, "multi_agent_enabled": multi, "intent_model": intent, "review_model": review, "format_model": format, "format_mode": formatMode, "review_mode": reviewMode, "output_tokens": Int(tokens) ?? 8192, "stream_enabled": stream, "fast_mode": fast] }
+    var config: Object { ["base_url": base, "api_key": key, "model": selectedModel, "search_api_key": searchKey, "search_provider": provider, "remember": remember, "group_enabled": group, "web_enabled": web, "multi_agent_enabled": multi, "intent_model": intent, "intent_provider": intentProvider, "jev_base_url": jevBase, "jev_model": jevModel, "jev_api_key": jevKey, "review_model": review, "format_model": format, "format_mode": formatMode, "review_mode": reviewMode, "output_tokens": Int(tokens) ?? 8192, "stream_enabled": stream, "fast_mode": fast] }
     func restore(_ result: Any) {
         let value = result as? Object ?? [:]
         requestPolicy.restore(value)
+        intentProvider = value.text("intent_provider", "chat")
+        jevBase = value.text("jev_base_url", "https://api.zhizengzeng.com/v1")
+        jevModel = value.text("jev_model", "jev-latest"); hasJevKey = value.flag("has_jev_key")
+        jevKey = ""
         ragSnapshot = [:]
         let rag = value.object("rag")
         embeddingDevice = rag.text("device", "auto")
@@ -182,7 +191,7 @@ struct AIPage: View {
         .confirmationDialog("清除 API 配置？", isPresented: $clearConfiguration) {
             Button("清除", role: .destructive) { model.perform("ai_forget") { restore($0); key = ""; searchKey = ""; embeddingKey = ""; ragSnapshot = [:]; model.aiHistory = []; model.aiDisplay = [] } }
             Button("取消", role: .cancel) {}
-        } message: { Text("删除本机保存的聊天、搜索和 Embedding 配置，并关闭群 AI 与 RAG。已保存的公用攻略保留。") }
+        } message: { Text("删除本机保存的聊天、Jev、搜索和 Embedding 配置，并关闭群 AI 与 RAG。已保存的公用攻略保留。") }
         .confirmationDialog("清空本机攻略知识库？", isPresented: $clearKnowledge) {
             Button("清空知识库", role: .destructive) {
                 model.perform("ai_rag_clear") {
@@ -201,10 +210,10 @@ struct AIPage: View {
             VStack { ScrollView { ForEach(preview.indices, id: \.self) { i in if let data = Data(base64Encoded: preview[i]), let image = NSImage(data: data) { Image(nsImage: image).resizable().scaledToFit() } } }; Button("关闭") { showPreview = false } }.padding().frame(width: 720, height: 720)
         }
     }
-    func saveConfiguration(clearSearchKey: Bool = false) {
+    func saveConfiguration(clearSearchKey: Bool = false, clearJevKey: Bool = false) {
         guard let budget = Int(tokens), (256...32768).contains(budget) else { model.error = "输出上限请填写 256 到 32768 之间的整数。"; return }
         guard let configuration = validatedConfiguration() else { return }
-        var actions: [(String, Object)] = [("ai_configure", configuration.merging(["search_clear_key": clearSearchKey]) { _, new in new })]
+        var actions: [(String, Object)] = [("ai_configure", configuration.merging(["search_clear_key": clearSearchKey, "jev_clear_key": clearJevKey]) { _, new in new })]
         let savedProvider = capabilities.provider, savedModel = capabilities.model, savedModes = capabilities.modes
         let saveProfile = settingTab == "能力" && !savedModel.isEmpty && !savedProvider.isEmpty && base.trimmingCharacters(in: .whitespacesAndNewlines) == savedProvider
         if saveProfile { actions.append(("ai_capabilities_configure", ["model": savedModel, "modes": savedModes])) }
@@ -286,7 +295,19 @@ struct AIPage: View {
             ForEach(searchResult.rows("results").indices, id: \.self) { i in let row = searchResult.rows("results")[i]; if let url = URL(string: row.text("url")), url.scheme == "https" || url.scheme == "http" { Link(row.text("title"), destination: url).font(.caption) } }
         case "流程":
             Toggle("启用多 Agent", isOn: $multi)
-            ModelSelector(title: "意图识别模型（留空沿用主模型）", text: $intent, models: models)
+            Picker("意图识别方式", selection: $intentProvider) {
+                Text("原有方式").tag("chat"); Text("TypeSafe Jev").tag("jev")
+            }
+            if intentProvider == "jev" {
+                TextField("Jev Base URL", text: $jevBase)
+                TextField("Jev 模型", text: $jevModel)
+                SecureField(hasJevKey ? "Jev API Key（已配置；留空沿用）" : "Jev API Key", text: $jevKey)
+                Text("更换 Jev 地址后需重新填写密钥；加密保存沿用接口页设置。Jev 仅用于分类，回答仍使用聊天模型。").font(.caption).foregroundStyle(.secondary)
+                Button("清除 Jev 密钥") { intentProvider = "chat"; jevKey = ""; saveConfiguration(clearJevKey: true) }
+            } else {
+                ModelSelector(title: "意图识别模型（留空沿用主模型）", text: $intent, models: models)
+            }
+            Text("多 Agent 启用后，需要模型分类的请求才使用所选方式；RAG 和本地规则仍优先。").font(.caption).foregroundStyle(.secondary)
             ModelSelector(title: "资料整理模型（留空沿用主模型）", text: $review, models: models)
             Picker("回复排版", selection: $formatMode) { Text("程序排版（默认，无额外模型调用）").tag("program"); Text("模型规划（可选）").tag("model") }
             ModelSelector(title: "样式规划模型（可选；不改写正文）", text: $format, models: models).disabled(formatMode != "model")

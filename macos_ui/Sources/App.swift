@@ -115,7 +115,7 @@ struct Card<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
     init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
-    var body: some View { VStack(alignment: .leading, spacing: 14) { if !title.isEmpty { Text(title).font(.title3.bold()) }; content }.frame(maxWidth: .infinity, alignment: .leading).padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.08))) }
+    var body: some View { VStack(alignment: .leading, spacing: 14) { if !title.isEmpty { Text(title).font(.title3.bold()) }; content }.frame(maxWidth: .infinity, alignment: .leading).padding(20).floatingGlass().overlay(RoundedRectangle(cornerRadius: 18).stroke(.primary.opacity(0.08))) }
 }
 struct RolePicker: View {
     @EnvironmentObject var model: AppModel

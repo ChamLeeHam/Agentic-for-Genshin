@@ -5,6 +5,7 @@ from collections import OrderedDict
 from pathlib import Path
 from genshin_assistant.ai.rag.evidence import INDEX_PROMPT,source_paragraphs,parse_evidence
 from genshin_assistant.ai.context import AgentError
+from genshin_assistant.ai.model_tasks import ModelTask
 from genshin_assistant.ai.routing import RoutePlan,business_command,greeting,forbids_web
 from genshin_assistant.ai.rag.store import GuideChunk,LazyWriter,source_name_aliases,space_name
 from genshin_assistant.tools.providers.embeddings import APIEmbeddings,EmbeddingError
@@ -232,7 +233,7 @@ class KnowledgeBase:
     def _invoke(self, configuration, messages, run, call, model, search, reader, secrets, emit, write_guard, *, allow_search=True, force_search=False, timings):
         generation=self.writer.revision()
         model_call=call
-        def call(stage,*args):return self._measured(timings,stage+'_model_ms',lambda:model_call(stage,*args))
+        def call(stage,*args,task:ModelTask):return self._measured(timings,stage+'_model_ms',lambda:model_call(stage,*args,task=task))
         embedding = self.embeddings_factory(configuration); question = contextual_question(messages)
         if not hasattr(self,'last_embedding'):self.last_embedding=embedding
         def announce(text):
@@ -261,7 +262,7 @@ class KnowledgeBase:
                 if entity['status']=='candidates':
                     self.route(run,False,identity_calls=1)
                     deciding_identity=True
-                    decision=call('intent',[{'role':'user','content':json.dumps({'question':question[:4000],'candidates':entity['candidates']},ensure_ascii=False)}],model,IDENTITY_PROMPT,False)
+                    decision=call('intent',[{'role':'user','content':json.dumps({'question':question[:4000],'candidates':entity['candidates']},ensure_ascii=False)}],model,IDENTITY_PROMPT,False,task=ModelTask.ENTITY_RESOLUTION)
                     deciding_identity=False;run.stage='research'
                     intent_used=True
                     try:
@@ -368,7 +369,7 @@ class KnowledgeBase:
                 elif check_followup and not intent_used:
                     self.route(run,False,identity_calls=1)
                     decision=call('intent',[{'role':'user','content':json.dumps({'target':topic,'question':question,'partners':partners,
-                        'gameplay':list(gameplay_terms(question)),'evidence':evidence},ensure_ascii=False,separators=(',',':'))}],model,SUFFICIENCY_PROMPT,False)
+                        'gameplay':list(gameplay_terms(question)),'evidence':evidence},ensure_ascii=False,separators=(',',':'))}],model,SUFFICIENCY_PROMPT,False,task=ModelTask.EVIDENCE_CHECK)
                     intent_used=True
                     try:
                         check=json_object(decision)
@@ -388,7 +389,7 @@ class KnowledgeBase:
                     hits=[];status='partial_miss'
                 else:
                     self.route(run,False,identity_calls=int(intent_used))
-                    answer=call('answer',answer_rows,model,ANSWER_PROMPT+identity_prompt+'\n本机缓存资料：\n'+json.dumps(evidence,ensure_ascii=False,separators=(',',':')),False)
+                    answer=call('answer',answer_rows,model,ANSWER_PROMPT+identity_prompt+'\n本机缓存资料：\n'+json.dumps(evidence,ensure_ascii=False,separators=(',',':')),False,task=ModelTask.RAG_ANSWER)
                     return {'text':answer.content,'finish_reason':answer.response_metadata.get('finish_reason',''),
                             'sources':sources,'commit_allowed':True,'rag':{'status':'hit','chunks':len(evidence),'retrieved_chunks':len(hits),'sections':sorted({h['section'] for h in hits if h.get('section')}),'context_chars':sum(len(e['text']) for e in evidence),'context_chars_before_compaction':raw_chars,'history_chars_saved':sum(len(r['content']) for r in messages)-sum(len(r['content']) for r in answer_rows),'update':'none','entity':topic or '', 'retrieval_passes':2 if topic else 1,**({'cache_check':cache_check} if cache_check else {})}}
         if not allow_search:
@@ -397,7 +398,7 @@ class KnowledgeBase:
         self.route(run,True)
         announce('知识库未命中，正在提取攻略搜索关键词…')
         reuse_query=checked_query is not None or intent_used or entity.get('method')=='name' or entity['status']=='unknown_named'
-        keyword = None if reuse_query else call('intent',[{'role':'user','content':lookup_question[:4000]}],model,QUERY_PROMPT,False)
+        keyword = None if reuse_query else call('intent',[{'role':'user','content':lookup_question[:4000]}],model,QUERY_PROMPT,False,task=ModelTask.RAG_QUERY)
         try:
             query = checked_query or (lookup_question if reuse_query else json_object(keyword)['query'])
             if not isinstance(query,str) or not 1<=len(query)<=300 or re.search(r'[\x00-\x1f]',query): raise ValueError()
@@ -431,7 +432,7 @@ class KnowledgeBase:
             topic=hint;identity_prompt+='\n本轮目标角色（本次来源已包含该名称）：'+topic+'。'
         if hint and not topic:
             decision=call('intent',[{'role':'user','content':json.dumps({'name':hint,'sources':[
-                {'id':s['id'],'title':s['title'],'content':s['content'][:600]} for s in sources]},ensure_ascii=False,separators=(',',':'))}],model,NAME_PROMPT,False)
+                {'id':s['id'],'title':s['title'],'content':s['content'][:600]} for s in sources]},ensure_ascii=False,separators=(',',':'))}],model,NAME_PROMPT,False,task=ModelTask.ENTITY_RESOLUTION)
             try:topic=confirmed_name(json_object(decision),sources,secrets)
             except (ValueError,KeyError,TypeError):
                 result=self.fallback('identity_ambiguous','本次联网资料未能确认“'+hint+'”的角色身份，不能套用其他角色的攻略。请确认角色名称或补充别名。')
@@ -444,7 +445,7 @@ class KnowledgeBase:
             if not any(genshin_source(s) for s in associated):
                 run.stage_limits['intent']=2
                 scope=call('intent',[{'role':'user','content':json.dumps({'topic':topic,'sources':[
-                    {'id':s['id'],'title':s['title'],'content':s['content'][:3500]} for s in sources]},ensure_ascii=False,separators=(',',':'))}],model,SCOPE_PROMPT,False)
+                    {'id':s['id'],'title':s['title'],'content':s['content'][:3500]} for s in sources]},ensure_ascii=False,separators=(',',':'))}],model,SCOPE_PROMPT,False,task=ModelTask.GAME_SCOPE_CHECK)
                 try:game,source=confirmed_game(json_object(scope),sources,topic,secrets)
                 except (ValueError,KeyError,TypeError):return self.fallback('scope_unverified','本次来源尚不能确认“'+topic+'”属于原神可操作角色，不能据此提供或保存原神配队。请确认游戏或角色名称。')
                 if re.sub(r'\s','',game).casefold() not in ('原神','genshin','genshinimpact'):
@@ -458,7 +459,7 @@ class KnowledgeBase:
                 if not any(s['url']==row['url'] for s in sources):sources.append({**row,'id':next_source_id(sources)})
             payload=source_paragraphs(sources)
             prompt=ANSWER_PROMPT+identity_prompt+INDEX_PROMPT+'\ntarget_character: '+(topic or '')+'\n网页段落：\n'+json.dumps(payload,ensure_ascii=False,separators=(',',':'))
-            answer=call('answer',answer_rows,model,prompt,False)
+            answer=call('answer',answer_rows,model,prompt,False,task=ModelTask.RAG_ANSWER)
             allow_fallback=topic in catalog().values()
             try:
                 known=self.store.known_topics(configuration)
@@ -477,7 +478,7 @@ class KnowledgeBase:
         # Public-only input: no current question or private conversation in the
         # cache-producing completion. Answer generation gets the user's history.
         payload=[{k:r[k] for k in ('id','title','url','content')} for r in sources]
-        cleaned=call('organize',[{'role':'user','content':json.dumps({'target_character':topic,'lookup_query':query,'description_lookup':descriptive(question),'sources':payload},ensure_ascii=False)}],model,CLEAN_PROMPT,False)
+        cleaned=call('organize',[{'role':'user','content':json.dumps({'target_character':topic,'lookup_query':query,'description_lookup':descriptive(question),'sources':payload},ensure_ascii=False)}],model,CLEAN_PROMPT,False,task=ModelTask.RAG_ORGANIZATION)
         try: chunks=clean_guides(cleaned,sources,secrets,chunk_size=1800)
         except (ValueError,KeyError,TypeError): return self.fallback(status,'网页攻略清洗结果未通过结构和来源检查，未写入知识库。')
         if not topic and descriptive(question):
@@ -497,7 +498,7 @@ class KnowledgeBase:
         for c in chunks:
             grouped.setdefault(c.text,set()).add(next(r['id'] for r in refs if r['url']==c.url))
         evidence=[{'source_ids':sorted(ids),'text':text} for text,ids in grouped.items()]
-        answer=call('answer',messages,model,ANSWER_PROMPT+identity_prompt+'\n已提炼攻略：\n'+json.dumps(evidence,ensure_ascii=False),False)
+        answer=call('answer',messages,model,ANSWER_PROMPT+identity_prompt+'\n已提炼攻略：\n'+json.dumps(evidence,ensure_ascii=False),False,task=ModelTask.RAG_ANSWER)
         run.check()
         result={'text':answer.content,'finish_reason':answer.response_metadata.get('finish_reason',''),
                 'sources':refs,'commit_allowed':True,'rag':{'status':status,'chunks':len(chunks),'update':'none','entity':topic or '', 'retrieval_passes':2 if topic else 1}}
