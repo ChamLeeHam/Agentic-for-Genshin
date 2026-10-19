@@ -2,6 +2,7 @@
 import json,re,time
 from genshin_assistant.ai.rag.store import GuideChunk,source_name_aliases
 from genshin_assistant.ai.rag.identity import equipment_data_source
+from genshin_assistant.ai.rag.temporal import source_metadata
 
 OPEN='<rag_evidence>'
 CLOSE='</rag_evidence>'
@@ -35,6 +36,10 @@ def source_paragraphs(sources):
         if buffer:paragraphs.append(buffer)
         payload.append({k:source[k] for k in ('id','title','url')})
         if source.get('reference_data') or equipment_data_source(source):payload[-1]['reference_data']=True
+        payload[-1].update(source_metadata(source))
+        declared=sorted(set(a or b for a,b in re.findall(r'(?:\bV|版本\s*)(\d{1,2}\.\d{1,2})(?!\d)|(\d{1,2}\.\d{1,2})\s*版本',source['title'],re.I)))
+        payload[-1]['source_declared_versions']=declared
+        payload[-1]['version_notice']='来源标题声明的版本仅是作者声称，适用范围、核验时间和实装状态未独立核验；有声明时按原版本注明，不要称未标注版本，禁止从抓取时间推断。'
         payload[-1]['paragraphs']={str(i):text for i,text in enumerate(paragraphs,1)}
     return payload
 
@@ -89,7 +94,7 @@ def parse_evidence(content,payload,topic,secrets,*,finished=True,known_names=(),
                 sections=[section for section in SECTIONS if section in text] or ['机制']
                 for section in sections:
                     chunks.append(GuideChunk(topic+' · '+section+'\n'+text,source['title'],source['url'],int(time.time()),topic,section,
-                                             aliases=json.dumps(source_name_aliases(source['url'],known_names),ensure_ascii=False),content_kind='source_unindexed'))
+                                             aliases=json.dumps(source_name_aliases(source['url'],known_names),ensure_ascii=False),content_kind='source_unindexed',**source_metadata(source)))
             if chunks:return content,chunks,'cited_source_fallback'
         return content,[],'missing_index'
     answer,tail=content.split(OPEN,1)
@@ -127,6 +132,6 @@ def parse_evidence(content,payload,topic,secrets,*,finished=True,known_names=(),
             text='\n'.join(source['paragraphs'][str(i)] for i in sorted(ids))
             if len(text.strip())<40 or any(s and s in text for s in secrets):continue
             chunks.append(GuideChunk(name+' · '+section+'\n'+text,source['title'],source['url'],int(time.time()),name,section,
-                                     aliases=json.dumps(source_name_aliases(source['url'],known_names),ensure_ascii=False),content_kind='source'))
+                                     aliases=json.dumps(source_name_aliases(source['url'],known_names),ensure_ascii=False),content_kind='source',**source_metadata(source)))
         return answer.rstrip(),chunks,('validated_recovered' if recovered else 'validated_partial' if rejected else 'validated_normalized' if normalized else 'validated') if chunks else ('invalid_index' if rejected else 'no_evidence')
     except (ValueError,KeyError,TypeError):return answer.rstrip(),[],'invalid_index'

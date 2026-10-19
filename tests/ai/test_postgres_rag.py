@@ -23,17 +23,20 @@ class PostgreSQLStorageTests(unittest.TestCase):
         self.store=PostgreSQLGuides(self.root/'corpus');self.store.upsert(RAG,[chunk('old-one'),chunk('old-two')],[[1.,0.],[1.,0.]])
     def tearDown(self):
         self.store.clear();self.store.close();self.tmp.cleanup()
-    def test_recent_sources_rank_first_without_promoting_irrelevant_seeds(self):
+    def test_verification_ranks_sources_without_promoting_fresh_irrelevant_seeds(self):
         now=int(time.time());self.store.clear()
-        chunks=[replace(chunk('旧但向量更接近',now-90*86400),url='https://example.org/old'),
-                replace(chunk('最近来源',now-10*86400),url='https://example.org/new'),
+        chunks=[replace(chunk('旧但向量更接近',now-90*86400),url='https://example.org/old',verified_at=now-30),
+                replace(chunk('最近来源',now-10*86400),url='https://example.org/new',verified_at=now-20),
                 replace(chunk('不相关的最新来源',now),url='https://example.org/irrelevant')]
         self.store.upsert(RAG,chunks,[[1.,0.],[.9,.1],[0.,1.]])
         hits=self.store.query(RAG,[1.,0.])
         self.assertEqual(hits[0]['text'],'最近来源')
         self.assertNotIn('不相关的最新来源',[h['text'] for h in hits])
         expanded=self.store.query(RAG,[1.,0.],topic='测试角色',sections=('圣遗物',),expand=True)
-        self.assertEqual(expanded[0]['url'],'https://example.org/irrelevant')
+        self.assertEqual(expanded[0]['url'],'https://example.org/new')
+        self.store.upsert(RAG,[replace(chunks[0],fetched_at=now)],[[1.,0.]])
+        refreshed=self.store.query(RAG,[1.,0.],topic='测试角色',sections=('圣遗物',),expand=True)
+        self.assertEqual(refreshed[0]['url'],'https://example.org/new')
     def test_facet_source_limit_evicts_oldest_complete_source_and_survives_reopen(self):
         now=int(time.time());self.store.clear()
         for i in range(MAX_FACET_SOURCES+4):

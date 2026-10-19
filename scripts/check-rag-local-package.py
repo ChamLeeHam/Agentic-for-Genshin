@@ -13,6 +13,7 @@ from genshin_assistant.tools.providers.local_embeddings import LocalEmbeddings
 parser=argparse.ArgumentParser()
 parser.add_argument('--service',type=Path,default=root/'build-macos'/'原神小助手.app'/'Contents'/'Resources'/'backend'/'assistant_service')
 parser.add_argument('--device',choices=['auto','cpu'],default='cpu')
+parser.add_argument('--intent-provider',choices=['chat','jev'],default='chat')
 args=parser.parse_args();calls=[]
 class ChatFixture(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -45,7 +46,9 @@ try:
         store.close()
         LocalEmbeddings.reset_runtime_cache()
         base=f'http://127.0.0.1:{server.server_port}/v1'
-        settings={'base_url':base,'model':'deepseek-fixture','remember':False,'web_enabled':False,'rag':configuration}
+        settings={'base_url':base,'model':'deepseek-fixture','remember':False,'web_enabled':False,'rag':configuration,
+                  'multi_agent_enabled':True,'intent_provider':args.intent_provider,
+                  'jev_base_url':base,'jev_api_key':'offline-package-jev-fixture'}
         operations=[('ai_configure',settings),('ai_rag_status',{}),('ai_chat',{'messages':[{'role':'user','content':'戴黄铜单片眼镜披蓝绿斗篷的角色怎么用'}]}),
                     ('ai_configure',{**settings,'model':'glm-fixture'}),('ai_chat',{'messages':[{'role':'user','content':'戴黄铜单片眼镜披蓝绿斗篷的角色怎么用'}]}),('ai_rag_status',{}),
                     ('ai_rag_clear',{}),('ai_rag_status',{}),

@@ -42,7 +42,8 @@ class PipelineTests(unittest.TestCase):
         self.client.group_chat_images('A','描述图片',[prepare_image(picture())])
         self.http.post.reset_mock();self.http.post.side_effect=[intent('business')]
         result=self.client.group_chat('A','帮我执行游戏签到')
-        self.assertEqual(result['intent'],'business');self.assertIn('明确群指令',result['text'])
+        self.assertEqual(result['intent'],'business');self.assertEqual(result['business_action'],'game_sign')
+        self.assertFalse(result['commit_allowed'])
         self.assertEqual(result['stage_calls'],{})
         self.assertEqual(result['route']['path'],'business');self.http.post.assert_not_called()
         self.search.search.assert_not_called()

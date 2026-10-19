@@ -43,6 +43,8 @@ catch(_){status.textContent='验证结果提交未确认，请返回软件查看
             self.html=self.html.replace('请回原群重新发送“更新米游社面板”或“米游社面板 角色名”。'.encode(),'请回原群重新发送“社区签到”。'.encode())
         if purpose=='notes':
             self.html=self.html.replace('米游社角色查询'.encode(),'米游社原神便笺'.encode()).replace('查看角色获取结果'.encode(),'查看树脂读取结果'.encode())
+            self.html=self.html.replace('返回原来的 QQ 群，重新发送米游社面板查询指令'.encode(),'返回原来的 QQ 群，重新发送“树脂 [本人UID]”'.encode())
+            self.html=self.html.replace('请回原群重新发送“更新米游社面板”或“米游社面板 角色名”。'.encode(),'请回原群重新发送“树脂 [本人UID]”。'.encode())
         owner=self
         class Handler(BaseHTTPRequestHandler):
             def setup(self):

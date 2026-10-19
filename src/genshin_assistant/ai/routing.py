@@ -21,7 +21,7 @@ def greeting(question):
 def topic(question):return bool(re.search(r'双(?:暴|丝)头|暴击率|暴击伤害|圣遗物主词条',question))
 def business_command(question):
     return bool(re.fullmatch(r'(?:(?:帮我执行|请执行|帮我|替我|给我|我要|我想|执行|进行|请)\s*)*'
-        r'(?:游戏签到|社区签到|我的账号|抽卡统计|抽卡记录|更新抽卡|识图|圣牌识图|面板|更新面板|危战|剧诗)'
+        r'(?:游戏签到|社区签到|树脂|树脂查询|原神便笺|原神便签|便笺|便签|我的账号|抽卡统计|抽卡记录|更新抽卡|识图|圣牌识图|面板|更新面板|危战|剧诗)'
         r'(?:\s+[1-9]\d{0,15})?[。.!！?？]*',question.strip()))
 def complex_request(question):
     return bool(re.search(r'多步骤|多来源|交叉核实|逐步查证|先(?:搜索|检索|查找).{0,80}再(?:查|检索|搜索)|综合.{0,12}(?:来源|资料).{0,12}比较',question,re.S))
@@ -53,7 +53,8 @@ def needs_classification(question):
     # Keep the existing knowledge/account workflow for requests that actually
     # ask for analysis or an operation. Unfamiliar conversational topics do not
     # need a paid model just to decide whether they are chat.
-    return bool(re.search(r'解释|分析|原理|计算|推导|证明|比较|总结|介绍|编程|代码|报错|写(?:一段|个)?程序|'
+    from genshin_assistant.ai.business import business_candidate
+    return business_candidate(question) or bool(re.search(r'解释|分析|原理|计算|推导|证明|比较|总结|介绍|编程|代码|报错|写(?:一段|个)?程序|'
         r'公告|新闻|攻略|养成|指南|教程|签到|绑定|授权|修改(?:表格|文件)|'
         r'(?:查|了解).{0,15}(?:账号|主播|主页|投稿|视频|直播)|'
         r'(?:账号|主播|主页|投稿|视频|直播).{0,15}(?:呢|什么|怎样|如何|哪个)|'

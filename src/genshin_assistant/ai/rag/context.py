@@ -1,5 +1,6 @@
 """Lossless public evidence factoring and conservative answer history selection."""
 import re
+from genshin_assistant.ai.rag.temporal import FIELDS
 
 
 def source_references(text,sources):
@@ -74,7 +75,7 @@ def compact_evidence(evidence):
         for i,left in enumerate(rows):
             for j in range(i+1,len(rows)):
                 right=rows[j]
-                if left['source_id']!=right['source_id']:continue
+                if left['source_id']!=right['source_id'] or any(left.get(k)!=right.get(k) for k in (*FIELDS,'applicable_version','release_id','review_status')):continue
                 text=_combined(left['text'],right['text'])
                 if text is None:text=_combined(right['text'],left['text'])
                 if text is None:continue

@@ -26,3 +26,7 @@ python scripts/validate-ai-request-traces.py D:\Apps\原神小助手数据\大�
 开发环境需要评测可选依赖。格式定义在 `assets/ai-request-trace.schema.json`。校验器拒绝其他请求编号混入、额外内容字段、无效身份、未知类别及缺失结束事件，不读取登录凭据，也不调用线上模型。
 
 内存最多保留1024个活动索引、100个近期记录，每条最多192个事件。超出事件上限会记录 `dropped_events`，不能将截断记录称为完整请求。日志写入失败不会重复已完成的业务操作。并发上下文在请求结束或失败后清理，发送失败和模型失败保留原请求编号。软件重启后的历史查看、筛选、导出和可配置保留策略由 A02-05 扩充。
+
+## 统计阶段与接口协议
+
+`intent` 阶段可包含普通意图分类，也可包含攻略 RAG 的关键词提取、角色判断或证据充分性检查。不能仅从阶段名推断调用了 Jev；应查看 `jev_intent` 事件。内部调用显式传递 `ModelTask`；`rag_query`、`entity_resolution`、`evidence_check` 等任务始终走主聊天模型，继续按原阶段记录实际次数与用量。`jev_intent_fallback` 表示 Jev 分类结果进入兜底；RAG 本身的 `cache_check`、`rag.status` 和检索细项另行记录。

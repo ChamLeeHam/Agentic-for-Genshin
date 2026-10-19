@@ -38,7 +38,7 @@
 
 | 字段 | 计时范围 |
 | --- | --- |
-| `resolve_ms` | 本地角色或主题解析；额外模型身份核对计入 `intent_model_ms` |
+| `resolve_ms` | 本地角色或主题解析；额外模型身份核对计入 `intent_model_ms`；该字段也可包含关键词或证据充分性检查，不能据此判断调用了 Jev |
 | `storage_check_ms` / `query_embedding_ms` / `storage_query_ms` | 存储检查、查询向量化、数据库查询 |
 | `retrieval_ms` | 解析、存储检查、向量化及数据库查询细项之和，与这些细项重叠 |
 | `search_ms` / `read_ms` | 搜索服务及必要的公开正文读取 |
@@ -49,7 +49,7 @@
 
 `query_vector_cached`、`query_fallback_used` 是状态标记，不是毫秒数。查询向量缓存不会跳过数据库检索或重新生成答案。以上区间包含重叠，不能逐项相加；RAG 前台时长也不等于群消息端到端发送时间。
 
-`ai_rag_status.writer.last_job` 单独记录最近完成任务的 `split_ms`、`embedding_ms`、`storage_ms`、`total_ms`、`chunks` 与本地 `device`。分块时间可能含首次加载、编译；后台任务与后续请求也可能重叠，不能计入前一个已返回答案的耗时。首次回答后立即再问时，后台尚未完成仍可能 miss。
+`ai_rag_status.writer.last_job` 单独记录最近完成任务的 `split_ms`、`embedding_ms`、`storage_ms`、`total_ms`、`chunks` 与本地 `device`。分块时间可能含首次加载、编译；后台任务与后续请求也可能重叠，不能计入前一个已返回答案的耗时。攻略后台写入完成后仍属于待验证层，正式基础发布前不会复用这些候选；人物身份/剧情的独立缓存若尚未写完也可能 miss。批量构建与发布不属于这次用户问题的 writer 耗时，另用构建报告和发布回执记录。
 
 macOS 的临时正文预览按请求编号隔离并过滤内部索引、推理与密钥；成功完成才写入会话，失败或超时清除草稿。预览时间表示桌面可开始展示草稿，不是 QQ 回复确认，也不表示完整答案已生成。比较用量与质量的口径见 [AI 调用与用量](AI调用与用量.md#rag-的调用与比较口径)。
 

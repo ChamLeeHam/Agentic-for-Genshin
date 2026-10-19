@@ -9,6 +9,7 @@ from genshin_assistant.common.verification_http import BoundedHTTPServer
 from urllib.parse import urlsplit
 import requests
 from genshin_assistant.features.panels.showcase import PanelError
+from genshin_assistant.features.daily_note.service import NoteError
 from genshin_assistant.features.panels.metadata import atomic_json
 
 def public_origin(value):
@@ -117,7 +118,7 @@ class PanelVerifier:
             from genshin_assistant.common.captcha_browser import CaptchaBrowser
             from genshin_assistant.integrations.miyoushe import SignError
             # Network challenge creation must not serialize all other members.
-            browser=CaptchaBrowser(client,uid,guard,self.config['origin'],purpose=purpose,error_types=(PanelError,SignError));guard()
+            browser=CaptchaBrowser(client,uid,guard,self.config['origin'],purpose=purpose,error_types=(PanelError,SignError,NoteError));guard()
             with self.lock:
                 if not self.server or self.creating.get(key) is not reservation:raise PanelError('本次成员验证已取消，请重新查询。')
                 self.sessions[browser.route]={'browser':browser,'key':key,'guard':guard,'created':time.monotonic()}

@@ -5,13 +5,17 @@ from collections import OrderedDict
 from pathlib import Path
 from genshin_assistant.ai.rag.evidence import INDEX_PROMPT,source_paragraphs,parse_evidence
 from genshin_assistant.ai.context import AgentError
+from genshin_assistant.ai.model_tasks import ModelTask
+from genshin_assistant.ai.business import panel_analysis_request,business_request
 from genshin_assistant.ai.routing import RoutePlan,business_command,greeting,forbids_web
 from genshin_assistant.ai.rag.store import GuideChunk,LazyWriter,source_name_aliases,space_name
+from genshin_assistant.ai.rag.temporal import matches_version,evidence_metadata,source_metadata
 from genshin_assistant.tools.providers.embeddings import APIEmbeddings,EmbeddingError
 from genshin_assistant.tools.providers.local_embeddings import LocalEmbeddings
 from genshin_assistant.ai.rag.entities import CharacterResolver,explicit_names,descriptive,rewritten,retrieval_text,name_hint,gameplay_terms,catalog,same_team_question,team_partners,constraint_followup
 from genshin_assistant.ai.rag.context import compact_evidence,answer_messages
 from genshin_assistant.ai.rag.postgres import PostgreSQLGuides
+from genshin_assistant.ai.rag.source_policy import needs_text_search,merge_text_sources,missing_comparison_targets,merge_comparison_sources
 from genshin_assistant.ai.rag.identity import NAME_PROMPT,confirmed_name,SCOPE_PROMPT,confirmed_game,genshin_source,reference_source
 from genshin_assistant.tools.providers.search import public_link
 
@@ -72,6 +76,10 @@ ANSWER_PROMPT+='''\n“装备数据核对”来自结构化游戏数据：武器
 ANSWER_PROMPT+='''\n记录含“来源分组冲突核对”时，在对应推荐处直接按数据星级纠正分类，不能照抄错误分类再在结尾提示。'''
 
 
+ANSWER_PROMPT+='\n不要从“零命、无专武”的配装条件推出用户已经持有该角色；二选一的抽取问题按用户实际问法回答。装备的副属性与被动效果分开，回能/治疗/增伤须明确原文所指的作用对象，不能把自身回能扩写为全队回能。只引用[S编号]，不要输出段落编号或索引说明。'
+ANSWER_PROMPT+='\n抓取时间只表示下载时间，不能证明内容适用于当前版本。source_published_at/source_updated_at 是来源日期，verified_at 是核验时间；0 或 unknown 表示未知，禁止猜测或补出版本、日期和实装状态。game_version_from/to 是适用范围；稳定机制与版本环境建议按各自复核策略解释，未知适用版本的资料只能作带缺口的参考，不能声称是最新推荐。'
+
+
 def requested_sections(question):
     return tuple(section for section,pattern in (
         ('武器',r'武器|专武|配装|\bweapons?\b'),('圣遗物',r'圣遗物|聖遺物|配装|\bartifacts?\b'),
@@ -97,11 +105,15 @@ def guide_question(question):
 
 def contextual_question(messages):
     """Resolve short followups from user requests, never from generated answers."""
-    previous=None;topic=None;current=messages[-1]['content']
+    previous=None;topic=None;recent_topics=[];current=messages[-1]['content']
     for row in messages:
         if row['role']!='user':continue
         text=row['content']
         if previous:
+            if topic and re.match(r'^(?:她|他|它|TA|ta)(?:能|可以|适合|和|与|跟|的|没有|没专武)',text):
+                text=re.sub(r'^(?:她|他|它|TA|ta)',lambda _:topic,text,count=1)
+            if len(recent_topics)>=2 and re.search(r'(?:这|那)(?:两|2)(?:个|位|名)?(?:人|角色)|两者|二者',text):
+                text='与'.join(recent_topics[-2:])+'，'+text
             hint=name_hint(text)
             head=re.split(r'[，,。；;？?！!]',text,maxsplit=1)[0].strip()
             if hint and re.search(r'(?:呢|怎么样)$',head):
@@ -125,7 +137,9 @@ def contextual_question(messages):
             opening=name_hint(text)
             opening_names=explicit_names(opening) if opening else []
             topic=(opening_names[0] if len(opening_names)==1 else opening) if opening else (names[0] if len(names)==1 else None)
-        else:previous=None;topic=None
+            if topic and topic not in ('她','他','它'):
+                recent_topics=[n for n in recent_topics if n!=topic]+[topic]
+        else:previous=None;topic=None;recent_topics=[]
         if row is messages[-1]:current=text
     return current
 
@@ -134,7 +148,7 @@ def eligible(messages):
     # Keep private-account operations, image analysis, generic questions and
     # history-only followups out of the shared public corpus.
     question = messages[-1]['content']
-    if any(isinstance(row['content'],list) for row in messages) or not isinstance(question,str) or business_command(question) or greeting(question): return False
+    if any(isinstance(row['content'],list) for row in messages) or not isinstance(question,str) or business_command(question) or greeting(question) or panel_analysis_request(question) or business_request(question,model=True) is not None: return False
     return guide_question(contextual_question(messages))
 
 
@@ -165,7 +179,7 @@ def clean_guides(message, sources, secrets, *, chunk_size=1800):
             for start in range(0,len(text),chunk_size):
                 part=text[start:start+chunk_size]
                 chunks.append(GuideChunk(text=f'{topic} · {section}\n{part}',title=source['title'],url=source['url'],
-                                         fetched_at=int(time.time()),topic=topic,section=section,identity_quote=quote if quote and quote in source['content'] else '',aliases=json.dumps(aliases,ensure_ascii=False)))
+                                         fetched_at=int(time.time()),topic=topic,section=section,identity_quote=quote if quote and quote in source['content'] else '',aliases=json.dumps(aliases,ensure_ascii=False),**source_metadata(source)))
     return chunks[:320]
 
 
@@ -232,8 +246,10 @@ class KnowledgeBase:
     def _invoke(self, configuration, messages, run, call, model, search, reader, secrets, emit, write_guard, *, allow_search=True, force_search=False, timings):
         generation=self.writer.revision()
         model_call=call
-        def call(stage,*args):return self._measured(timings,stage+'_model_ms',lambda:model_call(stage,*args))
+        def call(stage,*args,task:ModelTask):return self._measured(timings,stage+'_model_ms',lambda:model_call(stage,*args,task=task))
         embedding = self.embeddings_factory(configuration); question = contextual_question(messages)
+        requested_versions={left or right for left,right in re.findall(r'版本\s*(\d{1,2}\.\d{1,2})|(\d{1,2}\.\d{1,2})\s*版本',question)}
+        if requested_versions:configuration={**configuration,'_requested_versions':sorted(requested_versions)}
         if not hasattr(self,'last_embedding'):self.last_embedding=embedding
         def announce(text):
             if emit: emit(text)
@@ -261,7 +277,7 @@ class KnowledgeBase:
                 if entity['status']=='candidates':
                     self.route(run,False,identity_calls=1)
                     deciding_identity=True
-                    decision=call('intent',[{'role':'user','content':json.dumps({'question':question[:4000],'candidates':entity['candidates']},ensure_ascii=False)}],model,IDENTITY_PROMPT,False)
+                    decision=call('intent',[{'role':'user','content':json.dumps({'question':question[:4000],'candidates':entity['candidates']},ensure_ascii=False)}],model,IDENTITY_PROMPT,False,task=ModelTask.ENTITY_RESOLUTION)
                     deciding_identity=False;run.stage='research'
                     intent_used=True
                     try:
@@ -276,8 +292,9 @@ class KnowledgeBase:
                     self.route(run,False,identity_calls=int(intent_used))
                     result=self.fallback('identity_ambiguous','你指的是哪位角色？可以补充角色名、发色、武器或服装特征，我再查对应攻略。')
                     result['rag']['entity']='unresolved';return result
+                if entity.get('method')=='comparison' and hasattr(run,'answer_preview'):delattr(run,'answer_preview')
                 lookup_question=entity.get('query',question);topic=entity.get('topic')
-                continue_lookup=not force_search and entity['status']!='unknown_named' and self._measured(timings,'storage_check_ms',lambda:self.store.has_guides(configuration,topic))
+                continue_lookup=not force_search and entity['status']!='unknown_named' and entity.get('method')!='comparison' and self._measured(timings,'storage_check_ms',lambda:self.store.has_guides(configuration,topic))
                 query_limit=400 if configuration.get('provider')=='local' else 4000
                 if continue_lookup:
                     vector_text=retrieval_text(question,topic,query_limit)
@@ -293,6 +310,11 @@ class KnowledgeBase:
                             timings['query_fallback_used']=True
                             vector=self._query_vector(configuration,fallback_text,embedding,run,timings)
                             hits=self._measured(timings,'storage_query_ms',lambda:self.store.query(configuration,vector,topic=topic,sections=preferred,expand=True))
+                    if hits and requested_versions:
+                        matched=[h for h in hits if any(matches_version(h,v) for v in requested_versions)]
+                        if any(not any(matches_version(h,v) for h in matched) or (required and not required<={h.get('section') for h in matched if matches_version(h,v)}) for v in requested_versions):
+                            matched=[];status='version_miss'
+                        hits=matched
                     if descriptive(question) and not topic or entity['status']=='unknown_named':hits=[]
                     if topic and topic not in catalog().values():hits=[h for h in hits if genshin_source(h)]
                     if hits and required and not required<={h.get('section') for h in hits}:
@@ -318,6 +340,7 @@ class KnowledgeBase:
         partners=team_partners(question,target)
         if partners:identity_prompt+='\n本轮要判断与这些角色能否同队：'+'、'.join(partners)+'。先回答兼容性及关键条件，不重新展开上一轮的完整攻略，不为上一轮未问的培养维度列资料缺口。'
         answer_rows=answer_messages(messages,explicit_target=bool(target),current_question=question)
+        if entity.get('method')=='comparison':identity_prompt+='\n本轮比较对象：'+'、'.join(entity['topics'])+'。分别查证两者，不要将只包含已知一方的资料当成完整比较；用户说只能抽一个不等于已经持有其中一个。'
         identity_prompt+='\n本轮实际问题：'+question
         if needed:identity_prompt+='\n仅回答本轮所问维度：'+'、'.join(needed)+'。未问的维度不展开，也不列为资料缺口。'
         checked_query=None;cache_check=None
@@ -332,14 +355,15 @@ class KnowledgeBase:
                 # facets. Send exact copies once, retaining every facet and
                 # keeping different sources/conditions separate.
                 text=hit['text'].removeprefix(f"{hit.get('topic',topic)} · {hit.get('section')}\n")
-                identity=(existing['id'],text)
+                identity=(existing['id'],text,hit.get('release_id',''),hit.get('applicable_version',''),tuple(evidence_metadata(hit).values()))
                 section=hit.get('section')
                 if identity in by_content:
                     previous=by_content[identity]
                     if section and section not in previous['sections']:previous['sections'].append(section)
                     previous['fetched_at']=min(previous['fetched_at'],hit['fetched_at'])
                     continue
-                row={'source_id':existing['id'],'sections':[section] if section else [],'text':text,'fetched_at':hit['fetched_at']}
+                row={'source_id':existing['id'],'sections':[section] if section else [],'text':text,'fetched_at':hit['fetched_at'],
+                     'review_status':hit.get('review_status','legacy'),'applicable_version':hit.get('applicable_version',''),'release_id':hit.get('release_id',''),**evidence_metadata(hit)}
                 evidence.append(row);by_content[identity]=row
             if evidence:
                 raw_chars=sum(len(e['text']) for e in evidence)
@@ -368,7 +392,7 @@ class KnowledgeBase:
                 elif check_followup and not intent_used:
                     self.route(run,False,identity_calls=1)
                     decision=call('intent',[{'role':'user','content':json.dumps({'target':topic,'question':question,'partners':partners,
-                        'gameplay':list(gameplay_terms(question)),'evidence':evidence},ensure_ascii=False,separators=(',',':'))}],model,SUFFICIENCY_PROMPT,False)
+                        'gameplay':list(gameplay_terms(question)),'evidence':evidence},ensure_ascii=False,separators=(',',':'))}],model,SUFFICIENCY_PROMPT,False,task=ModelTask.EVIDENCE_CHECK)
                     intent_used=True
                     try:
                         check=json_object(decision)
@@ -388,16 +412,16 @@ class KnowledgeBase:
                     hits=[];status='partial_miss'
                 else:
                     self.route(run,False,identity_calls=int(intent_used))
-                    answer=call('answer',answer_rows,model,ANSWER_PROMPT+identity_prompt+'\n本机缓存资料：\n'+json.dumps(evidence,ensure_ascii=False,separators=(',',':')),False)
+                    answer=call('answer',answer_rows,model,ANSWER_PROMPT+identity_prompt+'\n本机缓存资料：\n'+json.dumps(evidence,ensure_ascii=False,separators=(',',':')),False,task=ModelTask.RAG_ANSWER)
                     return {'text':answer.content,'finish_reason':answer.response_metadata.get('finish_reason',''),
-                            'sources':sources,'commit_allowed':True,'rag':{'status':'hit','chunks':len(evidence),'retrieved_chunks':len(hits),'sections':sorted({h['section'] for h in hits if h.get('section')}),'context_chars':sum(len(e['text']) for e in evidence),'context_chars_before_compaction':raw_chars,'history_chars_saved':sum(len(r['content']) for r in messages)-sum(len(r['content']) for r in answer_rows),'update':'none','entity':topic or '', 'retrieval_passes':2 if topic else 1,**({'cache_check':cache_check} if cache_check else {})}}
+                            'sources':sources,'commit_allowed':True,'rag':{'status':'hit','layer':evidence[0].get('review_status','legacy'),'applicable_version':evidence[0].get('applicable_version',''),'release_id':evidence[0].get('release_id',''),'chunks':len(evidence),'retrieved_chunks':len(hits),'sections':sorted({h['section'] for h in hits if h.get('section')}),'context_chars':sum(len(e['text']) for e in evidence),'context_chars_before_compaction':raw_chars,'history_chars_saved':sum(len(r['content']) for r in messages)-sum(len(r['content']) for r in answer_rows),'update':'none','entity':topic or '', 'retrieval_passes':2 if topic else 1,**({'cache_check':cache_check} if cache_check else {})}}
         if not allow_search:
             self.route(run,False,identity_calls=int(intent_used))
             return self.fallback('local_miss','本机知识库未命中；当前禁止联网，未调用搜索。')
         self.route(run,True)
         announce('知识库未命中，正在提取攻略搜索关键词…')
-        reuse_query=checked_query is not None or intent_used or entity.get('method')=='name' or entity['status']=='unknown_named'
-        keyword = None if reuse_query else call('intent',[{'role':'user','content':lookup_question[:4000]}],model,QUERY_PROMPT,False)
+        reuse_query=checked_query is not None or intent_used or entity.get('method') in ('name','comparison') or entity['status']=='unknown_named'
+        keyword = None if reuse_query else call('intent',[{'role':'user','content':lookup_question[:4000]}],model,QUERY_PROMPT,False,task=ModelTask.RAG_QUERY)
         try:
             query = checked_query or (lookup_question if reuse_query else json_object(keyword)['query'])
             if not isinstance(query,str) or not 1<=len(query)<=300 or re.search(r'[\x00-\x1f]',query): raise ValueError()
@@ -405,6 +429,8 @@ class KnowledgeBase:
             return self.fallback(status,'未能提取有效的搜索关键词，请明确角色和攻略主题。')
         if topic and topic not in explicit_names(query) and topic.casefold() not in query.casefold():
             return self.fallback(status,'搜索关键词未保留已定位的角色，请重新提问。')
+        if requested_versions:
+            query=(query[:260]+' '+' '.join(v+'版本' for v in sorted(requested_versions)))[:300]
         with run.stage_span('research'):
             raw=self._measured(timings,'search_ms',lambda:search(query))
             rows=self._measured(timings,'read_ms',lambda:reader.enrich(raw.get('results',[])[:5],deadline=run.tool_deadline(7),guard=run.check,secrets=secrets))
@@ -431,7 +457,7 @@ class KnowledgeBase:
             topic=hint;identity_prompt+='\n本轮目标角色（本次来源已包含该名称）：'+topic+'。'
         if hint and not topic:
             decision=call('intent',[{'role':'user','content':json.dumps({'name':hint,'sources':[
-                {'id':s['id'],'title':s['title'],'content':s['content'][:600]} for s in sources]},ensure_ascii=False,separators=(',',':'))}],model,NAME_PROMPT,False)
+                {'id':s['id'],'title':s['title'],'content':s['content'][:600]} for s in sources]},ensure_ascii=False,separators=(',',':'))}],model,NAME_PROMPT,False,task=ModelTask.ENTITY_RESOLUTION)
             try:topic=confirmed_name(json_object(decision),sources,secrets)
             except (ValueError,KeyError,TypeError):
                 result=self.fallback('identity_ambiguous','本次联网资料未能确认“'+hint+'”的角色身份，不能套用其他角色的攻略。请确认角色名称或补充别名。')
@@ -444,13 +470,36 @@ class KnowledgeBase:
             if not any(genshin_source(s) for s in associated):
                 run.stage_limits['intent']=2
                 scope=call('intent',[{'role':'user','content':json.dumps({'topic':topic,'sources':[
-                    {'id':s['id'],'title':s['title'],'content':s['content'][:3500]} for s in sources]},ensure_ascii=False,separators=(',',':'))}],model,SCOPE_PROMPT,False)
+                    {'id':s['id'],'title':s['title'],'content':s['content'][:3500]} for s in associated]},ensure_ascii=False,separators=(',',':'))}],model,SCOPE_PROMPT,False,task=ModelTask.GAME_SCOPE_CHECK)
                 try:game,source=confirmed_game(json_object(scope),sources,topic,secrets)
                 except (ValueError,KeyError,TypeError):return self.fallback('scope_unverified','本次来源尚不能确认“'+topic+'”属于原神可操作角色，不能据此提供或保存原神配队。请确认游戏或角色名称。')
                 if re.sub(r'\s','',game).casefold() not in ('原神','genshin','genshinimpact'):
                     return {'text':topic+'对应的是《'+game+'》资料，本轮问的是原神，不能把另一款游戏的配队、武器或装备作为原神攻略。[S1]',
                             'finish_reason':'stop','sources':[{'id':'S1','title':source['title'],'url':source['url']}],'commit_allowed':True,
                             'rag':{'status':'outside_game','chunks':0,'update':'none','entity':topic,'cache_validation':'no_gameplay'}}
+        comparison_search=False
+        missing=missing_comparison_targets(sources,entity['topics']) if entity.get('method')=='comparison' else []
+        if missing and run.budget.limits.tool_calls>=2:
+            comparison_search=True;self.route(run,True,search_calls=2);run.stage_tool_limits['research']=2
+            with run.stage_span('research'):
+                raw=self._measured(timings,'search_ms',lambda:search(('原神 '+' '.join(missing)+' 抽取建议 配队 图文攻略')[:300]))
+                rows=self._measured(timings,'read_ms',lambda:reader.enrich(raw.get('results',[])[:5],deadline=run.tool_deadline(7),guard=run.check,secrets=secrets))
+            additional=[r for r in rows if r.get('content') and public_link(r.get('url')) and genshin_source(r)
+                        and not any(key and key in json.dumps(r,ensure_ascii=False) for key in secrets)]
+            sources=merge_comparison_sources(sources,additional,entity['topics'])
+        text_search=False
+        if topic and not identity_search and needs_text_search(sources) and run.budget.limits.tool_calls>=2:
+            # Recover actual written guidance without interpreting images or
+            # spending another model call. Keep the normal two-search cap.
+            text_search=True;self.route(run,True,search_calls=2);run.stage_tool_limits['research']=2
+            text_query=(query[:220]+' 图文攻略 -site:bilibili.com -site:youtube.com')[:300]
+            with run.stage_span('research'):
+                raw=self._measured(timings,'search_ms',lambda:search(text_query))
+                rows=self._measured(timings,'read_ms',lambda:reader.enrich(raw.get('results',[])[:5],deadline=run.tool_deadline(7),guard=run.check,secrets=secrets))
+            additional=[r for r in rows if r.get('content') and public_link(r.get('url'))
+                        and (topic in catalog().values() or genshin_source(r))
+                        and not any(key and key in json.dumps(r,ensure_ascii=False) for key in secrets)]
+            sources=merge_text_sources(sources,additional)
         if topic or not descriptive(question):
             announce('正在依据网页正文生成回答并标记可复用证据…')
             references=self.reference_sources(sources,needed or (('武器','圣遗物') if overview else ()),run,allow_search,secrets,timings)
@@ -458,17 +507,22 @@ class KnowledgeBase:
                 if not any(s['url']==row['url'] for s in sources):sources.append({**row,'id':next_source_id(sources)})
             payload=source_paragraphs(sources)
             prompt=ANSWER_PROMPT+identity_prompt+INDEX_PROMPT+'\ntarget_character: '+(topic or '')+'\n网页段落：\n'+json.dumps(payload,ensure_ascii=False,separators=(',',':'))
-            answer=call('answer',answer_rows,model,prompt,False)
+            answer=call('answer',answer_rows,model,prompt,False,task=ModelTask.RAG_ANSWER)
             allow_fallback=topic in catalog().values()
             try:
                 known=self.store.known_topics(configuration)
                 allow_fallback=allow_fallback or bool(topic and self.store.has_guides(configuration,topic))
             except Exception:known={}
             text,chunks,validation=self._measured(timings,'evidence_extract_ms',lambda:parse_evidence(answer.content,payload,topic,secrets,finished=answer.response_metadata.get('finish_reason')!='length',known_names=known if isinstance(known,dict) else (),allow_source_fallback=allow_fallback))
+            comparison_review=False
+            if entity.get('method')=='comparison' and answer.response_metadata.get('finish_reason')!='length':
+                review_prompt=ANSWER_PROMPT+identity_prompt+'\n核对并直接输出最终答复，不输出审核过程或索引。逐条对照本轮原文检查草稿；同一条件下不能既推荐又建议跳过，星反应等不同体系不能混同。来源作者的主观抽取门槛只按原条件引用，不能写成普遍硬限制。仅保留回答二选一所需的定位、已有队友条件与限制，别重写两份完整养成攻略。\n本轮来源：'+json.dumps(payload,ensure_ascii=False,separators=(',',':'))
+                checked=call('organize',[{'role':'user','content':json.dumps({'question':question,'draft':text},ensure_ascii=False)}],model,review_prompt,False,task=ModelTask.RAG_ORGANIZATION)
+                text=checked.content;answer=checked;comparison_review=True
             result={'text':text,'finish_reason':answer.response_metadata.get('finish_reason',''),
                     'sources':[{k:r[k] for k in ('id','title','url')} for r in sources],'commit_allowed':True,
                     'rag':{'status':status,'chunks':len(chunks),'sections':sorted({c.section for c in chunks}),'update':'none','entity':topic or '',
-                           'cache_validation':validation,'retrieval_passes':2 if topic else 1,**({'identity_search_fallback':True} if identity_search else {}),**({'cache_check':cache_check} if cache_check else {})}}
+                           'cache_validation':validation,'retrieval_passes':2 if topic else 1,**({'identity_search_fallback':True} if identity_search else {}),**({'text_search_followup':True} if text_search else {}),**({'comparison_review':True} if comparison_review else {}),**({'comparison_search_followup':True} if comparison_search else {}),**({'cache_check':cache_check} if cache_check else {})}}
             if chunks:
                 result['rag']['update']='scheduled'
                 result['_after_answer']=lambda:self.writer.submit(configuration,chunks,embedding,write_guard,generation=generation)
@@ -477,7 +531,7 @@ class KnowledgeBase:
         # Public-only input: no current question or private conversation in the
         # cache-producing completion. Answer generation gets the user's history.
         payload=[{k:r[k] for k in ('id','title','url','content')} for r in sources]
-        cleaned=call('organize',[{'role':'user','content':json.dumps({'target_character':topic,'lookup_query':query,'description_lookup':descriptive(question),'sources':payload},ensure_ascii=False)}],model,CLEAN_PROMPT,False)
+        cleaned=call('organize',[{'role':'user','content':json.dumps({'target_character':topic,'lookup_query':query,'description_lookup':descriptive(question),'sources':payload},ensure_ascii=False)}],model,CLEAN_PROMPT,False,task=ModelTask.RAG_ORGANIZATION)
         try: chunks=clean_guides(cleaned,sources,secrets,chunk_size=1800)
         except (ValueError,KeyError,TypeError): return self.fallback(status,'网页攻略清洗结果未通过结构和来源检查，未写入知识库。')
         if not topic and descriptive(question):
@@ -497,7 +551,7 @@ class KnowledgeBase:
         for c in chunks:
             grouped.setdefault(c.text,set()).add(next(r['id'] for r in refs if r['url']==c.url))
         evidence=[{'source_ids':sorted(ids),'text':text} for text,ids in grouped.items()]
-        answer=call('answer',messages,model,ANSWER_PROMPT+identity_prompt+'\n已提炼攻略：\n'+json.dumps(evidence,ensure_ascii=False),False)
+        answer=call('answer',messages,model,ANSWER_PROMPT+identity_prompt+'\n已提炼攻略：\n'+json.dumps(evidence,ensure_ascii=False),False,task=ModelTask.RAG_ANSWER)
         run.check()
         result={'text':answer.content,'finish_reason':answer.response_metadata.get('finish_reason',''),
                 'sources':refs,'commit_allowed':True,'rag':{'status':status,'chunks':len(chunks),'update':'none','entity':topic or '', 'retrieval_passes':2 if topic else 1}}

@@ -95,6 +95,7 @@ class EquipmentReferences:
             if folder=='weapons':
                 if type(value.get('rarity')) is not int or not 1<=value['rarity']<=5:return None
                 clean['rarity']=value['rarity']
+                if isinstance(value.get('mainStatText'),str):clean['mainStatText']=value['mainStatText'][:80]
                 if isinstance(value.get('weaponText'),str):clean['weaponText']=value['weaponText'][:80]
                 for rank in ('r1','r5'):
                     refinement=value.get(rank);description=refinement.get('description') if isinstance(refinement,dict) else None
@@ -137,6 +138,7 @@ class EquipmentReferences:
             if folder=='weapons':
                 if type(value.get('rarity')) is not int or not 1<=value['rarity']<=5:continue
                 fields={'名称':value['name'],'星级':value['rarity'],'武器类型':value.get('weaponText','')}
+                if value.get('mainStatText'):fields['副属性']=value['mainStatText']
                 conflicts=rarity_conflicts(context_sources,{name,value['name']},value['rarity'])
                 if conflicts:fields['来源分组冲突核对']=conflicts
                 for rank in ('r1','r5'):
