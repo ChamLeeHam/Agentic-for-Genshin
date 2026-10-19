@@ -6,7 +6,7 @@
 <text x="60" y="64" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="36" font-weight="600" fill="#18334f" text-anchor="start">原神小助手 · 整体项目流程</text>
 <text x="60" y="101" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#64748b" text-anchor="start">桌面与群聊入口 → 本机调度 → 业务处理 → 原请求结果</text>
 <text x="1540" y="66" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="20" font-weight="400" fill="#475569" text-anchor="end">Ricardo.CHEN</text>
-<text x="1540" y="100" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="end">2026-10-19 · RAG / 事实复用 / Jev 边界</text>
+<text x="1540" y="100" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16" font-weight="400" fill="#64748b" text-anchor="end">2026-10-19 · 基础库发布 / 待验证增量 / Jev 边界</text>
 <text x="60" y="139" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="20" font-weight="600" fill="#475569" text-anchor="start">01  用户入口</text>
 <rect x="160" y="157" width="480" height="84" rx="12" fill="#f4f8fd" stroke="#b9cce5" stroke-width="1.5"/>
 <text x="400.0" y="190" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">桌面操作</text>
@@ -127,10 +127,10 @@
 <rect x="60" y="1290" width="710" height="204" rx="12" fill="#f8fafc" stroke="#d7e0e8" stroke-width="1.5"/>
 <text x="415.0" y="1323" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="23" font-weight="600" fill="#1e3a5f" text-anchor="middle">各平台本地数据 · 按业务需要保存</text>
 <text x="415.0" y="1351" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">Windows DPAPI / macOS 本机文件密钥加密</text>
-<text x="415.0" y="1375" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">祈愿存档 · 战绩 / 评分图片 · 公开资料与主题缓存</text>
-<text x="415.0" y="1399" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">PostgreSQL 保存公开原文与向量，不保存私人聊天</text>
-<text x="415.0" y="1423" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">桌面授权与群成员授权独立</text>
-<text x="415.0" y="1447" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">腾讯表格写入需预览确认，保留种类公式</text>
+<text x="415.0" y="1375" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">祈愿存档 · 战绩 / 评分图片 · 身份剧情独立复用</text>
+<text x="415.0" y="1399" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">攻略：清单 / 版本 / 六维门禁 → 原子发布稳定基础层</text>
+<text x="415.0" y="1423" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">查询新资料 → 待验证层；672格为目标，不是已完成</text>
+<text x="415.0" y="1447" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">PostgreSQL 不存私人聊天；账号授权独立管理</text>
 <rect x="850" y="1290" width="690" height="80" rx="12" fill="#f8fafc" stroke="#d7e0e8" stroke-width="1.5"/>
 <text x="1195.0" y="1323" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">AI 内存会话</text>
 <text x="1195.0" y="1351" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">按群 / 成员隔离 · 不持久化聊天历史</text>

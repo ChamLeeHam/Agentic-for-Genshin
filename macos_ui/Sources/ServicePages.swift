@@ -200,7 +200,7 @@ struct AIPage: View {
                 }
             }
             Button("取消", role: .cancel) {}
-        } message: { Text("删除所有 Embedding 配置下的公用攻略和已学习的角色身份，并取消旧的待写入任务。模型、API 配置和密钥保留。此操作无法撤销。测试 miss 时请另开新对话，避免聊天历史影响回答。") }
+        } message: { Text("删除所有 Embedding 配置下的基础发布、待验证攻略和已学习的角色身份，并取消旧的待写入任务。模型、API 配置和密钥保留。此操作无法撤销。测试 miss 时请另开新对话，避免聊天历史影响回答。") }
         .sheet(isPresented: $showRequests) {
             VStack { ScrollView { AIRecordsPage().environmentObject(model).padding(20) }; Button("关闭") { showRequests = false }.disabled(model.busy) }
                 .padding(12).frame(minWidth: 820, idealWidth: 1000, maxWidth: 1100, minHeight: 640, idealHeight: 760, maxHeight: 900)
@@ -252,7 +252,9 @@ struct AIPage: View {
         var result = label + " · " + rag.text("chunks", "0") + " 条攻略"
         let entity = rag.text("entity")
         if !entity.isEmpty && entity != "unresolved" { result += " · 角色：" + entity }
-        if rag.text("update") == "queued" { result += " · 已排队更新知识库" }
+        if rag.text("layer") == "stable" { result += " · 基础库版本 " + rag.text("applicable_version") }
+        if rag.text("layer") == "legacy" { result += " · 历史未审核缓存" }
+        if rag.text("update") == "queued" { result += rag.text("corpus") == "public_facts" ? " · 已排队更新公开来源" : " · 已排队进入待验证增量层" }
         return result
     }
     func validatedConfiguration() -> Object? {
@@ -337,13 +339,21 @@ struct AIPage: View {
             TextField("相关性阈值 0～1", text: $ragThreshold)
             TextField("最多检索条数 1～5", text: $ragTopK)
             TextField("资料最长复用天数（默认 180）", text: $ragMaxAge)
-            Text("相关资料优先采用较新来源。攻略与身份默认复用 180 天，剧情最多 42 天；此设置可进一步缩短。每个角色维度最多 8 个来源、512 片、96,000 字符，超限整组淘汰旧来源。大库使用 HNSW，召回不足回退精确检索。").font(.caption).foregroundStyle(.secondary)
-            Text("当前仅提供中文攻略。Embedding 独立于聊天接口，默认本地运行。DS/GLM 切换共用攻略；更换向量方式、地址或模型会使用独立集合。描述角色时先定位身份，再检索其攻略；不明确时询问确认。").font(.caption).foregroundStyle(.secondary)
+            Text("相关资料优先采用较新来源。攻略与身份默认复用 180 天，剧情最多 42 天；此设置可进一步缩短。每个角色维度最多 8 个来源、512 片、96,000 字符，候选超限整组淘汰旧来源，稳定发布独立保留。大库使用 HNSW，召回不足回退精确检索。").font(.caption).foregroundStyle(.secondary)
+            Text("查询积累的攻略先进入待验证层，正式基础库通过独立清单校验与发布；未发布时仅兼容读取历史缓存。当前仅提供中文攻略。Embedding 独立于聊天接口，默认本地运行。DS/GLM 切换共用攻略；更换向量方式、地址或模型会使用独立集合。描述角色时先定位身份，再检索其攻略；不明确时询问确认。").font(.caption).foregroundStyle(.secondary)
             Button("读取本机知识库状态") { model.perform("ai_rag_status") { ragSnapshot = $0 as? Object ?? [:] } }
             Button("清空知识库…", role: .destructive) { clearKnowledge = true }
             if !ragSnapshot.isEmpty {
                 Text("已保存配置的知识片段：\(ragSnapshot.text("chunks", "未启用")) 条 · 待更新 \(ragSnapshot.object("writer").text("pending", "0")) · 写入失败 \(ragSnapshot.object("writer").text("failed_updates", "0"))").font(.caption)
                 Text("养成攻略 \(ragSnapshot.text("guide_chunks", "0")) 条 · 身份与剧情资料 \(ragSnapshot.text("public_chunks", "0")) 条").font(.caption).foregroundStyle(.secondary)
+                let base = ragSnapshot.object("base_corpus")
+                if !base.isEmpty {
+                    let active = base.object("active_release")
+                    Text("稳定基础库：\(active.text("release_id", "尚未发布")) · 适用版本 \(active.text("game_version", "未确认"))").font(.caption)
+                    Text("本次发布范围覆盖 \(base.text("covered_cells", "0"))/\(base.text("scope_cells", "0")) 个角色维度；完整目标 \(base.text("target_cells", "0")) 个维度。").font(.caption)
+                    if !base.flag("plan_matches_current") { Text("尚无基础发布，或发布使用的覆盖策略已变更；请查看清单缺口并构建。").font(.caption).foregroundStyle(.secondary) }
+                    Text("待验证片段 \(base.object("layers").text("pending", "0")) · 历史未审核 \(base.object("layers").text("legacy", "0"))。这些资料不计入稳定覆盖率。").font(.caption).foregroundStyle(.secondary)
+                }
                 let job = ragSnapshot.object("writer").object("last_job")
                 if !job.isEmpty { Text("最近本地更新：分块 " + AIRecordPresentation.seconds(job, "split_ms") + " · Embedding " + AIRecordPresentation.seconds(job, "embedding_ms") + " · 写入 " + AIRecordPresentation.seconds(job, "storage_ms")).font(.caption).foregroundStyle(.secondary) }
                 if embeddingProvider == "local" {
@@ -353,7 +363,7 @@ struct AIPage: View {
                 }
                 if !ragSnapshot.text("storage_error").isEmpty { Text(ragSnapshot.text("storage_error")).font(.caption).foregroundStyle(.orange) }
             }
-            Text("明确角色命中时直接回答；描述身份先核对原文。未命中时读取网页并异步保存攻略。优先查询 RAG；明确要求联网或未命中时才搜索。本地 Embedding 在禁止联网时仍可检索，API Embedding 会跳过。").font(.caption).foregroundStyle(.secondary)
+            Text("明确角色命中时直接回答；描述身份先核对原文。未命中时读取网页并异步保存待验证攻略。优先查询 RAG；明确要求联网或未命中时才搜索。本地 Embedding 在禁止联网时仍可检索，API Embedding 会跳过。").font(.caption).foregroundStyle(.secondary)
         case "预算":
             Text("单位为秒。整次请求包含排队和后续调用；阶段及接口只使用剩余时间。修改后点击保存配置。").font(.caption).foregroundStyle(.secondary)
             policyFields(Array(AIRequestPolicyDraft.timeFields.prefix(5)), values: $requestPolicy.times, unit: "秒")

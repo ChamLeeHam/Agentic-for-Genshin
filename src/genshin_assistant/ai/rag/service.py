@@ -235,6 +235,7 @@ class KnowledgeBase:
         model_call=call
         def call(stage,*args,task:ModelTask):return self._measured(timings,stage+'_model_ms',lambda:model_call(stage,*args,task=task))
         embedding = self.embeddings_factory(configuration); question = contextual_question(messages)
+        requested_versions={left or right for left,right in re.findall(r'版本\s*(\d{1,2}\.\d{1,2})|(\d{1,2}\.\d{1,2})\s*版本',question)}
         if not hasattr(self,'last_embedding'):self.last_embedding=embedding
         def announce(text):
             if emit: emit(text)
@@ -294,6 +295,11 @@ class KnowledgeBase:
                             timings['query_fallback_used']=True
                             vector=self._query_vector(configuration,fallback_text,embedding,run,timings)
                             hits=self._measured(timings,'storage_query_ms',lambda:self.store.query(configuration,vector,topic=topic,sections=preferred,expand=True))
+                    if hits and requested_versions:
+                        matched=[h for h in hits if h.get('applicable_version') in requested_versions]
+                        if {h.get('applicable_version') for h in matched}!=requested_versions:
+                            matched=[];status='version_miss'
+                        hits=matched
                     if descriptive(question) and not topic or entity['status']=='unknown_named':hits=[]
                     if topic and topic not in catalog().values():hits=[h for h in hits if genshin_source(h)]
                     if hits and required and not required<={h.get('section') for h in hits}:
@@ -340,7 +346,8 @@ class KnowledgeBase:
                     if section and section not in previous['sections']:previous['sections'].append(section)
                     previous['fetched_at']=min(previous['fetched_at'],hit['fetched_at'])
                     continue
-                row={'source_id':existing['id'],'sections':[section] if section else [],'text':text,'fetched_at':hit['fetched_at']}
+                row={'source_id':existing['id'],'sections':[section] if section else [],'text':text,'fetched_at':hit['fetched_at'],
+                     'review_status':hit.get('review_status','legacy'),'applicable_version':hit.get('applicable_version',''),'release_id':hit.get('release_id','')}
                 evidence.append(row);by_content[identity]=row
             if evidence:
                 raw_chars=sum(len(e['text']) for e in evidence)
@@ -391,7 +398,7 @@ class KnowledgeBase:
                     self.route(run,False,identity_calls=int(intent_used))
                     answer=call('answer',answer_rows,model,ANSWER_PROMPT+identity_prompt+'\n本机缓存资料：\n'+json.dumps(evidence,ensure_ascii=False,separators=(',',':')),False,task=ModelTask.RAG_ANSWER)
                     return {'text':answer.content,'finish_reason':answer.response_metadata.get('finish_reason',''),
-                            'sources':sources,'commit_allowed':True,'rag':{'status':'hit','chunks':len(evidence),'retrieved_chunks':len(hits),'sections':sorted({h['section'] for h in hits if h.get('section')}),'context_chars':sum(len(e['text']) for e in evidence),'context_chars_before_compaction':raw_chars,'history_chars_saved':sum(len(r['content']) for r in messages)-sum(len(r['content']) for r in answer_rows),'update':'none','entity':topic or '', 'retrieval_passes':2 if topic else 1,**({'cache_check':cache_check} if cache_check else {})}}
+                            'sources':sources,'commit_allowed':True,'rag':{'status':'hit','layer':evidence[0].get('review_status','legacy'),'applicable_version':evidence[0].get('applicable_version',''),'release_id':evidence[0].get('release_id',''),'chunks':len(evidence),'retrieved_chunks':len(hits),'sections':sorted({h['section'] for h in hits if h.get('section')}),'context_chars':sum(len(e['text']) for e in evidence),'context_chars_before_compaction':raw_chars,'history_chars_saved':sum(len(r['content']) for r in messages)-sum(len(r['content']) for r in answer_rows),'update':'none','entity':topic or '', 'retrieval_passes':2 if topic else 1,**({'cache_check':cache_check} if cache_check else {})}}
         if not allow_search:
             self.route(run,False,identity_calls=int(intent_used))
             return self.fallback('local_miss','本机知识库未命中；当前禁止联网，未调用搜索。')
@@ -406,6 +413,8 @@ class KnowledgeBase:
             return self.fallback(status,'未能提取有效的搜索关键词，请明确角色和攻略主题。')
         if topic and topic not in explicit_names(query) and topic.casefold() not in query.casefold():
             return self.fallback(status,'搜索关键词未保留已定位的角色，请重新提问。')
+        if requested_versions:
+            query=(query[:260]+' '+' '.join(v+'版本' for v in sorted(requested_versions)))[:300]
         with run.stage_span('research'):
             raw=self._measured(timings,'search_ms',lambda:search(query))
             rows=self._measured(timings,'read_ms',lambda:reader.enrich(raw.get('results',[])[:5],deadline=run.tool_deadline(7),guard=run.check,secrets=secrets))

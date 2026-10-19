@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2940" viewBox="0 0 1600 2940" role="img" aria-labelledby="title desc">
-<title id="title">中文 RAG 检索与懒更新流程</title>
-<desc id="desc">攻略先查本机 PostgreSQL，并检查本轮条件证据；需要时按权限补搜。内部结构化任务均用主聊天模型，排除 Jev。回答后异步完成向量入库。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="3590" viewBox="0 0 1600 3590" role="img" aria-labelledby="title desc">
+<title id="title">中文 RAG 检索与基础库发布流程</title>
+<desc id="desc">攻略先查本机 PostgreSQL，并检查本轮条件证据；需要时按权限补搜。内部结构化任务均用主聊天模型，排除 Jev。回答后只写待验证层，基础资料独立校验、复核并按版本发布。</desc>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#54728d"/></marker></defs>
-<rect width="1600" height="2940" fill="white"/>
-<text x="800" y="56" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="34" font-weight="600" fill="#173653">中文攻略 RAG · 检索、证据检查与懒更新</text>
+<rect width="1600" height="3590" fill="white"/>
+<text x="800" y="56" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="34" font-weight="600" fill="#173653">中文攻略 RAG · 稳定基础库与待验证增量</text>
 <text x="800" y="98" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="19" font-weight="400" fill="#334155">2026-10-19 · BGE small FP32 · PostgreSQL + pgvector · RAG 内部模型任务排除 Jev</text>
 <path d="M 800 230 L 800 275" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <path d="M 800 385 L 800 435" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
@@ -42,9 +42,15 @@
 <text x="490" y="2234" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">否</text>
 <path d="M 800 2300 L 800 2375" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <text x="830" y="2344" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">是</text>
-<path d="M 800 2545 L 800 2640" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
-<path d="M 400 2690 L 22 2690 L 22 830 L 150 830" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)" stroke-dasharray="8 5"/>
-<text x="92" y="815" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">后续问题复用</text>
+<path d="M 800 2545 L 800 2580 L 500 2580 L 500 2635" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M 500 2745 L 500 2825" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="590" y="2790" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">导出后补齐</text>
+<path d="M 1230 2745 L 1230 2790 L 1100 2790 L 1100 2825" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M 800 2955 L 800 3025" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M 800 3195 L 800 3285" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="885" y="3245" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">全部通过</text>
+<path d="M 250 3350 L 22 3350 L 22 830 L 150 830" fill="none" stroke="#54728d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)" stroke-dasharray="8 5"/>
+<text x="112" y="735" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">后续复用活动基础库</text>
 <rect x="520.0" y="150.0" width="560" height="80" rx="12" fill="#eff6ff" stroke="#a8c5e5" stroke-width="1.8"/>
 <text x="800" y="185.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">适用攻略 RAG 的文字游戏问题</text>
 <text x="800" y="212.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">与可选多 Agent 开关独立</text>
@@ -60,7 +66,7 @@
 <text x="800" y="658.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">主动联网且本轮允许？</text>
 <rect x="150.0" y="765.0" width="700" height="130" rx="12" fill="#eff6ff" stroke="#a8c5e5" stroke-width="1.8"/>
 <text x="500" y="800.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">优先查询 PostgreSQL + pgvector</text>
-<text x="500" y="827.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">保留本轮条件；向量空间、主题、有效期与维度筛选</text>
+<text x="500" y="827.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">活动 stable；未发布前兼容 legacy；排除 pending</text>
 <text x="500" y="852.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">补齐同源相邻分块；HNSW 不足回退精确查询</text>
 <text x="500" y="877.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">具体问题无种子时，按已确认主题再检索一次</text>
 <polygon points="500,980.0 720.0,1030 500,1080.0 280.0,1030" fill="#fff8e7" stroke="#d8bf82" stroke-width="1.8"/>
@@ -109,15 +115,35 @@
 <text x="260" y="2245.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">本轮结束</text>
 <text x="260" y="2272.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">命中不重复入库</text>
 <rect x="250.0" y="2375.0" width="1100" height="170" rx="12" fill="#f4effb" stroke="#c6b1dd" stroke-width="1.8"/>
-<text x="800" y="2418.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">回答后：有界异步更新队列</text>
+<text x="800" y="2418.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">回答后：有界异步候选队列</text>
 <text x="800" y="2445.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">核对配置、权限与清空代次；正文分块不超过 480 tokens</text>
 <text x="800" y="2470.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">Embedding 独立配置；本地 BGE 可用 CUDA / Apple Core ML / CPU</text>
-<text x="800" y="2495.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">同源替换；每角色维度最多 8 来源 / 512 片 / 96,000 字符</text>
+<text x="800" y="2495.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">攻略强制标记 pending，不覆盖 stable；候选同源替换与容量限制</text>
 <text x="800" y="2520.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">只做本地处理或 Embedding API；后台聊天模型调用与 token 为 0</text>
-<rect x="400.0" y="2640.0" width="800" height="100" rx="12" fill="#f4effb" stroke="#c6b1dd" stroke-width="1.8"/>
-<text x="800" y="2673.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">PostgreSQL + pgvector 持久化</text>
-<text x="800" y="2700.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">攻略 / 身份通常 180 天，剧情 42 天；各资料空间隔离</text>
-<text x="800" y="2725.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">数据库服务单独运行；旧 Chroma 仅用于迁移</text>
-<text x="800" y="2850" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="18" font-weight="400" fill="#334155">范围：攻略 RAG；人物身份 / 剧情采用独立公开资料复用路径，见项目总览。</text>
-<text x="800" y="2890" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="18" font-weight="400" fill="#334155">所有前台分支共享取消、权限与预算；数据库服务、Embedding 和聊天接口各自独立。</text>
+<rect x="175.0" y="2635.0" width="650" height="110" rx="12" fill="#fff8e7" stroke="#d8bf82" stroke-width="1.8"/>
+<text x="500" y="2673.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">待验证增量层 pending</text>
+<text x="500" y="2700.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">不参与普通攻略检索，不计基础覆盖</text>
+<text x="500" y="2725.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">导出保留公开原文；版本、审核不自动认可</text>
+<rect x="965.0" y="2635.0" width="530" height="110" rx="12" fill="#eff6ff" stroke="#a8c5e5" stroke-width="1.8"/>
+<text x="1230" y="2673.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">独立批量资料入口</text>
+<text x="1230" y="2700.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">角色 × 六维 × 来源 × 适用版本</text>
+<text x="1230" y="2725.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">112角色 / 672格是目标，非已建成</text>
+<rect x="250.0" y="2825.0" width="1100" height="130" rx="12" fill="#eff6ff" stroke="#a8c5e5" stroke-width="1.8"/>
+<text x="800" y="2860.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">构建清单与来源快照</text>
+<text x="800" y="2887.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">原文逐字引用、公开URL、SHA256与明确适用版本</text>
+<text x="800" y="2912.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">可先典型角色试点；每次发布声明完整角色范围</text>
+<text x="800" y="2937.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">查询候选可导出补齐，不依赖用户逐个提问</text>
+<rect x="250.0" y="3025.0" width="1100" height="170" rx="12" fill="#f4effb" stroke="#c6b1dd" stroke-width="1.8"/>
+<text x="800" y="3068.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">离线门禁 → 人工复核 / 固定抽检 → 重新校验</text>
+<text x="800" y="3095.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">六维齐全且含最低细项；来源、时效、引用、容量与版本全部通过</text>
+<text x="800" y="3120.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">典型角色全部复核；其余单元格固定抽检10%，审核绑定摘要</text>
+<text x="800" y="3145.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">自动门禁不证明事实正确；不自动填写人工批准</text>
+<text x="800" y="3170.0" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">未通过不计算向量、不发布；通过后使用独立Embedding</text>
+<rect x="250.0" y="3285.0" width="1100" height="130" rx="12" fill="#edf8f1" stroke="#a8cfb5" stroke-width="1.8"/>
+<text x="800" y="3320.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a52">PostgreSQL 原子发布：stable 与活动指针一起提交</text>
+<text x="800" y="3347.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">失败保留旧活动版本；发布编号不可改写，支持显式回滚与历史退役</text>
+<text x="800" y="3372.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">稳定层按适用版本与有效期检索，过期或缺块形成覆盖缺口</text>
+<text x="800" y="3397.5" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155">运行时候选更新 / 裁剪不能覆盖稳定基础层</text>
+<text x="800" y="3500" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="18" font-weight="400" fill="#334155">范围：攻略 RAG；人物身份 / 剧情采用独立公开资料复用路径，见项目总览。</text>
+<text x="800" y="3540" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="18" font-weight="400" fill="#334155">所有前台分支共享取消、权限与预算；数据库服务、Embedding 和聊天接口各自独立。</text>
 </svg>

@@ -3,7 +3,7 @@ flowchart TD
     protocol["显式 ModelTask：RAG 与路由协议分离<br/>rag_query / entity_resolution / evidence_check 等任务使用主聊天模型<br/>只有 route_classification 可选 Jev；stage 只记录阶段统计与预算"]:::purple
     identity["定位角色或公开主题<br/>标准名称映射；候选依据真实引文核对 topic / confidence<br/>无法确认身份时说明缺口，不凭记忆猜角色"]:::blue
     online{"主动联网且本轮允许？"}:::amber
-    lookup["优先查询 PostgreSQL + pgvector<br/>保留本轮条件；向量空间、主题、有效期与维度筛选<br/>补齐同源相邻分块；HNSW 不足回退精确查询<br/>具体问题无种子时，按已确认主题再检索一次"]:::blue
+    lookup["优先查询 PostgreSQL + pgvector<br/>活动 stable；未发布前兼容 legacy；排除 pending<br/>补齐同源相邻分块；HNSW 不足回退精确查询<br/>具体问题无种子时，按已确认主题再检索一次"]:::blue
     hit{"命中且覆盖所需维度？"}:::amber
     allow{"本轮允许联网？"}:::amber
     sufficient{"缓存覆盖本轮条件？<br/>必要时主模型检查<br/>sufficient / query；非 Jev"}:::amber
@@ -17,8 +17,12 @@ flowchart TD
     reply["完成前台回答并返回用户<br/>桌面可流式预览；提交前检查任务有效性"]:::green
     update{"回答完整且有合格新资料？"}:::amber
     done["本轮结束<br/>命中不重复入库"]:::gray
-    writer["回答后：有界异步更新队列<br/>核对配置、权限与清空代次；正文分块不超过 480 tokens<br/>Embedding 独立配置；本地 BGE 可用 CUDA / Apple Core ML / CPU<br/>同源替换；每角色维度最多 8 来源 / 512 片 / 96,000 字符<br/>只做本地处理或 Embedding API；后台聊天模型调用与 token 为 0"]:::purple
-    store["PostgreSQL + pgvector 持久化<br/>攻略 / 身份通常 180 天，剧情 42 天；各资料空间隔离<br/>数据库服务单独运行；旧 Chroma 仅用于迁移"]:::purple
+    writer["回答后：有界异步候选队列<br/>核对配置、权限与清空代次；正文分块不超过 480 tokens<br/>Embedding 独立配置；本地 BGE 可用 CUDA / Apple Core ML / CPU<br/>攻略强制标记 pending，不覆盖 stable；候选同源替换与容量限制<br/>只做本地处理或 Embedding API；后台聊天模型调用与 token 为 0"]:::purple
+    pending["待验证增量层 pending<br/>不参与普通攻略检索，不计基础覆盖<br/>导出保留公开原文；版本、审核不自动认可"]:::amber
+    import["独立批量资料入口<br/>角色 × 六维 × 来源 × 适用版本<br/>112角色 / 672格是目标，非已建成"]:::blue
+    manifest["构建清单与来源快照<br/>原文逐字引用、公开URL、SHA256与明确适用版本<br/>可先典型角色试点；每次发布声明完整角色范围<br/>查询候选可导出补齐，不依赖用户逐个提问"]:::blue
+    quality["离线门禁 → 人工复核 / 固定抽检 → 重新校验<br/>六维齐全且含最低细项；来源、时效、引用、容量与版本全部通过<br/>典型角色全部复核；其余单元格固定抽检10%，审核绑定摘要<br/>自动门禁不证明事实正确；不自动填写人工批准<br/>未通过不计算向量、不发布；通过后使用独立Embedding"]:::purple
+    store["PostgreSQL 原子发布：stable 与活动指针一起提交<br/>失败保留旧活动版本；发布编号不可改写，支持显式回滚与历史退役<br/>稳定层按适用版本与有效期检索，过期或缺块形成覆盖缺口<br/>运行时候选更新 / 裁剪不能覆盖稳定基础层"]:::green
     input --> protocol
     protocol --> identity
     identity --> online
@@ -43,8 +47,12 @@ flowchart TD
     reply --> update
     update -->|"否"| done
     update -->|"是"| writer
-    writer --> store
-    store -.->|"后续问题复用"| lookup
+    writer --> pending
+    pending -->|"导出后补齐"| manifest
+    import --> manifest
+    manifest --> quality
+    quality -->|"全部通过"| store
+    store -.->|"后续复用活动基础库"| lookup
     classDef blue fill:#eff6ff,stroke:#a8c5e5,color:#173653
     classDef green fill:#edf8f1,stroke:#a8cfb5,color:#173653
     classDef amber fill:#fff8e7,stroke:#d8bf82,color:#173653

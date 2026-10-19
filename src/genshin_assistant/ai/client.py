@@ -241,6 +241,8 @@ class LLMClient:
             try:
                 from genshin_assistant.ai.rag.public import fact_configuration,CORPORA
                 result['guide_chunks']=self.knowledge.store.collection(configuration).count()
+                from genshin_assistant.ai.rag.build import corpus_status
+                result['base_corpus']=corpus_status(self.knowledge.store,configuration)
                 result['vector_index']='HNSW' if self.knowledge.store.collection(configuration).has_index() else 'exact'
                 result['public_chunks']=sum(self.knowledge.store.collection(fact_configuration(configuration,section)).count() for section in CORPORA)
                 result['chunks']=result['guide_chunks']+result['public_chunks']

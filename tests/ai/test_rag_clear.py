@@ -65,7 +65,9 @@ class ClearKnowledgeTests(unittest.TestCase):
                 self.assertEqual(writer.snapshot()['failed_updates'],0)
                 self.assertEqual(writer.submit(RAG,[chunk()],fast),'queued')
                 writer.jobs.join()
-                self.assertTrue(knowledge.store.has_guides(RAG))
+                self.assertFalse(knowledge.store.has_guides(RAG))
+                candidates=knowledge.store.collection(RAG).get(where={'review_status':'pending'})
+                self.assertEqual(len(candidates['ids']),1)
             finally:release.set();writer.close();knowledge.store.close()
 
     def test_client_clear_preserves_configuration_and_disabled_rag_can_be_cleared(self):

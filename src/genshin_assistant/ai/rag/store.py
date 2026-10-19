@@ -1,5 +1,5 @@
 """Shared guide retrieval policy and bounded lazy writer. Public documents only."""
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from pathlib import Path
 import hashlib,json,queue,threading,time,re
 from urllib.parse import unquote,urlsplit
@@ -34,6 +34,12 @@ class GuideChunk:
     identity_quote: str = ""
     aliases: str = "[]"
     content_kind: str = "summary"
+    review_status: str = "legacy"
+    release_id: str = ""
+    applicable_version: str = ""
+    source_sha256: str = ""
+    entry_id: str = ""
+    coverage_points: str = "[]"
 
 
 def space_name(configuration):
@@ -69,13 +75,20 @@ class GuideStore:
         canonical=names.get(topic,topic)
         return {'topic':{'$in':list({canonical,topic,*[n for n,c in names.items() if c==canonical]})}}
 
+    def _read_filter(self, configuration):
+        metadata=self.collection(configuration).metadata or {}
+        baseline=metadata.get('baseline',{}) if isinstance(metadata,dict) else {}
+        active=baseline.get('release_id')
+        status={'$and':[{'review_status':'stable'},{'release_id':active}]} if active else {'review_status':'legacy'}
+        return {'$and':[{'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}},status]}
+
     def query(self, configuration, vector, *, topic=None, sections=(), expand=False):
         with self.lock:
             collection = self.collection(configuration)
             count=collection.count()
             if not count: return []
-            cutoff = int(time.time()) - configuration['max_age_days'] * 86400
-            where=({'$and':[{'fetched_at':{'$gte':cutoff}},self._topic_filter(configuration,topic)]} if topic else {'fetched_at':{'$gte':cutoff}})
+            where=self._read_filter(configuration)
+            if topic:where={'$and':[where,self._topic_filter(configuration,topic)]}
             if sections:where={'$and':[where,{'section':{'$in':list(sections)}}]}
             rows = collection.query(query_embeddings=[vector], n_results=min(count,configuration['top_k']*8),
                                     where=where,include=['documents','metadatas','distances'])
@@ -147,17 +160,17 @@ class GuideStore:
 
     def has_guides(self, configuration, topic=None):
         with self.lock:
-            where={'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}}
+            where=self._read_filter(configuration)
             if topic:where={'$and':[where,self._topic_filter(configuration,topic)]}
             return bool(self.collection(configuration).get(where=where,limit=1,include=[])['ids'])
 
     def learned_profiles(self, configuration):
         by_name={};offset=0
         with self.lock:
-            cutoff=int(time.time())-configuration['max_age_days']*86400
             collection=self.collection(configuration)
+            visible=self._read_filter(configuration)
             while True:
-                rows=collection.get(where={'$and':[{'identity_quote':{'$ne':''}},{'fetched_at':{'$gte':cutoff}}]},
+                rows=collection.get(where={'$and':[{'identity_quote':{'$ne':''}},visible]},
                                     limit=256,offset=offset,include=['metadatas'])
                 for row in rows['metadatas']:
                     name=row['topic'];previous=by_name.get(name)
@@ -171,11 +184,13 @@ class GuideStore:
     def _topic_rows(self, configuration):
         result=[];offset=0
         with self.lock:
-            identity=(space_name(configuration),configuration['max_age_days'])
+            metadata=self.collection(configuration).metadata or {}
+            active=metadata.get('baseline',{}).get('release_id') if isinstance(metadata,dict) else None
+            identity=(space_name(configuration),configuration['max_age_days'],active)
             cached=self.topic_cache.get(identity)
             if cached and time.monotonic()-cached[0]<5:return cached[1]
             collection=self.collection(configuration)
-            where={'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}}
+            where=self._read_filter(configuration)
             while True:
                 rows=collection.get(where=where,limit=256,offset=offset,include=['metadatas'])
                 result.extend(rows['metadatas'])
@@ -214,22 +229,26 @@ class GuideStore:
         if len(chunks) != len(vectors): raise ValueError('Chunk/vector count differs')
         # One ID per public source/topic/section/chunk index: refresh replaces old
         # claims instead of accumulating conflicting historical variants.
-        ids=[]; groups={};indices=[]
+        ids=[];groups={};indices=[]
         for c in chunks:
-            group=(c.url,c.topic,c.section); index=groups.get(group,0); groups[group]=index+1
-            indices.append(index)
-            ids.append(hashlib.sha256(json.dumps([*group,index],ensure_ascii=False).encode()).hexdigest())
-        metadata = [{'title':c.title,'url':c.url,'fetched_at':c.fetched_at,'topic':c.topic,'section':c.section,'identity_quote':c.identity_quote,'aliases':c.aliases,'chunk_index':i,'content_kind':c.content_kind} for c,i in zip(chunks,indices)]
+            group=(c.url,c.topic,c.section,c.review_status,c.release_id)
+            index=groups.get(group,0);groups[group]=index+1;indices.append(index)
+            identity=[*group[:3],index] if c.review_status=='legacy' else [*group,index]
+            ids.append(hashlib.sha256(json.dumps(identity,ensure_ascii=False).encode()).hexdigest())
+        metadata=[{**{k:v for k,v in c.__dict__.items() if k!='text'},'chunk_index':i} for c,i in zip(chunks,indices)]
         with self.lock:
-            self.topic_cache.clear()
-            collection=self.collection(configuration)
-            collection.upsert(ids=ids, documents=[c.text for c in chunks], embeddings=vectors, metadatas=metadata)
+            self.topic_cache.clear();collection=self.collection(configuration)
+            collection.upsert(ids=ids,documents=[c.text for c in chunks],embeddings=vectors,metadatas=metadata)
             keep=set(ids)
-            for url,topic,section in groups:
-                previous=collection.get(where={'$and':[{'url':url},{'topic':topic},{'section':section}]},include=[])
+            for url,topic,section,status,release in groups:
+                where={'$and':[{'url':url},{'topic':topic},{'section':section},{'review_status':status}]}
+                if release:where['$and'].append({'release_id':release})
+                previous=collection.get(where=where,include=[])
                 obsolete=[identity for identity in previous['ids'] if identity not in keep]
                 if obsolete:collection.delete(ids=obsolete)
-            collection.delete(where={'fetched_at':{'$lt':int(time.time())-configuration['max_age_days']*86400}})
+            collection.delete(where={'$and':[{'review_status':{'$ne':'stable'}},
+                {'fetched_at':{'$lt':int(time.time())-configuration['max_age_days']*86400}}]})
+
 
 
 class LazyWriter:
@@ -265,6 +284,10 @@ class LazyWriter:
             if self.closed:return 'closed'
             if generation is None:generation=self.generation
             if generation!=self.generation:return 'cancelled'
+            # Runtime gameplay evidence is a candidate, never an approved base.
+            # Public identity/story corpora retain their independent cache policy.
+            if configuration.get('_corpus','guides-v4-zh')=='guides-v4-zh':
+                chunks=tuple(replace(c,review_status='pending',release_id='',applicable_version='',source_sha256='',entry_id='',coverage_points='[]') for c in chunks)
             fingerprint=self._fingerprint(configuration,chunks,generation)
             if fingerprint in self.pending:return 'pending'
             try:self.jobs.put_nowait((fingerprint,dict(configuration),tuple(chunks),embeddings,guard,generation))
