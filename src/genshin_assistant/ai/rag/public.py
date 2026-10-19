@@ -27,6 +27,28 @@ def fact_request(question):
     return {'topic':topic,'section':section,'facet':facet,'refresh':refresh}
 
 
+def fact_question(messages):
+    """Carry a public-fact subject through user followups, never AI claims."""
+    subject=None;section=None;current=messages[-1]['content']
+    for row in messages:
+        if row['role']!='user':continue
+        text=row['content']
+        if not isinstance(text,str):return current
+        if subject and re.match(r'^(?:她|他|它)(?:为什么|为何|的(?:目的|动机|身份|背景)|在剧情)',text):
+            facet='剧情动机' if re.search(r'为什么|为何|目的|动机',text) else '剧情'
+            text=subject+'的'+facet+'：'+text
+        elif subject:
+            switch=re.match(r'^([\u4e00-\u9fff]{2,12})呢[？?，,]?(.*)$',text)
+            if switch and (not switch[2] or re.search(r'身份|背景|剧情|目的|动机',switch[2])):
+                suffix='的剧情' if section=='剧情' or switch[2] else '的身份背景'
+                text=switch[1]+suffix+('：'+switch[2] if switch[2] else '')
+        request=fact_request(text)
+        if request:subject=request['topic'];section=request['section']
+        else:subject=None;section=None
+        if row is messages[-1] and request:current=text
+    return current
+
+
 def fact_configuration(configuration,section):
     return {**configuration,'_corpus':CORPORA[section],
             'max_age_days':min(configuration['max_age_days'],FRESHNESS[section]/86400)}

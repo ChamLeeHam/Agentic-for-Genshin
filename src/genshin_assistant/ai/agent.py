@@ -24,7 +24,7 @@ from genshin_assistant.tools.web_search import SearchInput
 from genshin_assistant.tools.bilibili_account import BilibiliInput
 from genshin_assistant.ai.routing import RoutePlan,identity_subject,requires_research,complex_request
 from genshin_assistant.ai.rag.service import eligible as rag_eligible, requests_online
-from genshin_assistant.ai.rag.public import fact_request
+from genshin_assistant.ai.rag.public import fact_request,fact_question
 
 def wire_messages(messages):
     clean=[]
@@ -87,6 +87,9 @@ class HarnessAgent:
         secrets=tuple(k for k in {secret,search_api_key,*search_secrets} if k)
         scope=scope or RUN_SCOPE.get() or RunScope('desktop',owner_key('anonymous-local'),uuid.uuid4().hex)
         run=None
+        if len(messages)>1 and all(isinstance(m['content'],str) for m in messages):
+            resolved=fact_question(messages)
+            if resolved!=messages[-1]['content']:messages=[*messages[:-1],{**messages[-1],'content':resolved}]
         current=messages[-1]['content'];question=current if isinstance(current,str) else '\n'.join(p.get('text','') for p in current if p.get('type')=='text')
         # A user's restriction applies to this request, including account tools,
         # without changing the saved global setting or later requests.

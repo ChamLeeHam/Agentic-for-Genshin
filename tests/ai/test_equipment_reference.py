@@ -23,6 +23,20 @@ class EquipmentReferenceTests(unittest.TestCase):
         return {'id':2,'name':'合成套装甲','effect2Pc':'提升技能伤害。','effect4Pc':'在后台进一步提升技能伤害。'}
     def sources(self,reference=None,network=True):
         return (reference or self.reference).sources('公开攻略提到合成法器甲和合成套装甲。',('武器','圣遗物'),deadline=time.monotonic()+7,guard=lambda:None,allow_network=network)
+    def test_weapon_secondary_stat_is_separate_from_passive_hp_bonus(self):
+        original=self.data
+        def with_stat(*args):
+            value=original(*args)
+            if args[0]=='weapons' and args[1]!='names':
+                value={**value,'mainStatText':'暴击率','r1':{'description':'生命值提升20%。'}}
+            return value
+        with patch.object(self.reference,'_fetch',side_effect=with_stat):rows=self.sources()
+        weapon=next(row for row in rows if '武器' in row['content'])
+        self.assertIn('"副属性": "暴击率"',weapon['content'])
+        self.assertIn('生命值提升20%',weapon['content'])
+        reopened=EquipmentReferences(self.tmp.name)
+        self.assertIn('"副属性": "暴击率"',self.sources(reopened,network=False)[0]['content'])
+
     def test_structured_facts_survive_reopen_without_network_or_narrative(self):
         with patch.object(self.reference,'_fetch',side_effect=self.data):rows=self.sources()
         self.assertEqual(len(rows),2)

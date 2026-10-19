@@ -37,7 +37,9 @@ def source_paragraphs(sources):
         payload.append({k:source[k] for k in ('id','title','url')})
         if source.get('reference_data') or equipment_data_source(source):payload[-1]['reference_data']=True
         payload[-1].update(source_metadata(source))
-        payload[-1]['version_notice']='适用版本、核验时间和实装状态未知；禁止从抓取时间推断。'
+        declared=sorted(set(a or b for a,b in re.findall(r'(?:\bV|版本\s*)(\d{1,2}\.\d{1,2})(?!\d)|(\d{1,2}\.\d{1,2})\s*版本',source['title'],re.I)))
+        payload[-1]['source_declared_versions']=declared
+        payload[-1]['version_notice']='来源标题声明的版本仅是作者声称，适用范围、核验时间和实装状态未独立核验；有声明时按原版本注明，不要称未标注版本，禁止从抓取时间推断。'
         payload[-1]['paragraphs']={str(i):text for i,text in enumerate(paragraphs,1)}
     return payload
 
