@@ -3,6 +3,7 @@ from collections import OrderedDict
 from datetime import datetime,timezone,timedelta
 import re,threading,time
 from genshin_assistant.ai.routing import identity_subject
+from genshin_assistant.ai.rag.temporal import source_metadata,evidence_metadata
 from genshin_assistant.ai.rag.store import GuideChunk,space_name
 from genshin_assistant.tools.providers.search import public_link
 
@@ -70,8 +71,8 @@ class PublicEvidenceRequest:
             stamp=min(int(p['fetched_at']) for p in pieces)
             fetched=datetime.fromtimestamp(stamp,timezone(timedelta(hours=8))).isoformat()
             result.append({'id':'S'+str(len(result)+1),'title':pieces[0]['title'],'url':url,'snippet':body[:600],
-                           'content':body,'fetched_at':fetched,
-                           'content_notice':'本机保存的公开来源文字；抓取于 '+fetched+'，不是本轮联网搜索。'})
+                           'content':body,'fetched_at':fetched,**evidence_metadata(pieces[0]),
+                           'content_notice':'本机保存的公开来源文字；抓取于 '+fetched+'，不是本轮联网搜索；来源日期和适用版本未核实，不能由抓取时间推断。'})
         return result
 
     def adequate(self,rows):
@@ -122,7 +123,7 @@ class PublicEvidenceRequest:
             # token splitting remains in LazyWriter; preserve exact boundaries.
             body=body[:12000]
             for start in range(0,len(body),3200):
-                chunks.append(GuideChunk(body[start:start+3200],row['title'],row['url'],now,self.request['topic'],self.request['facet'],content_kind='source'))
+                chunks.append(GuideChunk(body[start:start+3200],row['title'],row['url'],now,self.request['topic'],self.request['facet'],content_kind='source',**source_metadata(row)))
         if not chunks:
             self.report['update']='no_reusable_source';return outcome
         self.report.update(update='scheduled',chunks=len(chunks))

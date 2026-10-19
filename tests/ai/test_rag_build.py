@@ -29,6 +29,21 @@ class BuildValidationTests(unittest.TestCase):
         self.assertEqual(len(checked.chunks),12)
         self.assertEqual({c.section for c in checked.chunks},{'机制','武器','圣遗物','配队','操作','天赋'})
         self.assertTrue(all(c.review_status=='stable' and c.applicable_version=='6.0' for c in checked.chunks))
+    def test_temporal_metadata_is_bound_to_reviews_and_persisted(self):
+        source=self.manifest['sources'][0];item=self.manifest['entries'][0]
+        source.update(source_published_at=int(time.time())-1000,source_updated_at=int(time.time())-100)
+        item.update(game_version_from='6.0',game_version_to='6.1',release_status='released',
+                    update_policy='stable_mechanics',dependencies=['装备甲','队友乙'])
+        self.assertFalse(self.check().report['valid'])
+        approve_required(self.path,self.plan,self.manifest)
+        checked=self.check();self.assertTrue(checked.report['valid'])
+        row=checked.chunks[0]
+        self.assertEqual(row.source_updated_at,source['source_updated_at'])
+        self.assertEqual(row.game_version_to,'6.1');self.assertGreater(row.verified_at,0)
+        self.assertEqual(json.loads(row.dependencies),['装备甲','队友乙'])
+        item['release_status']='speculative'
+        self.assertFalse(self.check().report['valid'])
+
     def test_missing_facets_and_unapproved_items_cannot_count_as_coverage(self):
         self.manifest['entries'].pop();self.manifest['reviews']={}
         report=self.check().report;self.assertFalse(report['valid'])
@@ -121,6 +136,19 @@ class BasePublicationTests(unittest.TestCase):
             self.assertEqual([h['text'] for h in hits],[checked.chunks[0].text])
             self.assertTrue(all(h['review_status']=='stable' for h in hits))
         finally:writer.close()
+    def test_recorded_change_blocks_current_evidence_but_preserves_historical_release(self):
+        self.builder.publish(self.build())
+        event=self.store.record_version_event(RAG,game_version='6.1',kind='equipment_added',entities=['角色甲'])
+        self.assertEqual(event,self.store.record_version_event(RAG,game_version='6.1',kind='equipment_added',entities=['角色甲']))
+        self.assertEqual(self.store.query(RAG,[1.,0.],topic='角色甲',sections=('武器',),expand=True),[])
+        historical={**RAG,'_requested_versions':['6.0']}
+        hits=self.store.query(historical,[1.,0.],topic='角色甲',sections=('武器',),expand=True)
+        self.assertTrue(hits);self.assertTrue(all(h['applicable_version']=='6.0' for h in hits))
+        self.assertEqual(self.store.collection(RAG).count(),12)
+        self.assertGreater(len(corpus_status(self.store,RAG)['coverage_gaps']),0)
+        with self.assertRaises(ValueError):self.builder.activate('fixture-1')
+        with self.assertRaises(ValueError):self.store.record_version_event(RAG,game_version='6.0',kind='teammate_added',entities=['角色甲'])
+
     def test_new_runtime_evidence_is_pending_and_unavailable_to_normal_retrieval(self):
         writer=LazyWriter(self.store)
         try:

@@ -194,8 +194,9 @@ class PostgresCollection:
             return '('+' AND '.join(p[0] for p in parts)+')',[v for p in parts for v in p[1]]
         clauses=[];params=[]
         for field,value in where.items():
-            if field not in ('fetched_at','topic','url','section','identity_quote','review_status','release_id','applicable_version','entry_id'):raise ValueError('Unsupported metadata filter')
-            column="(metadata->>'"+field+"')"+('::bigint' if field=='fetched_at' else '')
+            if field not in ('fetched_at','topic','url','section','identity_quote','review_status','release_id','applicable_version','entry_id',
+                             'source_published_at','source_updated_at','verified_at','game_version_from','game_version_to','release_status','update_policy'):raise ValueError('Unsupported metadata filter')
+            column="(metadata->>'"+field+"')"+('::bigint' if field in ('fetched_at','source_published_at','source_updated_at','verified_at') else '')
             if field=='review_status':column="coalesce(metadata->>'review_status','legacy')"
             for op,operand in (value.items() if isinstance(value,dict) else [('$eq',value)]):
                 if op=='$in':clauses.append(column+' = ANY(%s)');params.append(list(operand))

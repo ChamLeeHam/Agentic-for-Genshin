@@ -39,6 +39,8 @@ def export_candidates(store,config,plan,args):
         sid=f'source-{index}';filename=f'sources/{sid}.txt';snapshot=output/filename;snapshot.parent.mkdir(exist_ok=True)
         snapshot.write_text(text,encoding='utf-8');checksum=hashlib.sha256(snapshot.read_bytes()).hexdigest()
         manifest['sources'].append({'id':sid,'title':first['title'],'url':url,'file':filename,'sha256':checksum,
+            'source_published_at':min(meta.get('source_published_at',0) for _,meta in parts),
+            'source_updated_at':min(meta.get('source_updated_at',0) for _,meta in parts),
             'fetched_at':min(meta['fetched_at'] for _,meta in parts),'kind':'public_excerpt' if raw else 'derived_summary'})
         manifest['entries'].append({'id':f'entry-{index}','character':character,'section':section,'source_id':sid,
                                     'quote':text,'applicable_versions':[]})
@@ -51,7 +53,7 @@ def export_candidates(store,config,plan,args):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='command',required=True)
-    for command in ('template','validate','publish','status','activate','retire','export-candidates'):
+    for command in ('template','validate','publish','status','activate','retire','export-candidates','record-version-event'):
         cmd=sub.add_parser(command)
         cmd.add_argument('--plan',type=Path)
         if command in ('template','export-candidates'):
@@ -60,9 +62,13 @@ def main(argv=None):
         if command=='template':cmd.add_argument('--output',type=Path,required=True)
         if command in ('validate','publish'):
             cmd.add_argument('--manifest',type=Path,required=True);cmd.add_argument('--report',type=Path,required=True)
-        if command in ('publish','status','activate','retire','export-candidates'):
+        if command in ('publish','status','activate','retire','export-candidates','record-version-event'):
             cmd.add_argument('--data-dir',type=Path,required=True);cmd.add_argument('--embedding-config',type=Path)
         if command in ('activate','retire'):cmd.add_argument('--release-id',required=True)
+        if command=='record-version-event':
+            cmd.add_argument('--game-version',required=True)
+            cmd.add_argument('--kind',required=True,choices=('equipment_added','teammate_added','mechanics_changed'))
+            cmd.add_argument('--entities',required=True,nargs='+')
         if command=='export-candidates':
             cmd.add_argument('--output-dir',type=Path,required=True);cmd.add_argument('--include-legacy',action='store_true')
     args=parser.parse_args(argv);store=None
@@ -83,6 +89,7 @@ def main(argv=None):
         config=configuration(args.embedding_config)
         store=PostgreSQLGuides(args.data_dir/'知识库'/'postgres')
         if args.command=='status':result=corpus_status(store,config,plan)
+        elif args.command=='record-version-event':result=store.record_version_event(config,game_version=args.game_version,kind=args.kind,entities=args.entities)
         elif args.command=='export-candidates':result=export_candidates(store,config,plan,args)
         else:
             from genshin_assistant.tools.providers.local_embeddings import LocalEmbeddings

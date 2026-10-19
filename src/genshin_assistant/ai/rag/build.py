@@ -4,6 +4,7 @@ from collections import Counter
 from pathlib import Path
 import hashlib,json,math,re,time
 from genshin_assistant.common.paths import ASSETS
+from genshin_assistant.ai.rag.temporal import version as parse_version,review_reason
 from genshin_assistant.ai.rag.identity import genshin_source
 from genshin_assistant.ai.rag.store import GuideChunk,MAX_FACET_CHUNKS,MAX_FACET_CHARS,MAX_FACET_SOURCES
 from genshin_assistant.tools.providers.search import public_link
@@ -85,11 +86,15 @@ def validate_manifest(path,plan=None,now=None):
     for source in manifest['sources']:
         sid=source.get('id','') if isinstance(source,dict) else ''
         try:
-            if set(source)!={'id','title','url','file','sha256','fetched_at','kind'} or not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',sid) or sid in sources:raise ValueError()
+            if set(source)-{'id','title','url','file','sha256','fetched_at','kind','source_published_at','source_updated_at'} or not {'id','title','url','file','sha256','fetched_at','kind'}<=set(source) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',sid) or sid in sources:raise ValueError()
             if not isinstance(source['title'],str) or not 1<=len(source['title'])<=300 or not public_link(source['url']) or not source['url'].startswith('https://') or not genshin_source(source):raise ValueError()
             if source['kind'] not in ('public_document','public_excerpt'):raise ValueError()
             stamp=source['fetched_at']
             if type(stamp)is not int or not now-plan['max_source_age_days']*86400<=stamp<=now:raise ValueError()
+            for field in ('source_published_at','source_updated_at'):
+                value=source.get(field,0)
+                if type(value)is not int or not 0<=value<=stamp:raise ValueError()
+            if source.get('source_published_at') and source.get('source_updated_at') and source['source_updated_at']<source['source_published_at']:raise ValueError()
             relative=Path(source['file']);snapshot=(path.parent/relative).resolve()
             if relative.is_absolute() or not snapshot.is_relative_to(path.parent.resolve()) or snapshot.stat().st_size>2_000_000:raise ValueError()
             raw=snapshot.read_bytes();total_bytes+=len(raw)
@@ -104,11 +109,18 @@ def validate_manifest(path,plan=None,now=None):
         iid=item.get('id','') if isinstance(item,dict) else ''
         start=len(errors)
         try:
-            if set(item)!={'id','character','section','source_id','quote','applicable_versions'} or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',iid) or iid in seen_ids:raise ValueError()
+            if set(item)-{'id','character','section','source_id','quote','applicable_versions','game_version_from','game_version_to','release_status','update_policy','dependencies'} or not {'id','character','section','source_id','quote','applicable_versions'}<=set(item) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',iid) or iid in seen_ids:raise ValueError()
             seen_ids.add(iid);character=item['character'];section=item['section'];quote=item['quote'];sid=item['source_id']
             if character not in scope or section not in SECTIONS or sid not in sources:raise ValueError()
             versions=item['applicable_versions']
             if not isinstance(versions,list) or not versions or len(versions)>30 or any(not isinstance(v,str) or not re.fullmatch(r'\d{1,2}\.\d{1,2}',v) for v in versions) or version not in versions:raise ValueError()
+            lower=item.get('game_version_from',version);upper=item.get('game_version_to',version)
+            if not parse_version(lower) or not parse_version(upper) or not parse_version(lower)<=parse_version(version)<=parse_version(upper):raise ValueError()
+            # The declared range is explicit, independent of download chronology.
+            release_status=item.get('release_status','unknown');policy=item.get('update_policy','version_environment')
+            if release_status not in ('released','unknown') or policy not in ('stable_mechanics','version_environment'):raise ValueError()
+            dependencies=item.get('dependencies',[])
+            if not isinstance(dependencies,list) or len(dependencies)>100 or any(not isinstance(n,str) or not 1<=len(n)<=80 for n in dependencies):raise ValueError()
             source,text=sources[sid]
             if not isinstance(quote,str) or not plan['min_chars']<=len(quote)<=MAX_FACET_CHARS or quote not in text:raise ValueError()
             if character not in source['title']+quote or not re.search(TERMS[section],quote):raise ValueError()
@@ -138,7 +150,10 @@ def validate_manifest(path,plan=None,now=None):
                 covered_points.setdefault(cell,set()).update(points)
                 chunks.append(GuideChunk(quote,source['title'],source['url'],source['fetched_at'],character,STORAGE_SECTION[section],
                     content_kind='source',review_status='stable',release_id=release,applicable_version=version,
-                    source_sha256=source['sha256'],entry_id=iid,coverage_points=json.dumps(points)))
+                    source_sha256=source['sha256'],entry_id=iid,coverage_points=json.dumps(points),
+                    source_published_at=source.get('source_published_at',0),source_updated_at=source.get('source_updated_at',0),
+                    verified_at=review['reviewed_at'] if reviewed else 0,game_version_from=lower,game_version_to=upper,
+                    release_status=release_status,update_policy=policy,dependencies=json.dumps(dependencies,ensure_ascii=False)))
         except (ValueError,TypeError,KeyError):error('invalid_entry',iid)
     rows=[]
     for character in scope:
@@ -163,7 +178,10 @@ class BaseBuilder:
     def _verify_release(self,collection,release):
         rows=collection.get(where={'$and':[{'review_status':'stable'},{'release_id':release['release_id']}]},include=['metadatas'])
         cutoff=int(time.time())-self.configuration['max_age_days']*86400
-        counts=Counter(row['entry_id'] for row in rows['metadatas'] if row['fetched_at']>=cutoff)
+        metadata=collection.metadata or {}
+        target=metadata.get('current_game_version') or release['game_version']
+        counts=Counter(row['entry_id'] for row in rows['metadatas'] if row['fetched_at']>=cutoff and
+                       not review_reason(row,metadata,target,int(time.time()),self.configuration['max_age_days']))
         if dict(counts)!=release['entry_chunks'] or len(rows['ids'])!=release['chunk_count']:
             raise ValueError('发布资料缺失或已过期，不能激活或重复发布。')
 
@@ -180,7 +198,10 @@ class BaseBuilder:
             if len(metadata.get('releases',{}))>=16:raise ValueError('最多保留 16 个发布，请先 retire 非活动历史版本。')
         chunks=[];vectors=[];counts={};sizes={}
         cutoff=int(time.time())-self.configuration['max_age_days']*86400
-        if any(c.fetched_at<cutoff for c in build.chunks):raise ValueError('来源超过当前检索有效期，未发布。')
+        metadata=self.store.collection(self.configuration).metadata or {}
+        target=metadata.get('current_game_version') or build.game_version
+        if any(c.fetched_at<cutoff or review_reason(c.__dict__,metadata,target,int(time.time()),self.configuration['max_age_days']) for c in build.chunks):
+            raise ValueError('来源超过复核期、版本不适用或变更后尚未复核，未发布。')
         for chunk in build.chunks:
             parts=self.embedding.split(chunk.text) if self.configuration.get('provider')=='local' else [chunk.text[i:i+3200] for i in range(0,len(chunk.text),3200)]
             for part in parts:
@@ -248,7 +269,7 @@ def corpus_status(store,configuration,plan=None):
     cells={};points={};entries={};cutoff=int(time.time())-configuration['max_age_days']*86400
     for row in rows:
         status=row.get('review_status','legacy');counts[status]=counts.get(status,0)+1
-        if status=='stable' and row.get('release_id')==active.get('release_id') and row['fetched_at']>=cutoff:
+        if status=='stable' and row.get('release_id')==active.get('release_id') and row['fetched_at']>=cutoff and not review_reason(row,metadata,metadata.get('current_game_version') or active.get('game_version',''),int(time.time()),configuration['max_age_days']):
             cell=(row['topic'],row['section']);cells.setdefault(cell,set()).add(row['url'])
             entries[row['entry_id']]=entries.get(row['entry_id'],0)+1
             try:points.setdefault(cell,set()).update(json.loads(row.get('coverage_points','[]')))

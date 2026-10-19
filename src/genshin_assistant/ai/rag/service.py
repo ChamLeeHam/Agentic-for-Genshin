@@ -8,6 +8,7 @@ from genshin_assistant.ai.context import AgentError
 from genshin_assistant.ai.model_tasks import ModelTask
 from genshin_assistant.ai.routing import RoutePlan,business_command,greeting,forbids_web
 from genshin_assistant.ai.rag.store import GuideChunk,LazyWriter,source_name_aliases,space_name
+from genshin_assistant.ai.rag.temporal import matches_version,evidence_metadata,source_metadata
 from genshin_assistant.tools.providers.embeddings import APIEmbeddings,EmbeddingError
 from genshin_assistant.tools.providers.local_embeddings import LocalEmbeddings
 from genshin_assistant.ai.rag.entities import CharacterResolver,explicit_names,descriptive,rewritten,retrieval_text,name_hint,gameplay_terms,catalog,same_team_question,team_partners,constraint_followup
@@ -71,6 +72,9 @@ ANSWER_PROMPT+='''\n自己不认识或资料不足不能推出角色不存在。
 ANSWER_PROMPT+='''\n若来源表明人物属于其他游戏，只说明归属和本次原神请求不适用，不擅自改答其他游戏的养成攻略。'''
 ANSWER_PROMPT+='''\n“装备数据核对”来自结构化游戏数据：武器星级、类型、固有被动与圣遗物二/四件套效果以这些记录为准，不能用社区攻略覆盖；攻略仍用于配队、操作与适用条件。数据未收录不能推出新角色或装备不存在。'''
 ANSWER_PROMPT+='''\n记录含“来源分组冲突核对”时，在对应推荐处直接按数据星级纠正分类，不能照抄错误分类再在结尾提示。'''
+
+
+ANSWER_PROMPT+='\n抓取时间只表示下载时间，不能证明内容适用于当前版本。source_published_at/source_updated_at 是来源日期，verified_at 是核验时间；0 或 unknown 表示未知，禁止猜测或补出版本、日期和实装状态。game_version_from/to 是适用范围；稳定机制与版本环境建议按各自复核策略解释，未知适用版本的资料只能作带缺口的参考，不能声称是最新推荐。'
 
 
 def requested_sections(question):
@@ -166,7 +170,7 @@ def clean_guides(message, sources, secrets, *, chunk_size=1800):
             for start in range(0,len(text),chunk_size):
                 part=text[start:start+chunk_size]
                 chunks.append(GuideChunk(text=f'{topic} · {section}\n{part}',title=source['title'],url=source['url'],
-                                         fetched_at=int(time.time()),topic=topic,section=section,identity_quote=quote if quote and quote in source['content'] else '',aliases=json.dumps(aliases,ensure_ascii=False)))
+                                         fetched_at=int(time.time()),topic=topic,section=section,identity_quote=quote if quote and quote in source['content'] else '',aliases=json.dumps(aliases,ensure_ascii=False),**source_metadata(source)))
     return chunks[:320]
 
 
@@ -236,6 +240,7 @@ class KnowledgeBase:
         def call(stage,*args,task:ModelTask):return self._measured(timings,stage+'_model_ms',lambda:model_call(stage,*args,task=task))
         embedding = self.embeddings_factory(configuration); question = contextual_question(messages)
         requested_versions={left or right for left,right in re.findall(r'版本\s*(\d{1,2}\.\d{1,2})|(\d{1,2}\.\d{1,2})\s*版本',question)}
+        if requested_versions:configuration={**configuration,'_requested_versions':sorted(requested_versions)}
         if not hasattr(self,'last_embedding'):self.last_embedding=embedding
         def announce(text):
             if emit: emit(text)
@@ -296,8 +301,8 @@ class KnowledgeBase:
                             vector=self._query_vector(configuration,fallback_text,embedding,run,timings)
                             hits=self._measured(timings,'storage_query_ms',lambda:self.store.query(configuration,vector,topic=topic,sections=preferred,expand=True))
                     if hits and requested_versions:
-                        matched=[h for h in hits if h.get('applicable_version') in requested_versions]
-                        if {h.get('applicable_version') for h in matched}!=requested_versions:
+                        matched=[h for h in hits if any(matches_version(h,v) for v in requested_versions)]
+                        if any(not any(matches_version(h,v) for h in matched) or (required and not required<={h.get('section') for h in matched if matches_version(h,v)}) for v in requested_versions):
                             matched=[];status='version_miss'
                         hits=matched
                     if descriptive(question) and not topic or entity['status']=='unknown_named':hits=[]
@@ -339,7 +344,7 @@ class KnowledgeBase:
                 # facets. Send exact copies once, retaining every facet and
                 # keeping different sources/conditions separate.
                 text=hit['text'].removeprefix(f"{hit.get('topic',topic)} · {hit.get('section')}\n")
-                identity=(existing['id'],text)
+                identity=(existing['id'],text,hit.get('release_id',''),hit.get('applicable_version',''),tuple(evidence_metadata(hit).values()))
                 section=hit.get('section')
                 if identity in by_content:
                     previous=by_content[identity]
@@ -347,7 +352,7 @@ class KnowledgeBase:
                     previous['fetched_at']=min(previous['fetched_at'],hit['fetched_at'])
                     continue
                 row={'source_id':existing['id'],'sections':[section] if section else [],'text':text,'fetched_at':hit['fetched_at'],
-                     'review_status':hit.get('review_status','legacy'),'applicable_version':hit.get('applicable_version',''),'release_id':hit.get('release_id','')}
+                     'review_status':hit.get('review_status','legacy'),'applicable_version':hit.get('applicable_version',''),'release_id':hit.get('release_id',''),**evidence_metadata(hit)}
                 evidence.append(row);by_content[identity]=row
             if evidence:
                 raw_chars=sum(len(e['text']) for e in evidence)

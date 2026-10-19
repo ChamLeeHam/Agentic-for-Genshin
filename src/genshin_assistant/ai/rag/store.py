@@ -5,6 +5,7 @@ import hashlib,json,queue,threading,time,re
 from urllib.parse import unquote,urlsplit
 from collections import OrderedDict
 from genshin_assistant.ai.rag.identity import equipment_data_source
+from genshin_assistant.ai.rag.temporal import review_reason,source_rank,version,FIELDS
 
 # Whole sources are evicted, never individual tails containing qualifications.
 MAX_FACET_SOURCES=8
@@ -40,6 +41,14 @@ class GuideChunk:
     source_sha256: str = ""
     entry_id: str = ""
     coverage_points: str = "[]"
+    source_published_at: int = 0
+    source_updated_at: int = 0
+    verified_at: int = 0
+    game_version_from: str = ""
+    game_version_to: str = ""
+    release_status: str = "unknown"
+    update_policy: str = "version_environment"
+    dependencies: str = "[]"
 
 
 def space_name(configuration):
@@ -79,7 +88,11 @@ class GuideStore:
         metadata=self.collection(configuration).metadata or {}
         baseline=metadata.get('baseline',{}) if isinstance(metadata,dict) else {}
         active=baseline.get('release_id')
-        status={'$and':[{'review_status':'stable'},{'release_id':active}]} if active else {'review_status':'legacy'}
+        requested=configuration.get('_requested_versions',())
+        releases=[r['release_id'] for r in metadata.get('releases',{}).values()]
+        if requested and releases:status={'$and':[{'review_status':'stable'},{'release_id':{'$in':releases}}]}
+        else:status={'$and':[{'review_status':'stable'},{'release_id':active}]} if active else {'review_status':'legacy'}
+        if requested and releases:return status
         return {'$and':[{'fetched_at':{'$gte':int(time.time())-configuration['max_age_days']*86400}},status]}
 
     def query(self, configuration, vector, *, topic=None, sections=(), expand=False):
@@ -92,11 +105,16 @@ class GuideStore:
             if sections:where={'$and':[where,{'section':{'$in':list(sections)}}]}
             rows = collection.query(query_embeddings=[vector], n_results=min(count,configuration['top_k']*8),
                                     where=where,include=['documents','metadatas','distances'])
+        policy_metadata=collection.metadata or {}
+        targets=configuration.get('_requested_versions') or [policy_metadata.get('current_game_version') or policy_metadata.get('baseline',{}).get('game_version','')]
+        gameplay=configuration.get('_corpus','guides-v4-zh')=='guides-v4-zh'
+        def usable(row):
+            return not gameplay or any(not review_reason(row,policy_metadata,target,int(time.time()),configuration['max_age_days'],historical=bool(configuration.get('_requested_versions'))) for target in targets)
         hits = [];seen=set()
         for text, metadata, distance in zip(rows['documents'][0], rows['metadatas'][0], rows['distances'][0]):
-            if equipment_data_source(metadata):continue
+            if equipment_data_source(metadata) or not usable(metadata):continue
             score = 1 - distance
-            identity=(metadata.get('url'),metadata.get('section'),text)
+            identity=(metadata.get('url'),metadata.get('section'),metadata.get('release_id'),text)
             if score >= configuration['threshold'] and identity not in seen:
                 seen.add(identity)
                 hits.append({'text':text, 'score':score, **metadata})
@@ -107,13 +125,15 @@ class GuideStore:
             # the same sourced section so token splitting cannot lose an
             # exception/condition, and overview answers can cover all sections.
             groups={}
+            def group_key(meta):
+                return (meta['topic'],meta['section'],meta['url'],meta.get('release_id',''),tuple(meta.get(k) for k in FIELDS))
             with self.lock:
                 offset=0
                 while True:
                     related=collection.get(where=where,limit=256,offset=offset,include=['documents','metadatas'])
                     for text,meta in zip(related['documents'],related['metadatas']):
-                        if equipment_data_source(meta):continue
-                        groups.setdefault((meta['topic'],meta['section'],meta['url']),[]).append((text,meta))
+                        if equipment_data_source(meta) or not usable(meta):continue
+                        groups.setdefault(group_key(meta),[]).append((text,meta))
                     if len(related['documents'])<256:break
                     offset+=256
             expanded=[];used=set()
@@ -123,7 +143,7 @@ class GuideStore:
                 separator='' if all(p[1].get('content_kind') in ('source','source_unindexed') for p in pieces) else '\n'
                 return separator.join(p[0] for p in pieces)
             for anchor in hits:
-                key=(anchor['topic'],anchor['section'],anchor['url'])
+                key=group_key(anchor)
                 if key in used:continue
                 pieces=sorted(groups.get(key,[]),key=lambda p:p[1].get('chunk_index',0))
                 expanded.append({**anchor,'text':joined(pieces) or anchor['text']});used.add(key)
@@ -134,22 +154,22 @@ class GuideStore:
             hits=expanded
         if sections:
             hits=[h for h in hits if h.get('section') in sections]
-        # Similarity gates relevance; recency ranks the surviving public sources.
+        # Similarity gates relevance; verification and source dates rank survivors.
         # A fetch timestamp is not a publication date or a game version.
-        hits.sort(key=lambda h:(-h.get('fetched_at',0),-(h.get('score') or 0),h.get('url','')))
+        hits.sort(key=source_rank)
         selected=[]
         # Cover the requested facets first, then retain a second public source
         # per facet. A single high-scoring source can hide a contradictory
         # condition that is present in another cached source.
         for _ in range(2 if expand else 1):
             for section in sections:
-                urls={h.get('url') for h in selected if h.get('section')==section}
-                match=next((h for h in hits if h.get('section')==section and h.get('url') not in urls and h not in selected),None)
+                urls={(h.get('url'),h.get('release_id')) for h in selected if h.get('section')==section}
+                match=next((h for h in hits if h.get('section')==section and (h.get('url'),h.get('release_id')) not in urls and h not in selected),None)
                 if match:selected.append(match)
         limit=max(configuration['top_k'],len(sections)*2) if expand else configuration['top_k']
         result=[];size=0;seen=set();bodies=set()
         for hit in (selected+[h for h in hits if h not in selected]):
-            identity=(hit.get('url'),hit.get('section'),hit['text'])
+            identity=(hit.get('url'),hit.get('section'),hit.get('release_id'),hit['text'])
             if identity in seen or len(result)>=limit:continue
             body=hit['text'].removeprefix(f"{hit.get('topic',topic)} · {hit.get('section')}\n")
             content=(hit.get('url'),body)
@@ -157,6 +177,26 @@ class GuideStore:
             if size+additional>16000:continue
             result.append(hit);seen.add(identity);bodies.add(content);size+=additional
         return result
+
+    def record_version_event(self, configuration, *, game_version, kind, entities):
+        if not version(game_version) or kind not in ('equipment_added','teammate_added','mechanics_changed'):
+            raise ValueError('版本变更事件无效。')
+        if not isinstance(entities,list) or not 1<=len(entities)<=100 or any(not isinstance(n,str) or not 1<=len(n)<=80 for n in entities):
+            raise ValueError('须明确列出受影响的角色、装备或关系依赖。')
+        with self.lock:
+            collection=self.collection(configuration)
+            with self.client.transaction():
+                self.client.execute('SELECT 1 FROM ga_rag_spaces WHERE namespace=%s AND name=%s FOR UPDATE',(self.namespace,collection.name))
+                metadata=dict(collection.metadata or {});events=list(metadata.get('version_events',[]))
+                current=metadata.get('current_game_version') or metadata.get('baseline',{}).get('game_version')
+                if current and version(game_version)<version(current):raise ValueError('变更事件不能倒退当前版本。')
+                event={'game_version':game_version,'kind':kind,'entities':sorted(set(entities)),'recorded_at':int(time.time())}
+                previous=next((e for e in events if all(e[k]==event[k] for k in ('game_version','kind','entities'))),None)
+                if previous:return previous
+                if len(events)>=128:raise ValueError('版本事件已满；请先维护知识库，不能丢弃复核记录。')
+                collection.modify({**metadata,'current_game_version':game_version,'version_events':[*events,event]})
+            self.topic_cache.clear()
+        return event
 
     def has_guides(self, configuration, topic=None):
         with self.lock:
@@ -186,7 +226,7 @@ class GuideStore:
         with self.lock:
             metadata=self.collection(configuration).metadata or {}
             active=metadata.get('baseline',{}).get('release_id') if isinstance(metadata,dict) else None
-            identity=(space_name(configuration),configuration['max_age_days'],active)
+            identity=(space_name(configuration),configuration['max_age_days'],active,tuple(configuration.get('_requested_versions',())))
             cached=self.topic_cache.get(identity)
             if cached and time.monotonic()-cached[0]<5:return cached[1]
             collection=self.collection(configuration)
