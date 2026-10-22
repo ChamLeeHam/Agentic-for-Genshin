@@ -17,7 +17,7 @@
 <text x="60" y="276" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="20" font-weight="600" fill="#475569" text-anchor="start">02  本机调度与账号范围</text>
 <rect x="160" y="307" width="480" height="84" rx="12" fill="#f4f8fd" stroke="#b9cce5" stroke-width="1.5"/>
 <text x="400.0" y="340" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">NativeClient · 本地 JSON 通道</text>
-<text x="400.0" y="368" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">标准输入 / 标准输出 · 验证临时页另行监听</text>
+<text x="400.0" y="368" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="17" font-weight="400" fill="#334155" text-anchor="middle">事件类型 / 请求 ID 分流 · 通道故障即拒绝新请求</text>
 <rect x="880" y="295" width="480" height="62" rx="12" fill="#f4f8fd" stroke="#b9cce5" stroke-width="1.5"/>
 <text x="1120.0" y="333.0" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="22" font-weight="600" fill="#1e3a5f" text-anchor="middle">QQ 官方 WebSocket</text>
 <rect x="880" y="384" width="480" height="74" rx="12" fill="#f4f8fd" stroke="#b9cce5" stroke-width="1.5"/>

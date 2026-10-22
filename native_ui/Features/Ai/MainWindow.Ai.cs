@@ -266,7 +266,8 @@ public sealed partial class MainWindow
     });
     void NewAiConversation(){aiSessionId=Guid.NewGuid().ToString("N");aiHistory.Clear();aiLines.Clear();AiEmpty.Visibility=Visibility.Visible;AiChatStatus.Text="对话仅在本次窗口保留。";AiButtons();}
     void AiNew_Click(object sender,RoutedEventArgs e){if(busy==0)NewAiConversation();}
-    async void AiSend_Click(object sender,RoutedEventArgs e)=>await Run(async()=>
+    async void AiSend_Click(object sender,RoutedEventArgs e)=>await Run(SendAi);
+    async Task SendAi()
     {
         string question=AiInput.Text.Trim();if(question.Length==0)return;
         await SaveAi();
@@ -287,7 +288,7 @@ public sealed partial class MainWindow
             AiButtons();
         }
         catch{AiChatStatus.Text="发送未完成，问题已保留；没有自动重复调用。";throw;}
-    });
+    }
     async Task ProbeAiUI(string path)
     {
         // Offline fixture only: exercise busy-page navigation and actual native save serialization, with no API call.
