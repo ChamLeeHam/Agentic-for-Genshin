@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Services/NativeClient.cs" Link="NativeClient.cs"/>
+    <Compile Include="../../Services/RuntimePaths.cs" Link="RuntimePaths.cs"/>
+  </ItemGroup>
+</Project>
